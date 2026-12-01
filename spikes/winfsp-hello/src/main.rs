@@ -184,7 +184,8 @@ fn main() {
         .file_info_timeout(timeout)
         .flush_and_purge_on_cleanup(true);
 
-    let mut host = FileSystemHost::new_async(params, Hello).expect("FileSystemHost::new_async");
+    let mut host: FileSystemHost<Hello> =
+        FileSystemHost::new_async(params, Hello).expect("FileSystemHost::new_async");
     host.mount("X:").expect("mount X:");
     host.start().expect("start");
     println!("mounted X: with FileInfoTimeout={timeout}");
