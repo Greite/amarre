@@ -104,3 +104,17 @@ jobs:
             }
             if ($p.ExitCode -ne 0) { throw "spike exited with $($p.ExitCode)" }
           }
+
+  spike-gpui-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: spikes/gpui-tray
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpui-tray-windows
+          path: spikes/gpui-tray/target/release/gpui-tray.exe
+          retention-days: 7

@@ -76,3 +76,43 @@ Points de friction de la crate :
 - Les types de `winfsp-sys` (`FILE_ACCESS_RIGHTS`) ne sont pas réexportés ; ce sont des alias de `u32`. Les erreurs s'écrivent `FspError::NTSTATUS(…)`, sans dépendre de la crate `windows`.
 - Dates à 0 : `dir` affiche `01/01/1601`. Sans importance pour le spike.
 - **Licence.** `winfsp` 0.13.2 et `winfsp-sys` 0.12.1 sont publiés sous `license = "GPL-3.0"` ; le README de winfsp-rs annonce la GPLv3, sans exception. WinFsp lui-même est sous GPLv3 avec exception FLOSS.
+
+## GPUI + tray
+
+Spike du 2026-12-01 : `spikes/gpui-tray`, une fenêtre GPUI (`Label` avec un compteur, `Input`, `Button` de gpui-component, barre de titre transparente, thème clair/sombre suivant l'OS) et une icône de tray avec un menu à deux entrées, « Incrémenter » (compteur + 1, rouvre la fenêtre si elle a été fermée) et « Quitter ». Fermer la fenêtre laisse l'app vivante dans le tray.
+
+| Crate | Version | Licence | Rôle |
+|---|---|---|---|
+| `gpui-kit` | `=0.12.0` | Apache-2.0 | façade : GPUI + `gpui-base` + `gpui-component` + icônes, features par défaut |
+| `gpui-component` | 0.12.0 (via `gpui-kit`) | Apache-2.0 | composants stylés |
+| `gpui-base` | 0.12.0 (via `gpui-kit`) | Apache-2.0 | comportements, `Root` |
+| `gpui-pre` | `=0.3.15` (via `gpui-kit`) | Apache-2.0 | instantané publié de GPUI (Zed) |
+| `tray-icon` | `=0.27.0` | MIT OR Apache-2.0 | icône de tray ; menu via `muda` 0.22.0 (Apache-2.0 OR MIT) |
+| `futures` | 0.3.34 | MIT OR Apache-2.0 | canal `mpsc` entre le handler de menu et GPUI |
+
+- **Combinaison retenue.** `gpui-component` 0.12.0 ne dépend pas de `gpui` 0.2.2 mais de `gpui-pre =0.3.15` (feature par défaut `gpui-pre`) ou de `gpui-fast` 0.1.20 (feature `gpui-fast`). Le README de `gpui-component` 0.12.0 documente la dépendance unique `gpui-kit`, qui épingle le GPUI assorti et réexporte tout (`use gpui_kit::*` pour GPUI, `gpui_kit::component::…`, `gpui_kit::application()`, `gpui_kit::init`, `gpui_kit::open_window`). Retenu : `gpui-kit = "=0.12.0"` avec ses features par défaut, donc le backend `gpui-pre` ; `gpui-fast` n'est pas compilé.
+- **Toolchain : Rust 1.100 minimum.** Sur 1.97 (et 1.99.1), `gpui-pre-macros` 0.3.15 ne compile pas : `error[E0658]: use of unstable library feature 'trim_prefix_suffix'` (`derive_inspector_reflection.rs:169`, appel à `str::trim_prefix`) ; `gpui-fast-macros` 0.1.20 contient le même code. `str::trim_prefix` est stabilisé dans Rust 1.100.0 (2026-11-12). Le spike épingle donc `channel = "1.100"` dans son propre `rust-toolchain.toml` (stable, testé avec 1.100.1) ; le `rust-toolchain.toml` racine reste à 1.97. **Le plan 2 passe la toolchain du dépôt à ≥ 1.100.**
+- **Licences transitives.** Aucune dépendance GPL/LGPL/AGPL imposée. Hors MIT/Apache/BSD/ISC/Zlib, l'arbre contient : MPL-2.0 (`dwrote` 0.11.5 et `option-ext` 0.2.0 via `zed-font-kit`, `cbindgen` 0.28.0 en build-dependency de `gpui-pre-apple`), Unicode-3.0 (crates `icu_*`, `zerovec`…), CC0-1.0 (`notify` 9.0.0, `tiny-keccak`), BSL-1.0, et des doubles licences où une branche permissive existe (`self_cell` Apache-2.0 OR GPL-2.0-only, `r-efi` MIT OR Apache-2.0 OR LGPL-2.1-or-later). Le MPL-2.0 est un copyleft par fichier : sans conséquence tant qu'on ne modifie pas ces crates, à mentionner dans les avis tiers.
+
+### Tray et GPUI sur le thread principal
+
+- GPUI possède la boucle d'événements du thread principal : `Application::run` lance `[NSApp run]` sur macOS et une boucle `GetMessageW` / `TranslateMessage` / `DispatchMessageW` (tous messages, toutes fenêtres du thread) sur Windows. Le callback de `run` est appelé une fois la boucle lancée (`applicationDidFinishLaunching:` sur macOS).
+- L'icône est créée **dans ce callback**, donc sur le thread principal et après le démarrage de la boucle, comme l'exige `tray-icon` sur macOS. Ses événements natifs (`NSStatusItem` et son `NSMenu` sur macOS, fenêtre cachée + `Shell_NotifyIconW` sur Windows) sont pompés par la boucle de GPUI : aucun thread ni boucle supplémentaire.
+- Les clics de menu arrivent par `MenuEvent::set_event_handler` (handler `Fn + Send + Sync`, appelé depuis la boucle native), qui pousse l'événement dans un `futures::channel::mpsc::unbounded`. Une tâche `cx.spawn` sur l'exécuteur de premier plan de GPUI lit le canal et modifie l'état avec `cx.update`. L'envoi réveille la tâche, que GPUI replanifie sur le thread principal (`DispatchQueue::main()` sur macOS, `PostMessageW(WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD)` sur Windows) : pas de sondage de `MenuEvent::receiver()`.
+- Le `TrayIcon` doit vivre aussi longtemps que l'app : le spike le déplace dans la tâche et le libère juste avant `cx.quit()`, ce qui retire l'icône.
+- **Survivre à la fermeture de la fenêtre** : `QuitMode::Default` vaut `Explicit` sur macOS mais `LastWindowClosed` ailleurs. Il faut `application().with_quit_mode(QuitMode::Explicit)`, puis quitter par `cx.quit()`.
+- **Thème** : `gpui_component::init` force le thème clair. Suivre l'OS demande `Theme::sync_system_appearance(Some(window), cx)` à l'ouverture et dans `cx.observe_window_appearance(window, …)`.
+- **Barre de titre transparente** : `TitleBar::window_options()` (`appears_transparent: true`, feux tricolores à (9, 9), `app_owns_titlebar_drag: true`), et l'app doit rendre `TitleBar::new()` en tête de sa vue.
+- Écarts d'API par rapport aux exemples courants : `WindowBounds::centered(display: Option<DisplayId>, size, cx)` prend l'écran en premier argument ; `TrayIconBuilder::with_icon_as_template` est déprécié au profit de `with_icon_templated(icon)`, qui n'existe que sur macOS (`#[cfg(target_os = "macos")]`).
+
+### Limites (Mica, flou)
+
+- Le fond de fenêtre se règle par `WindowOptions::window_background` / `Window::set_background_appearance` : `Opaque` (défaut), `Transparent`, `Blurred`, `MicaBackdrop`, `MicaAltBackdrop`. Le spike garde `Opaque`, ces variantes ne sont pas testées.
+- macOS : `Blurred` insère un `NSVisualEffectView` ; `MicaBackdrop`/`MicaAltBackdrop` n'y donnent qu'une fenêtre transparente sans flou.
+- Windows : `Blurred` passe par `SetWindowCompositionAttribute` (API non documentée) ; Mica et Mica Alt par `DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)`, **ignorés silencieusement avant le build 22621** (Windows 11 22H2). Pas de Mica sur Windows 10.
+- Pour que Mica ou le flou se voient, le thème doit peindre un fond translucide ; le thème par défaut de gpui-component est opaque.
+
+### Vérifications
+
+- **macOS 27.2 arm64, thème système sombre (implémenteur)** : build et `clippy -D warnings` propres avec 1.100.1 ; le processus reste vivant ; la fenêtre de 420 × 241 points s'affiche centrée, en thème sombre, barre de titre transparente avec feux tricolores, `Input` et `Button` rendus ; l'icône (carré bleu) est présente dans la barre des menus. Non vérifié par l'implémenteur (agent sans droit d'accessibilité pour cliquer) : réponse du menu du tray, compteur, survie à la fermeture de la fenêtre, « Quitter », bascule clair/sombre à chaud.
+- **Windows 11 x64** : en attente, binaire produit par le job CI `spike-gpui-windows` (artefact `gpui-tray-windows`, conservé 7 jours), à lancer par l'utilisateur.
