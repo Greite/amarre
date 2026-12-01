@@ -30,6 +30,13 @@ pub const READ_INFLIGHT: usize = 4;
 pub const WRITE_ERROR_BACKLOG: usize = 64;
 /// SFTP request size when the server does not announce `limits@openssh.com`.
 pub const DEFAULT_IO_CHUNK: u32 = 32 * 1024;
+/// Largest NFS READ served: the `rtmax` nfs3_server's default FSINFO advertises (1 MiB,
+/// also the `rsize`/`wsize` of the macOS mount). A larger `count` is clamped to it.
+pub const NFS_IO_MAX: u32 = 1024 * 1024;
+/// Permissions of an NFS-created file whose CREATE carries no mode (EXCLUSIVE create), and of
+/// an NFS-created directory: nfs3_server drops MKDIR's attributes.
+pub const DEFAULT_FILE_PERM: u16 = 0o644;
+pub const DEFAULT_DIR_PERM: u16 = 0o755;
 
 /// SFTP session settings.
 #[derive(Clone, Copy, Debug)]

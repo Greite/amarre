@@ -1,17 +1,23 @@
-//! NFSv3 read side over `RemoteFs`: handles and file ids are inos.
+//! NFSv3 server over `RemoteFs`: handles and file ids are inos.
+use std::io;
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use nfs3_server::nfs3_types::nfs3::{
-    fattr3, filename3, ftype3, nfspath3, nfsstat3, nfstime3, specdata3,
+    Nfs3Option, createverf3, fattr3, filename3, ftype3, nfspath3, nfsstat3, nfstime3, sattr3,
+    set_atime, set_mtime, specdata3, stable_how,
 };
+use nfs3_server::tcp::{NFSTcp, NFSTcpListener};
 use nfs3_server::vfs::{
-    DirEntryPlus, FileHandleU64, NextResult, NfsReadFileSystem, ReadDirPlusIterator,
+    DirEntryPlus, FileHandleU64, NextResult, NfsFileSystem, NfsReadFileSystem, ReadDirPlusIterator,
+    VFSCapabilities,
 };
+use tokio::task::JoinHandle;
 
+use crate::config::{DEFAULT_DIR_PERM, DEFAULT_FILE_PERM, NFS_IO_MAX};
 use crate::error::{Error, ErrorKind};
 use crate::fs::inodes::ROOT;
-use crate::fs::{Attr, FileKind, Listing, RemoteFs};
+use crate::fs::{Attr, FileKind, Listing, RemoteFs, SetAttr};
 
 pub struct NfsAdapter {
     fs: Arc<RemoteFs>,
@@ -41,6 +47,22 @@ pub fn to_nfsstat(e: &Error) -> nfsstat3 {
 
 fn nfs_err(e: Error) -> nfsstat3 {
     to_nfsstat(&e)
+}
+
+/// Write path (spec §3): beyond a refused permission, every failure is an I/O error.
+fn write_err(e: Error) -> nfsstat3 {
+    match e.kind() {
+        ErrorKind::PermissionDenied => nfsstat3::NFS3ERR_ACCES,
+        _ => nfsstat3::NFS3ERR_IO,
+    }
+}
+
+/// Permission bits of a `sattr3`, `default` when it sets none.
+fn perm(attrs: &sattr3, default: u16) -> u16 {
+    match attrs.mode {
+        Nfs3Option::Some(m) => (m & 0o7777) as u16,
+        Nfs3Option::None => default,
+    }
 }
 
 /// Converts attributes, dropping write bits on a read-only mount.
@@ -96,6 +118,39 @@ impl NfsAdapter {
             read_only: !self.fs.can_fsync(),
         }
     }
+
+    /// Without `fsync@openssh.com` no write can be made durable: the mount is read-only.
+    /// Checked by every writing method, COMMIT included, whatever nfs3_server filters itself.
+    fn ensure_writable(&self) -> Result<(), nfsstat3> {
+        if self.fs.can_fsync() {
+            Ok(())
+        } else {
+            Err(nfsstat3::NFS3ERR_ROFS)
+        }
+    }
+
+    fn created(&self, a: crate::error::Result<Attr>) -> Result<(FileHandleU64, fattr3), nfsstat3> {
+        let a = a.map_err(nfs_err)?;
+        Ok((FileHandleU64::new(a.ino), self.owner().fattr(&a)))
+    }
+}
+
+/// Serves `adapter` on 127.0.0.1 (any free port) under `/<export>`. `generation` makes the
+/// file handles and the write verifier: fixed once per worker.
+pub async fn serve(
+    adapter: NfsAdapter,
+    export: &str,
+    generation: u64,
+) -> crate::error::Result<(u16, JoinHandle<io::Result<()>>)> {
+    let mut listener = NFSTcpListener::bind_with_generation("127.0.0.1:0", adapter, generation)
+        .await
+        .map_err(|e| Error::Io(format!("NFS listener: {e}")))?;
+    listener.with_export_name(export);
+    let port = listener.get_listen_port();
+    Ok((
+        port,
+        tokio::spawn(async move { listener.handle_forever().await }),
+    ))
 }
 
 struct DirIter {
@@ -153,8 +208,9 @@ impl NfsReadFileSystem for NfsAdapter {
         offset: u64,
         count: u32,
     ) -> Result<(Vec<u8>, bool), nfsstat3> {
+        // A count past the advertised rtmax would fan out to as many SFTP reads.
         self.fs
-            .read(id.as_u64(), offset, count)
+            .read(id.as_u64(), offset, count.min(NFS_IO_MAX))
             .await
             .map_err(nfs_err)
     }
@@ -180,5 +236,177 @@ impl NfsReadFileSystem for NfsAdapter {
     async fn readlink(&self, id: &FileHandleU64) -> Result<nfspath3<'_>, nfsstat3> {
         let target = self.fs.readlink(id.as_u64()).await.map_err(nfs_err)?;
         Ok(nfspath3::from(target))
+    }
+}
+
+impl NfsFileSystem for NfsAdapter {
+    fn capabilities(&self) -> VFSCapabilities {
+        if self.fs.can_fsync() {
+            VFSCapabilities::ReadWrite
+        } else {
+            VFSCapabilities::ReadOnly
+        }
+    }
+
+    /// uid and gid are ignored: SFTP files belong to the remote user.
+    async fn setattr(&self, id: &FileHandleU64, attrs: sattr3) -> Result<fattr3, nfsstat3> {
+        self.ensure_writable()?;
+        let now = SystemTime::now();
+        let set = SetAttr {
+            size: match attrs.size {
+                Nfs3Option::Some(s) => Some(s),
+                Nfs3Option::None => None,
+            },
+            perm: match attrs.mode {
+                Nfs3Option::Some(_) => Some(perm(&attrs, 0)),
+                Nfs3Option::None => None,
+            },
+            atime: match attrs.atime {
+                set_atime::DONT_CHANGE => None,
+                set_atime::SET_TO_SERVER_TIME => Some(now),
+                set_atime::SET_TO_CLIENT_TIME(t) => Some(t.into()),
+            },
+            mtime: match attrs.mtime {
+                set_mtime::DONT_CHANGE => None,
+                set_mtime::SET_TO_SERVER_TIME => Some(now),
+                set_mtime::SET_TO_CLIENT_TIME(t) => Some(t.into()),
+            },
+        };
+        let a = self.fs.setattr(id.as_u64(), set).await.map_err(nfs_err)?;
+        Ok(self.owner().fattr(&a))
+    }
+
+    /// Answers once every SFTP write is acknowledged, after an fsync for DATA_SYNC and
+    /// FILE_SYNC: never a weaker stability than asked (RFC 1813 §3.3.7). The attributes are
+    /// the write's own, with the post-write size, not a possibly stale cached getattr.
+    async fn write(
+        &self,
+        id: &FileHandleU64,
+        offset: u64,
+        data: &[u8],
+        stable: stable_how,
+    ) -> Result<(fattr3, stable_how), nfsstat3> {
+        self.ensure_writable()?;
+        let ino = id.as_u64();
+        let a = self.fs.write(ino, offset, data).await.map_err(write_err)?;
+        if stable == stable_how::UNSTABLE {
+            return Ok((self.owner().fattr(&a), stable_how::UNSTABLE));
+        }
+        self.fs.fsync(ino).await.map_err(write_err)?;
+        Ok((self.owner().fattr(&a), stable_how::FILE_SYNC))
+    }
+
+    async fn create(
+        &self,
+        dirid: &FileHandleU64,
+        filename: &filename3<'_>,
+        attrs: sattr3,
+    ) -> Result<(FileHandleU64, fattr3), nfsstat3> {
+        self.ensure_writable()?;
+        let truncate = matches!(attrs.size, Nfs3Option::Some(0));
+        let perm = perm(&attrs, DEFAULT_FILE_PERM);
+        let a = self
+            .fs
+            .create(dirid.as_u64(), filename.as_ref(), perm, false, truncate)
+            .await;
+        self.created(a)
+    }
+
+    /// The verifier is not kept: a retransmitted exclusive CREATE that already succeeded
+    /// answers NFS3ERR_EXIST.
+    async fn create_exclusive(
+        &self,
+        dirid: &FileHandleU64,
+        filename: &filename3<'_>,
+        _createverf: createverf3,
+    ) -> Result<FileHandleU64, nfsstat3> {
+        self.ensure_writable()?;
+        let a = self
+            .fs
+            .create(
+                dirid.as_u64(),
+                filename.as_ref(),
+                DEFAULT_FILE_PERM,
+                true,
+                false,
+            )
+            .await;
+        self.created(a).map(|(h, _)| h)
+    }
+
+    async fn mkdir(
+        &self,
+        dirid: &FileHandleU64,
+        dirname: &filename3<'_>,
+    ) -> Result<(FileHandleU64, fattr3), nfsstat3> {
+        self.ensure_writable()?;
+        let a = self
+            .fs
+            .mkdir(dirid.as_u64(), dirname.as_ref(), DEFAULT_DIR_PERM)
+            .await;
+        self.created(a)
+    }
+
+    /// nfs3_server routes RMDIR here too. REMOVE of a directory fails on the server, so
+    /// `rmdir` is tried only then, and only for a directory: files pay nothing extra.
+    async fn remove(
+        &self,
+        dirid: &FileHandleU64,
+        filename: &filename3<'_>,
+    ) -> Result<(), nfsstat3> {
+        self.ensure_writable()?;
+        let (dir, name) = (dirid.as_u64(), filename.as_ref());
+        let Err(e) = self.fs.remove(dir, name).await else {
+            return Ok(());
+        };
+        match self.fs.lookup(dir, name).await {
+            Ok(a) if matches!(a.kind, FileKind::Dir) => {
+                self.fs.rmdir(dir, name).await.map_err(nfs_err)
+            }
+            _ => Err(nfs_err(e)),
+        }
+    }
+
+    async fn rename<'a>(
+        &self,
+        from_dirid: &FileHandleU64,
+        from_filename: &filename3<'a>,
+        to_dirid: &FileHandleU64,
+        to_filename: &filename3<'a>,
+    ) -> Result<(), nfsstat3> {
+        self.ensure_writable()?;
+        self.fs
+            .rename(
+                from_dirid.as_u64(),
+                from_filename.as_ref(),
+                to_dirid.as_u64(),
+                to_filename.as_ref(),
+            )
+            .await
+            .map_err(nfs_err)
+    }
+
+    async fn symlink<'a>(
+        &self,
+        dirid: &FileHandleU64,
+        linkname: &filename3<'a>,
+        symlink: &nfspath3<'a>,
+        _attrs: &sattr3,
+    ) -> Result<(FileHandleU64, fattr3), nfsstat3> {
+        self.ensure_writable()?;
+        let a = self
+            .fs
+            .symlink(dirid.as_u64(), linkname.as_ref(), symlink.as_ref())
+            .await;
+        self.created(a)
+    }
+
+    /// fsync of the whole file, which the RFC allows for any range.
+    async fn commit(&self, id: &FileHandleU64, _offset: u64, _count: u32) -> Result<(), nfsstat3> {
+        self.ensure_writable()?;
+        self.fs
+            .fsync(id.as_u64())
+            .await
+            .map_err(|_| nfsstat3::NFS3ERR_IO)
     }
 }

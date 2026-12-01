@@ -522,6 +522,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "libc",
+ "nfs3_client",
  "nfs3_server",
  "russh",
  "russh-sftp",
@@ -997,6 +998,17 @@ dependencies = [
  "ctutils",
  "hybrid-array",
  "num-traits",
+]
+
+[[package]]
+name = "nfs3_client"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48ce4bd533d749ddf240f98c405e1bb628957d1d0703c9c79fe67fe4cc7e012e"
+dependencies = [
+ "fastrand",
+ "nfs3_types",
+ "tokio",
 ]
 
 [[package]]
