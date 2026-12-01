@@ -18,10 +18,11 @@ pub fn fixture_key(name: &str) -> PathBuf {
     PathBuf::from(FIXTURES).join("sshd").join(name)
 }
 
-/// Copy of a fixture private key with mode 0600 (`NamedTempFile` creates files 0600), as `ssh-add` demands.
+/// Copy of a fixture private key with mode 0600, as `ssh-add` demands. `NamedTempFile` creates
+/// the file 0600; writing into it keeps that mode (`fs::copy` would copy the checkout's 0644).
 pub fn private_key_copy(name: &str) -> tempfile::TempPath {
     let file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::copy(fixture_key(name), file.path()).unwrap();
+    std::fs::write(file.path(), std::fs::read(fixture_key(name)).unwrap()).unwrap();
     file.into_temp_path()
 }
 
