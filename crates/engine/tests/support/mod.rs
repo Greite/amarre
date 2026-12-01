@@ -4,11 +4,12 @@ use std::io::Read;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use engine::error::Error;
 use engine::profile::{Auth, MountTarget, Profile, Secret};
-use engine::ssh::{Prompter, SecretKind};
+use engine::ssh::{ConnectOptions, Prompter, SecretKind, Session, SessionConfig, connect};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures");
 const IMAGE: &str = "amarre-test-sshd";
@@ -168,6 +169,31 @@ impl Drop for TestServer {
     fn drop(&mut self) {
         let _ = docker(&["rm", "-f", &self.container]);
     }
+}
+
+/// Password-authenticated `Session` on `server`, with a reconnector that always fails.
+pub async fn open_session(server: &TestServer) -> Arc<Session> {
+    let dir = tempfile::TempDir::new().unwrap();
+    let opts = ConnectOptions {
+        known_hosts: dir.path().join("known_hosts"),
+        ..ConnectOptions::default_paths()
+    };
+    let prompter = AutoPrompter::new(true, None);
+    let (handle, _) = connect(
+        &server.profile(Auth::Password),
+        Some(Secret::new(PASSWORD.into())),
+        &opts,
+        &prompter,
+    )
+    .await
+    .unwrap();
+    Session::open(
+        handle,
+        SessionConfig::default(),
+        Box::new(|| Box::pin(async { Err(Error::SessionLost) })),
+    )
+    .await
+    .unwrap()
 }
 
 /// Answers prompts with fixed values and records every call.

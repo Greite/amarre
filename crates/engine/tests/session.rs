@@ -1,39 +1,11 @@
 mod support;
 
-use std::sync::Arc;
 use std::time::Instant;
 
 use engine::config::{DEFAULT_IO_CHUNK, MAX_READ_LEN};
-use engine::error::{Error, ErrorKind};
-use engine::profile::{Auth, Secret};
-use engine::ssh::{ConnectOptions, Session, SessionConfig, connect};
+use engine::error::ErrorKind;
 use russh_sftp::protocol::{FileAttributes, OpenFlags};
-use support::{AutoPrompter, PASSWORD, TestServer};
-use tempfile::TempDir;
-
-async fn open(server: &TestServer) -> Arc<Session> {
-    let dir = TempDir::new().unwrap();
-    let opts = ConnectOptions {
-        known_hosts: dir.path().join("known_hosts"),
-        ..ConnectOptions::default_paths()
-    };
-    let prompter = AutoPrompter::new(true, None);
-    let (handle, _) = connect(
-        &server.profile(Auth::Password),
-        Some(Secret::new(PASSWORD.into())),
-        &opts,
-        &prompter,
-    )
-    .await
-    .unwrap();
-    Session::open(
-        handle,
-        SessionConfig::default(),
-        Box::new(|| Box::pin(async { Err(Error::SessionLost) })),
-    )
-    .await
-    .unwrap()
-}
+use support::{TestServer, open_session as open};
 
 #[tokio::test]
 async fn opens_meta_and_three_data_channels() {

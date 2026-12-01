@@ -49,6 +49,11 @@ impl InodeTable {
         i
     }
 
+    /// Ino already assigned to `path`, without assigning one.
+    pub fn get(&self, path: &[u8]) -> Option<Ino> {
+        self.by_path.get(path).copied()
+    }
+
     pub fn path(&self, ino: Ino) -> Option<Arc<[u8]>> {
         self.by_ino.get(&ino).cloned()
     }

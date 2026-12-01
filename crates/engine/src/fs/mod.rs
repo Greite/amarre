@@ -1,4 +1,479 @@
+//! Remote filesystem over the SFTP session: inodes, caches and metadata operations.
+
+pub mod attr;
 pub mod cache;
 pub mod handles;
 pub mod inodes;
 pub mod readahead;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
+
+use attr::sftp_time;
+pub use attr::{Attr, DirEntry, FileKind, Listing, SetAttr, StatFs};
+use cache::TtlCache;
+use inodes::{Ino, InodeTable};
+
+use crate::config::CACHE_TTL;
+use crate::error::{Error, Result};
+use crate::ssh::{Extensions, Session};
+
+struct State {
+    inodes: InodeTable,
+    attrs: TtlCache<Ino, Attr>,
+    listings: TtlCache<Ino, Arc<Listing>>,
+    /// Relative paths known not to exist.
+    negative: TtlCache<Vec<u8>, ()>,
+}
+
+pub struct RemoteFs {
+    session: Arc<Session>,
+    /// Absolute remote path of the mount root, raw bytes.
+    root: Vec<u8>,
+    follow_symlinks: bool,
+    ext: Extensions,
+    requests: AtomicU64,
+    // Sync lock: never held across an `.await`.
+    state: Mutex<State>,
+}
+
+/// Rejects names that are not a single path component.
+fn check_name(name: &[u8]) -> Result<()> {
+    if name.is_empty() || name == b"." || name == b".." || name.contains(&b'/') || name.contains(&0)
+    {
+        return Err(Error::Io("invalid file name".into()));
+    }
+    Ok(())
+}
+
+fn join(dir: &[u8], name: &[u8]) -> Vec<u8> {
+    if dir.is_empty() {
+        name.to_vec()
+    } else {
+        [dir, b"/", name].concat()
+    }
+}
+
+/// Parent directory of a relative path (`b""` for a top-level entry).
+fn parent_of(path: &[u8]) -> &[u8] {
+    path.iter()
+        .rposition(|&b| b == b'/')
+        .map_or(&[], |i| &path[..i])
+}
+
+fn is_eof(e: &SftpError) -> bool {
+    matches!(e, SftpError::Status(s) if s.status_code == StatusCode::Eof)
+}
+
+impl RemoteFs {
+    pub fn new(session: Arc<Session>, root: Vec<u8>, follow_symlinks: bool) -> Arc<RemoteFs> {
+        let ext = session.extensions();
+        Arc::new(RemoteFs {
+            session,
+            root,
+            follow_symlinks,
+            ext,
+            requests: AtomicU64::new(0),
+            state: Mutex::new(State {
+                inodes: InodeTable::new(),
+                attrs: TtlCache::new(CACHE_TTL),
+                listings: TtlCache::new(CACHE_TTL),
+                negative: TtlCache::new(CACHE_TTL),
+            }),
+        })
+    }
+
+    /// SFTP requests sent so far.
+    pub fn request_count(&self) -> u64 {
+        self.requests.load(Ordering::Relaxed)
+    }
+
+    pub fn can_fsync(&self) -> bool {
+        self.ext.fsync
+    }
+
+    /// Counts one SFTP request; call right before sending it.
+    fn tick(&self) {
+        self.requests.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+
+    fn remote(&self, rel: &[u8]) -> Vec<u8> {
+        match (rel.is_empty(), self.root.last()) {
+            (true, _) => self.root.clone(),
+            (false, Some(b'/')) => [&self.root[..], rel].concat(),
+            (false, _) => [&self.root[..], b"/", rel].concat(),
+        }
+    }
+
+    fn path_of(&self, ino: Ino) -> Result<Arc<[u8]>> {
+        self.state().inodes.path(ino).ok_or(Error::NotFound)
+    }
+
+    /// Relative path of `name` in `parent`.
+    fn child(&self, parent: Ino, name: &[u8]) -> Result<Vec<u8>> {
+        check_name(name)?;
+        Ok(join(&self.path_of(parent)?, name))
+    }
+
+    async fn lstat_remote(&self, remote: &[u8]) -> Result<FileAttributes> {
+        let ch = self.session.channels().await?;
+        self.tick();
+        Ok(ch.meta.lstat(remote.to_vec()).await?.attrs)
+    }
+
+    /// `stat` or `lstat` per `follow_symlinks`; a dangling link keeps its own attributes.
+    async fn fetch(&self, rel: &[u8]) -> Result<FileAttributes> {
+        let remote = self.remote(rel);
+        if !self.follow_symlinks {
+            return self.lstat_remote(&remote).await;
+        }
+        let ch = self.session.channels().await?;
+        self.tick();
+        match ch.meta.stat(remote.clone()).await.map_err(Error::from) {
+            Ok(a) => Ok(a.attrs),
+            Err(Error::SessionLost) => Err(Error::SessionLost),
+            Err(e) => match self.lstat_remote(&remote).await {
+                Ok(l) if l.is_symlink() => Ok(l),
+                _ => Err(e),
+            },
+        }
+    }
+
+    /// Fresh attributes of `rel`, cached; a missing path goes to the negative cache.
+    async fn load(&self, rel: &[u8]) -> Result<Attr> {
+        match self.fetch(rel).await {
+            Ok(a) => {
+                let mut st = self.state();
+                let attr = Attr::from_sftp(st.inodes.ino(rel), &a);
+                st.attrs.insert(attr.ino, attr, Instant::now());
+                st.negative.remove(&rel.to_vec());
+                Ok(attr)
+            }
+            Err(Error::NotFound) => {
+                if !rel.is_empty() {
+                    self.state()
+                        .negative
+                        .insert(rel.to_vec(), (), Instant::now());
+                }
+                Err(Error::NotFound)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Cached attributes of `rel`: `Some(Err(NotFound))` on a negative hit, `None` on a miss.
+    fn cached(&self, rel: &[u8]) -> Option<Result<Attr>> {
+        let st = self.state();
+        let now = Instant::now();
+        if st.negative.get(&rel.to_vec(), now).is_some() {
+            return Some(Err(Error::NotFound));
+        }
+        let ino = st.inodes.get(rel)?;
+        st.attrs.get(&ino, now).map(Ok)
+    }
+
+    async fn lookup_rel(&self, rel: &[u8]) -> Result<Attr> {
+        match self.cached(rel) {
+            Some(r) => r,
+            None => self.load(rel).await,
+        }
+    }
+
+    /// Drops what a mutation of `rel` makes stale: its attributes and listing, its parent's
+    /// attributes (mtime) and listing, its negative entry.
+    fn invalidate(st: &mut State, rel: &[u8]) {
+        if let Some(ino) = st.inodes.get(rel) {
+            st.attrs.remove(&ino);
+            st.listings.remove(&ino);
+        }
+        if let Some(parent) = st.inodes.get(parent_of(rel)) {
+            st.listings.remove(&parent);
+            st.attrs.remove(&parent);
+        }
+        st.negative.remove(&rel.to_vec());
+    }
+
+    /// `SSH_FX_FAILURE` is ambiguous: refines an `Io` error to `AlreadyExists` when `rel` exists.
+    async fn exists_or(&self, e: Error, rel: &[u8]) -> Error {
+        match e {
+            Error::Io(_) if self.lstat_remote(&self.remote(rel)).await.is_ok() => {
+                Error::AlreadyExists
+            }
+            e => e,
+        }
+    }
+
+    pub async fn lookup(&self, parent: Ino, name: &[u8]) -> Result<Attr> {
+        let rel = self.child(parent, name)?;
+        self.lookup_rel(&rel).await
+    }
+
+    /// `path` is relative to the root, components separated by `/`.
+    pub async fn lookup_path(&self, path: &[u8]) -> Result<Attr> {
+        let mut attr = self.getattr(inodes::ROOT).await?;
+        for name in path.split(|&b| b == b'/').filter(|c| !c.is_empty()) {
+            attr = self.lookup(attr.ino, name).await?;
+        }
+        Ok(attr)
+    }
+
+    pub async fn getattr(&self, ino: Ino) -> Result<Attr> {
+        if let Some(a) = self.state().attrs.get(&ino, Instant::now()) {
+            return Ok(a);
+        }
+        let rel = self.path_of(ino)?;
+        self.load(&rel).await
+    }
+
+    pub async fn readdir(&self, ino: Ino) -> Result<Arc<Listing>> {
+        if let Some(l) = self.state().listings.get(&ino, Instant::now()) {
+            return Ok(l);
+        }
+        let dir = self.path_of(ino)?;
+        let remote = self.remote(&dir);
+        let ch = self.session.channels().await?;
+        self.tick();
+        let handle = ch.meta.opendir(remote).await?.handle;
+        let mut files = Vec::new();
+        let read = loop {
+            self.tick();
+            match ch.meta.readdir(handle.clone()).await {
+                Ok(name) => files.extend(name.files),
+                Err(e) if is_eof(&e) => break Ok(()),
+                Err(e) => break Err(Error::from(e)),
+            }
+        };
+        self.tick();
+        let closed = ch.meta.close(handle).await;
+        read?;
+        closed?;
+
+        files.retain(|f| f.filename.as_bytes() != b"." && f.filename.as_bytes() != b"..");
+        if self.follow_symlinks {
+            for f in files.iter_mut().filter(|f| f.attrs.is_symlink()) {
+                let target = self.remote(&join(&dir, f.filename.as_bytes()));
+                self.tick();
+                match ch.meta.stat(target).await.map_err(Error::from) {
+                    Ok(a) => f.attrs = a.attrs,
+                    Err(Error::SessionLost) => return Err(Error::SessionLost),
+                    Err(_) => {} // dangling link: keep the lstat attributes
+                }
+            }
+        }
+
+        let now = Instant::now();
+        let mut st = self.state();
+        let mut entries = Vec::with_capacity(files.len());
+        let mut index = HashMap::with_capacity(files.len());
+        for f in files {
+            let rel = join(&dir, f.filename.as_bytes());
+            let attr = Attr::from_sftp(st.inodes.ino(&rel), &f.attrs);
+            st.attrs.insert(attr.ino, attr, now);
+            st.negative.remove(&rel);
+            index.insert(attr.ino, entries.len());
+            entries.push(DirEntry {
+                name: f.filename.into_bytes(),
+                attr,
+            });
+        }
+        let listing = Arc::new(Listing { entries, index });
+        st.listings.insert(ino, listing.clone(), now);
+        Ok(listing)
+    }
+
+    pub async fn readlink(&self, ino: Ino) -> Result<Vec<u8>> {
+        let remote = self.remote(&self.path_of(ino)?);
+        let ch = self.session.channels().await?;
+        self.tick();
+        let name = ch.meta.readlink(remote).await?;
+        let file = name.files.into_iter().next();
+        Ok(file
+            .ok_or_else(|| Error::Io("empty readlink reply".into()))?
+            .filename
+            .into_bytes())
+    }
+
+    /// `Unsupported` when the server does not announce `statvfs@openssh.com`.
+    pub async fn statfs(&self) -> Result<StatFs> {
+        if !self.ext.statvfs {
+            return Err(Error::Unsupported);
+        }
+        let ch = self.session.channels().await?;
+        self.tick();
+        let v = ch.meta.statvfs(self.root.clone()).await?;
+        Ok(StatFs {
+            total: v.blocks.saturating_mul(v.fragment_size),
+            free: v.blocks_avail.saturating_mul(v.fragment_size),
+            block_size: u32::try_from(v.block_size).unwrap_or(u32::MAX),
+        })
+    }
+
+    pub async fn setattr(&self, ino: Ino, set: SetAttr) -> Result<Attr> {
+        let rel = self.path_of(ino)?;
+        // SFTP v3 sets atime and mtime together: the missing one keeps its current value.
+        let (atime, mtime) = match (set.atime, set.mtime) {
+            (None, None) => (None, None),
+            (Some(a), Some(m)) => (Some(a), Some(m)),
+            (a, m) => {
+                let cur = self.getattr(ino).await?;
+                (Some(a.unwrap_or(cur.atime)), Some(m.unwrap_or(cur.mtime)))
+            }
+        };
+        let attrs = FileAttributes {
+            size: set.size,
+            permissions: set.perm.map(u32::from),
+            atime: atime.map(sftp_time),
+            mtime: mtime.map(sftp_time),
+            ..FileAttributes::empty()
+        };
+        let ch = self.session.channels().await?;
+        self.tick();
+        let r = ch.meta.setstat(self.remote(&rel), attrs).await;
+        Self::invalidate(&mut self.state(), &rel);
+        r?;
+        self.load(&rel).await
+    }
+
+    pub async fn create(
+        &self,
+        parent: Ino,
+        name: &[u8],
+        perm: u16,
+        exclusive: bool,
+        truncate: bool,
+    ) -> Result<Attr> {
+        let rel = self.child(parent, name)?;
+        let remote = self.remote(&rel);
+        let mut flags = OpenFlags::CREATE | OpenFlags::WRITE;
+        if exclusive {
+            flags |= OpenFlags::EXCLUDE;
+        } else if truncate {
+            flags |= OpenFlags::TRUNCATE;
+        }
+        let attrs = FileAttributes {
+            permissions: Some(perm.into()),
+            ..FileAttributes::empty()
+        };
+        let ino = self.state().inodes.ino(&rel);
+        let ch = self.session.channels().await?;
+        let data = ch.data_for(ino);
+        self.tick();
+        let opened = data.open(remote, flags, attrs).await.map_err(Error::from);
+        Self::invalidate(&mut self.state(), &rel);
+        let handle = match opened {
+            Ok(h) => h.handle,
+            Err(e) if exclusive => return Err(self.exists_or(e, &rel).await),
+            Err(e) => return Err(e),
+        };
+        self.tick();
+        data.close(handle).await?;
+        self.load(&rel).await
+    }
+
+    pub async fn mkdir(&self, parent: Ino, name: &[u8], perm: u16) -> Result<Attr> {
+        let rel = self.child(parent, name)?;
+        let attrs = FileAttributes {
+            permissions: Some(perm.into()),
+            ..FileAttributes::empty()
+        };
+        let ch = self.session.channels().await?;
+        self.tick();
+        let r = ch.meta.mkdir(self.remote(&rel), attrs).await;
+        Self::invalidate(&mut self.state(), &rel);
+        if let Err(e) = r {
+            return Err(self.exists_or(e.into(), &rel).await);
+        }
+        self.load(&rel).await
+    }
+
+    pub async fn symlink(&self, parent: Ino, name: &[u8], target: &[u8]) -> Result<Attr> {
+        let rel = self.child(parent, name)?;
+        let ch = self.session.channels().await?;
+        self.tick();
+        // OpenSSH's sftp-server reads SSH_FXP_SYMLINK's two paths in reverse order
+        // (target first), contrary to the draft; russh-sftp sends them in draft order.
+        let r = ch.meta.symlink(target.to_vec(), self.remote(&rel)).await;
+        Self::invalidate(&mut self.state(), &rel);
+        if let Err(e) = r {
+            return Err(self.exists_or(e.into(), &rel).await);
+        }
+        self.load(&rel).await
+    }
+
+    pub async fn remove(&self, parent: Ino, name: &[u8]) -> Result<()> {
+        let rel = self.child(parent, name)?;
+        let ch = self.session.channels().await?;
+        self.tick();
+        let r = ch.meta.remove(self.remote(&rel)).await;
+        self.forget(&rel);
+        r?;
+        Ok(())
+    }
+
+    pub async fn rmdir(&self, parent: Ino, name: &[u8]) -> Result<()> {
+        let rel = self.child(parent, name)?;
+        let ch = self.session.channels().await?;
+        self.tick();
+        let r = ch.meta.rmdir(self.remote(&rel)).await;
+        if let Err(e) = r {
+            Self::invalidate(&mut self.state(), &rel);
+            return Err(match self.exists_or(e.into(), &rel).await {
+                Error::AlreadyExists => Error::NotEmpty,
+                e => e,
+            });
+        }
+        self.forget(&rel);
+        Ok(())
+    }
+
+    /// After a successful removal: `rel` and its subtree lose their inos.
+    fn forget(&self, rel: &[u8]) {
+        let mut st = self.state();
+        Self::invalidate(&mut st, rel);
+        st.inodes.forget(rel);
+    }
+
+    pub async fn rename(
+        &self,
+        from_parent: Ino,
+        from_name: &[u8],
+        to_parent: Ino,
+        to_name: &[u8],
+    ) -> Result<()> {
+        let from = self.child(from_parent, from_name)?;
+        let to = self.child(to_parent, to_name)?;
+        let (rfrom, rto) = (self.remote(&from), self.remote(&to));
+        let ch = self.session.channels().await?;
+        let r = if self.ext.posix_rename {
+            self.tick();
+            ch.meta.posix_rename(rfrom, rto).await.map(drop)
+        } else {
+            self.tick();
+            match ch.meta.remove(rto.clone()).await.map_err(Error::from) {
+                Ok(_) | Err(Error::NotFound) => {}
+                Err(e) => return Err(e),
+            }
+            self.tick();
+            ch.meta.rename(rfrom, rto).await.map(drop)
+        };
+        let mut st = self.state();
+        // Before `InodeTable::rename`, which drops the overwritten target's ino.
+        Self::invalidate(&mut st, &to);
+        Self::invalidate(&mut st, &from);
+        if r.is_ok() {
+            st.inodes.rename(&from, &to);
+        }
+        drop(st);
+        r?;
+        Ok(())
+    }
+}
