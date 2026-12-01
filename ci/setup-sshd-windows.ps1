@@ -7,7 +7,7 @@ Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
 Start-Service sshd
 
 $key = Join-Path $env:RUNNER_TEMP 'amarre_test_ed25519'
-ssh-keygen -t ed25519 -N '""' -q -f $key
+ssh-keygen -t ed25519 -N '' -q -f $key
 # Windows OpenSSH ignores ~/.ssh/authorized_keys for administrators.
 $auth = 'C:\ProgramData\ssh\administrators_authorized_keys'
 Get-Content "$key.pub" | Set-Content -Encoding ascii $auth
