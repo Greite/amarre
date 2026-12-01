@@ -1,0 +1,4 @@
+- **Nom : Amarre** (vérifié le 2026-12-01).
+  - Marques (TMview : INPI, EUIPO, USPTO et autres offices) : aucune marque « AMARRE » identique pour des logiciels (classes 9 et 42). Deux marques voisines en classe 9 : `AMARRESOLUTIONS` (UE 018153851, logiciel de calcul d'arrimage de chargements ; « AMARRE SOLUTIONS » déposée en classe 42 en Espagne le 2026-09-11) et `AMARREE` (FR 4678917, « équipements de traitement de données », secteur maritime). `Amarré` (FR 4744310) couvre des étuis de téléphone en classe 9, sans rapport. Pas de dépôt de marque prévu en v1. Un dépôt futur en classe 9 dans l'UE pourrait rencontrer une opposition du titulaire d'`AMARRESOLUTIONS`.
+  - Domaines : `amarre.dev` et `amarre.io` libres ; `amarre.app` et `amarre.com` pris ; `amarre.fr` en vente.
+  - Dépôt `Greite/amarre`, binaire `amarre`, dossier de configuration `amarre`.

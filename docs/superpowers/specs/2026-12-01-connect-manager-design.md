@@ -1,4 +1,3 @@
-# Connect Manager — design
 
 Date : 2026-12-01
 Statut : validé en brainstorming, en attente de relecture de la spec écrite
@@ -41,12 +40,10 @@ Statistiques en direct, visionneuse de logs, ProxyJump, options de cache par mon
 
 ```mermaid
 flowchart LR
-  subgraph App["connect-manager (process UI, GPUI)"]
     UI[Fenêtre GPUI + tray]
     Sup[Supervisor]
     Store[(config.toml + coffre OS)]
   end
-  subgraph W1["connect-manager --mount A"]
     S1[Session SSH russh] --> F1[RemoteFs] --> A1[Adaptateur NFS / WinFsp]
   end
   UI <--> Sup
@@ -54,7 +51,6 @@ flowchart LR
   Sup --- Store
 ```
 
-**Un sous-processus par montage.** C'est le même exécutable, lancé en `connect-manager --mount <profile-id>`. Le mode worker n'initialise jamais GPUI. Un montage qui plante n'entraîne ni l'UI ni les autres montages.
 
 ### Workspace Cargo (2 crates)
 
@@ -212,7 +208,6 @@ Vérifications avant `Connecting` : lettre de lecteur déjà prise, dossier non 
 
 ### Profils
 
-Fichier `config.toml`, dans `~/Library/Application Support/connect-manager/` (macOS) ou `%APPDATA%\connect-manager\` (Windows).
 
 Champs : `id` (uuid), `name`, `host`, `port`, `user`, `remote_path`, `mount_point`, `auth = agent | key { path } | password`, `auto_mount`.
 
@@ -222,7 +217,6 @@ Aucun secret dans le TOML.
 
 ### Secrets
 
-`keyring`, service `connect-manager`, compte `<profile-id>/<password|passphrase>`. Écriture seulement si « Mémoriser » est coché dans le prompt. Suppression quand le profil est supprimé.
 
 Les types qui portent un secret ont un `Debug` masqué et ne sont jamais journalisés.
 
@@ -279,7 +273,6 @@ L'anneau qui tourne est la **seule animation** de l'app ; il est statique quand 
 ### Barre des menus (surface principale au quotidien)
 
 - Une entrée par profil (forme d'état + nom) : un clic monte ou démonte. `⌘1…⌘9` quand le menu est ouvert.
-- « Tout démonter », « Ouvrir Connect Manager… », « Quitter » (démonte tout).
 - Badge sur l'icône dès qu'un montage est en `Reconnecting` ou `Failed`.
 - Fermer la fenêtre garde l'app dans la barre des menus. Sur macOS, l'icône du Dock n'est visible que quand la fenêtre est ouverte.
 
