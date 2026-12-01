@@ -29,6 +29,9 @@ struct State {
     listings: TtlCache<Ino, Arc<Listing>>,
     /// Relative paths known not to exist.
     negative: TtlCache<Vec<u8>, ()>,
+    /// Bumped by every invalidation: a fetch that started before a bump does not cache
+    /// its result, which a concurrent mutation may have made stale.
+    epoch: u64,
 }
 
 pub struct RemoteFs {
@@ -84,6 +87,7 @@ impl RemoteFs {
                 attrs: TtlCache::new(CACHE_TTL),
                 listings: TtlCache::new(CACHE_TTL),
                 negative: TtlCache::new(CACHE_TTL),
+                epoch: 0,
             }),
         })
     }
@@ -130,39 +134,41 @@ impl RemoteFs {
         Ok(ch.meta.lstat(remote.to_vec()).await?.attrs)
     }
 
-    /// `stat` or `lstat` per `follow_symlinks`; a dangling link keeps its own attributes.
+    /// `lstat`, then `stat` for a link when following symlinks; a dangling link keeps its
+    /// own attributes.
     async fn fetch(&self, rel: &[u8]) -> Result<FileAttributes> {
         let remote = self.remote(rel);
-        if !self.follow_symlinks {
-            return self.lstat_remote(&remote).await;
+        let l = self.lstat_remote(&remote).await?;
+        if !self.follow_symlinks || !l.is_symlink() {
+            return Ok(l);
         }
         let ch = self.session.channels().await?;
         self.tick();
-        match ch.meta.stat(remote.clone()).await.map_err(Error::from) {
+        match ch.meta.stat(remote).await.map_err(Error::from) {
             Ok(a) => Ok(a.attrs),
             Err(Error::SessionLost) => Err(Error::SessionLost),
-            Err(e) => match self.lstat_remote(&remote).await {
-                Ok(l) if l.is_symlink() => Ok(l),
-                _ => Err(e),
-            },
+            Err(_) => Ok(l),
         }
     }
 
     /// Fresh attributes of `rel`, cached; a missing path goes to the negative cache.
     async fn load(&self, rel: &[u8]) -> Result<Attr> {
-        match self.fetch(rel).await {
+        let epoch = self.state().epoch;
+        let r = self.fetch(rel).await;
+        let mut st = self.state();
+        let fresh = st.epoch == epoch;
+        match r {
             Ok(a) => {
-                let mut st = self.state();
                 let attr = Attr::from_sftp(st.inodes.ino(rel), &a);
-                st.attrs.insert(attr.ino, attr, Instant::now());
+                if fresh {
+                    st.attrs.insert(attr.ino, attr, Instant::now());
+                }
                 st.negative.remove(&rel.to_vec());
                 Ok(attr)
             }
             Err(Error::NotFound) => {
-                if !rel.is_empty() {
-                    self.state()
-                        .negative
-                        .insert(rel.to_vec(), (), Instant::now());
+                if fresh && !rel.is_empty() {
+                    st.negative.insert(rel.to_vec(), (), Instant::now());
                 }
                 Err(Error::NotFound)
             }
@@ -200,6 +206,16 @@ impl RemoteFs {
             st.attrs.remove(&parent);
         }
         st.negative.remove(&rel.to_vec());
+        st.epoch += 1;
+    }
+
+    /// After a mutation of `rel`. A success can make paths below `rel` appear (a directory
+    /// renamed or linked there), and negative entries are per path: they all go.
+    fn mutated(st: &mut State, rel: &[u8], ok: bool) {
+        Self::invalidate(st, rel);
+        if ok {
+            st.negative.clear();
+        }
     }
 
     /// `SSH_FX_FAILURE` is ambiguous: refines an `Io` error to `AlreadyExists` when `rel` exists.
@@ -240,6 +256,7 @@ impl RemoteFs {
         }
         let dir = self.path_of(ino)?;
         let remote = self.remote(&dir);
+        let epoch = self.state().epoch;
         let ch = self.session.channels().await?;
         self.tick();
         let handle = ch.meta.opendir(remote).await?.handle;
@@ -272,12 +289,15 @@ impl RemoteFs {
 
         let now = Instant::now();
         let mut st = self.state();
+        let fresh = st.epoch == epoch;
         let mut entries = Vec::with_capacity(files.len());
         let mut index = HashMap::with_capacity(files.len());
         for f in files {
             let rel = join(&dir, f.filename.as_bytes());
             let attr = Attr::from_sftp(st.inodes.ino(&rel), &f.attrs);
-            st.attrs.insert(attr.ino, attr, now);
+            if fresh {
+                st.attrs.insert(attr.ino, attr, now);
+            }
             st.negative.remove(&rel);
             index.insert(attr.ino, entries.len());
             entries.push(DirEntry {
@@ -286,7 +306,9 @@ impl RemoteFs {
             });
         }
         let listing = Arc::new(Listing { entries, index });
-        st.listings.insert(ino, listing.clone(), now);
+        if fresh {
+            st.listings.insert(ino, listing.clone(), now);
+        }
         Ok(listing)
     }
 
@@ -368,7 +390,7 @@ impl RemoteFs {
         let data = ch.data_for(ino);
         self.tick();
         let opened = data.open(remote, flags, attrs).await.map_err(Error::from);
-        Self::invalidate(&mut self.state(), &rel);
+        Self::mutated(&mut self.state(), &rel, opened.is_ok());
         let handle = match opened {
             Ok(h) => h.handle,
             Err(e) if exclusive => return Err(self.exists_or(e, &rel).await),
@@ -388,7 +410,7 @@ impl RemoteFs {
         let ch = self.session.channels().await?;
         self.tick();
         let r = ch.meta.mkdir(self.remote(&rel), attrs).await;
-        Self::invalidate(&mut self.state(), &rel);
+        Self::mutated(&mut self.state(), &rel, r.is_ok());
         if let Err(e) = r {
             return Err(self.exists_or(e.into(), &rel).await);
         }
@@ -402,7 +424,7 @@ impl RemoteFs {
         // OpenSSH's sftp-server reads SSH_FXP_SYMLINK's two paths in reverse order
         // (target first), contrary to the draft; russh-sftp sends them in draft order.
         let r = ch.meta.symlink(target.to_vec(), self.remote(&rel)).await;
-        Self::invalidate(&mut self.state(), &rel);
+        Self::mutated(&mut self.state(), &rel, r.is_ok());
         if let Err(e) = r {
             return Err(self.exists_or(e.into(), &rel).await);
         }
@@ -414,9 +436,7 @@ impl RemoteFs {
         let ch = self.session.channels().await?;
         self.tick();
         let r = ch.meta.remove(self.remote(&rel)).await;
-        self.forget(&rel);
-        r?;
-        Ok(())
+        self.removed(&rel, r.map(drop).map_err(Error::from))
     }
 
     pub async fn rmdir(&self, parent: Ino, name: &[u8]) -> Result<()> {
@@ -424,22 +444,24 @@ impl RemoteFs {
         let ch = self.session.channels().await?;
         self.tick();
         let r = ch.meta.rmdir(self.remote(&rel)).await;
-        if let Err(e) = r {
-            Self::invalidate(&mut self.state(), &rel);
-            return Err(match self.exists_or(e.into(), &rel).await {
+        match self.removed(&rel, r.map(drop).map_err(Error::from)) {
+            Err(e) => Err(match self.exists_or(e, &rel).await {
                 Error::AlreadyExists => Error::NotEmpty,
                 e => e,
-            });
+            }),
+            ok => ok,
         }
-        self.forget(&rel);
-        Ok(())
     }
 
-    /// After a successful removal: `rel` and its subtree lose their inos.
-    fn forget(&self, rel: &[u8]) {
+    /// Removal done (or already done: `NotFound`): `rel` and its subtree lose their inos.
+    /// Refused: the entry still exists, only its caches go.
+    fn removed(&self, rel: &[u8], r: Result<()>) -> Result<()> {
         let mut st = self.state();
         Self::invalidate(&mut st, rel);
-        st.inodes.forget(rel);
+        if matches!(r, Ok(()) | Err(Error::NotFound)) {
+            st.inodes.forget(rel);
+        }
+        r
     }
 
     pub async fn rename(
@@ -455,25 +477,48 @@ impl RemoteFs {
         let ch = self.session.channels().await?;
         let r = if self.ext.posix_rename {
             self.tick();
-            ch.meta.posix_rename(rfrom, rto).await.map(drop)
+            ch.meta
+                .posix_rename(rfrom, rto)
+                .await
+                .map(drop)
+                .map_err(Error::from)
+        } else if from == to {
+            return Ok(());
         } else {
+            // Plain SFTP rename refuses an existing target: remove it only once the rename
+            // failed and the target exists, so a missing source never costs the target.
             self.tick();
-            match ch.meta.remove(rto.clone()).await.map_err(Error::from) {
-                Ok(_) | Err(Error::NotFound) => {}
-                Err(e) => return Err(e),
+            match ch
+                .meta
+                .rename(rfrom.clone(), rto.clone())
+                .await
+                .map_err(Error::from)
+            {
+                Ok(_) => Ok(()),
+                Err(Error::SessionLost) => Err(Error::SessionLost),
+                Err(e) => {
+                    if self.lstat_remote(&rto).await.is_err() {
+                        return Err(e);
+                    }
+                    self.tick();
+                    ch.meta.remove(rto.clone()).await?;
+                    self.tick();
+                    ch.meta
+                        .rename(rfrom, rto)
+                        .await
+                        .map(drop)
+                        .map_err(Error::from)
+                }
             }
-            self.tick();
-            ch.meta.rename(rfrom, rto).await.map(drop)
         };
         let mut st = self.state();
         // Before `InodeTable::rename`, which drops the overwritten target's ino.
-        Self::invalidate(&mut st, &to);
+        Self::mutated(&mut st, &to, r.is_ok());
         Self::invalidate(&mut st, &from);
         if r.is_ok() {
             st.inodes.rename(&from, &to);
         }
         drop(st);
-        r?;
-        Ok(())
+        r
     }
 }

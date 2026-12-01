@@ -111,6 +111,19 @@ async fn mkdir_rmdir_symlink_readlink() {
     fs.symlink(ROOT, b"broken", b"nowhere").await.unwrap();
 
     let follow = mount(&server, true).await;
+    // Follow mode: one lstat for a plain entry or a miss, a stat on top only for links.
+    let before = follow.request_count();
+    assert_eq!(follow.lookup(ROOT, b"d").await.unwrap().kind, FileKind::Dir);
+    assert!(follow.lookup(ROOT, b"zz").await.is_err());
+    assert_eq!(follow.request_count() - before, 2);
+    assert_eq!(
+        follow.lookup(ROOT, b"broken").await.unwrap().kind,
+        FileKind::Symlink
+    );
+    assert_eq!(
+        follow.lookup(ROOT, b"l").await.unwrap().kind,
+        FileKind::File
+    );
     let listing = follow.readdir(ROOT).await.unwrap();
     let attr = |name: &[u8]| {
         listing
@@ -122,12 +135,17 @@ async fn mkdir_rmdir_symlink_readlink() {
     };
     assert_eq!((attr(b"l").kind, attr(b"l").size), (FileKind::File, 3));
     assert_eq!(attr(b"broken").kind, FileKind::Symlink);
-    assert_eq!(
-        follow.lookup(ROOT, b"broken").await.unwrap().kind,
-        FileKind::Symlink
-    );
 
+    let f = fs.lookup(d.ino, b"f").await.unwrap();
     fs.remove(d.ino, b"f").await.unwrap();
+    assert_eq!(
+        fs.lookup(d.ino, b"f").await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        fs.getattr(f.ino).await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
     fs.rmdir(ROOT, b"d").await.unwrap();
 
     let s = fs.statfs().await.unwrap();
@@ -136,6 +154,56 @@ async fn mkdir_rmdir_symlink_readlink() {
         fs.lookup(ROOT, b"d").await.unwrap_err().kind(),
         ErrorKind::NotFound
     );
+}
+
+#[tokio::test]
+async fn refused_remove_keeps_ino() {
+    let server = TestServer::start();
+    server.exec("mkdir ro && touch ro/f && chmod 555 ro");
+    let fs = mount(&server, false).await;
+    let f = fs.lookup_path(b"ro/f").await.unwrap();
+    let ro = fs.lookup(ROOT, b"ro").await.unwrap();
+    assert_eq!(
+        fs.remove(ro.ino, b"f").await.unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+    assert_eq!(fs.getattr(f.ino).await.unwrap().ino, f.ino);
+    server.exec("chmod 755 ro");
+}
+
+#[tokio::test]
+async fn rename_dir_clears_negative_entries_below_target() {
+    let server = TestServer::start();
+    server.exec("mkdir d e && touch e/x");
+    let fs = mount(&server, false).await;
+    let d = fs.lookup(ROOT, b"d").await.unwrap();
+    assert_eq!(
+        fs.lookup(d.ino, b"x").await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    fs.rename(ROOT, b"e", ROOT, b"d").await.unwrap();
+    fs.lookup_path(b"d/x").await.unwrap();
+}
+
+#[tokio::test]
+async fn dir_rename_across_parents_keeps_subtree_inos() {
+    let server = TestServer::start();
+    server.exec("mkdir -p a/sub b && touch a/sub/f");
+    let fs = mount(&server, false).await;
+    let sub = fs.lookup_path(b"a/sub").await.unwrap();
+    let f = fs.lookup_path(b"a/sub/f").await.unwrap();
+    let (a, b) = (
+        fs.lookup(ROOT, b"a").await.unwrap(),
+        fs.lookup(ROOT, b"b").await.unwrap(),
+    );
+    fs.rename(a.ino, b"sub", b.ino, b"sub").await.unwrap();
+    assert_eq!(fs.lookup_path(b"b/sub").await.unwrap().ino, sub.ino);
+    assert_eq!(fs.lookup_path(b"b/sub/f").await.unwrap().ino, f.ino);
+    assert_eq!(
+        fs.lookup_path(b"a/sub/f").await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(server.exec("ls b/sub"), "f\n");
 }
 
 #[tokio::test]
