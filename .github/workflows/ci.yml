@@ -87,6 +87,16 @@ jobs:
               Write-Host "first pass: read_async +$($r1 - $r0); re-read: read_async +$($r2 - $r1)"
               $verdict = if ($r2 -eq $r1) { 'ACTIVE' } else { 'INACTIVE' }
               Write-Host "T=${t}: Cache Manager $verdict"
+
+              # Close, wait 5 s, reopen: does the cached data outlive the last handle?
+              Start-Sleep 5
+              $r3 = Reads $log
+              $fs = [IO.FileStream]::new('X:\hello.txt', 'Open', 'Read', 'ReadWrite', 1)
+              $third = ReadAll $fs
+              $fs.Close()
+              $r4 = Reads $log
+              if ($third -ne 'hello') { throw "unexpected reopen read '$third'" }
+              Write-Host "reopen after 5 s: read_async +$($r4 - $r3)"
             } finally {
               if (-not $p.WaitForExit(60000)) { $p.Kill() }
               Write-Host "--- spike stdout/stderr (exit $($p.ExitCode)) ---"
