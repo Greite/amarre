@@ -56,14 +56,15 @@ flowchart LR
 
 **Un sous-processus par montage.** C'est le même exécutable, lancé en `amarre --mount <profile-id>`. Le mode worker n'initialise jamais GPUI. Un montage qui plante n'entraîne ni l'UI ni les autres montages.
 
-### Workspace Cargo (2 crates)
+### Workspace Cargo (3 crates)
 
 - `engine` (lib, sans UI)
   - `ssh` : connexion `russh`, authentification (mot de passe, clé, agent), known_hosts, import `ssh2-config`.
   - `fs` : `RemoteFs`, système de fichiers SFTP (§3).
   - `nfs` (`cfg(unix)`, utilisé sur macOS) : adaptateur `nfs3_server` (§4).
-  - `winfsp` (`cfg(windows)`) : adaptateur `winfsp`.
+  - `mount::winfsp` (`cfg(windows)`) : adaptateur WinFsp, sur `winfsp-ffi` (§4).
   - `worker` : boucle du sous-processus et types du protocole.
+- `winfsp-ffi` (lib, contenu `cfg(windows)`) : liaisons FFI écrites à la main pour la partie de l'API C de WinFsp 2.1 qu'utilise l'adaptateur, et chargement de `winfsp-x64.dll` à l'exécution (§4, §10).
 - `app` (bin) : UI GPUI (`gpui`, `gpui-component`), supervisor, profils, coffre (`keyring`), tray (`tray-icon`), lancement au login (`auto-launch`), i18n (`rust-i18n`, `sys-locale`). Le point d'entrée dirige `--mount`/`--test` vers `engine::worker`.
 
 Pas de trait `Vfs` : `RemoteFs` est la seule implémentation et les adaptateurs l'appellent directement. Un futur adaptateur FSKit l'appellera de la même façon.
@@ -97,7 +98,7 @@ Règles :
 
 ### Concurrence dans le worker
 
-Runtime tokio multi-thread. `nfs3_server` est async et tourne directement dessus. Les callbacks WinFsp de lecture, d'écriture et de listage passent par `AsyncFileSystemContext` sur ce même runtime ; les autres, synchrones, arrivent sur les threads de WinFsp et appellent `Handle::block_on`. Ce ne sont pas des threads tokio, donc sans risque.
+Runtime tokio multi-thread. `nfs3_server` est async et tourne directement dessus. Sous Windows, tous les callbacks WinFsp sont synchrones : ils arrivent sur les threads du dispatcher de WinFsp (16, une constante de `engine::config`) et appellent `Handle::block_on`. Ce ne sont pas des threads tokio, donc sans risque. Le chemin asynchrone de WinFsp (`STATUS_PENDING`, puis `FspFileSystemSendResponse`) n'est envisagé qu'au jalon 5, si le profilage montre des threads du dispatcher saturés.
 
 ## 3. Moteur de fichiers : `RemoteFs`
 
@@ -126,14 +127,14 @@ Table bidirectionnelle `chemin ↔ u64`, stable pendant toute la durée du monta
 
 - **Cache LRU de handles SFTP ouverts** (~256 entrées, fermeture après 5 s d'inactivité). NFS n'ayant ni open ni close, il évite de rouvrir le fichier à chaque READ. Chaque entrée retient son canal de données ; un handle en cours d'utilisation n'est ni expiré ni évincé.
 - **Read-ahead** dès qu'une lecture séquentielle est détectée. La fenêtre grandit de 128 KiB à 8 MiB, en requêtes de la taille annoncée par `limits@openssh.com` (32 KiB sinon). Les lectures aléatoires partent directement.
-- Pas de cache disque : on s'appuie sur le cache de pages du noyau (client NFS macOS ; sous Windows, Cache Manager via WinFsp, EN ATTENTE du spike WinFsp, voir §4).
+- Pas de cache disque : on s'appuie sur le cache de pages du noyau (client NFS macOS). Sous Windows, le Cache Manager est inactif avec `FileInfoTimeout = 5000` (mesuré, voir §4) : chaque lecture arrive à l'adaptateur et passe par le read-ahead.
 
 ### Écriture
 
 Règle : **aucune écriture n'est déclarée réussie avant que le serveur l'ait acquittée.** Pas d'erreur différée vers un point de l'API qui ne peut pas la remonter.
 
 - Chaque appel d'écriture de l'adaptateur (`WRITE` NFS, `write` WinFsp) est découpé en requêtes SFTP de la taille de `limits@openssh.com`. Ces requêtes partent en parallèle sur le canal de données, et l'appel ne répond qu'une fois **tous** les acquittements reçus. Une seule erreur fait échouer l'appel. SFTP v3 ne distingue que quelques statuts : `SSH_FX_PERMISSION_DENIED` donne `NFS3ERR_ACCES`/`STATUS_ACCESS_DENIED`, et tout le reste, disque plein compris (`SSH_FX_FAILURE`), donne `NFS3ERR_IO`/`STATUS_UNEXPECTED_IO_ERROR`.
-- Le débit vient du parallélisme entre appels : le noyau émet plusieurs écritures simultanées (client NFS macOS ; sous Windows, lazy writer si le Cache Manager est actif, EN ATTENTE du spike, voir §4), et chacune est elle-même découpée en parallèle. Aucun acquittement n'est anticipé.
+- Le débit vient du parallélisme entre appels : le noyau émet plusieurs écritures simultanées (client NFS macOS ; sous Windows, sans Cache Manager, les écritures concurrentes des applications, servies par plusieurs threads du dispatcher WinFsp, voir §4), et chacune est elle-même découpée en parallèle. Aucun acquittement n'est anticipé.
 - Un acquittement SFTP signifie que `sftp-server` a fait son `write(2)` : la donnée est dans le cache de pages du serveur. Elle survit à la perte du réseau, du worker ou du client, mais pas à une coupure de courant du serveur.
 - Durabilité sur disque : `fsync@openssh.com` sur le handle ouvert. Il est déclenché par un `WRITE` NFS demandé en `DATA_SYNC` ou `FILE_SYNC`, par `COMMIT` (NFS) et par `flush` (WinFsp, c'est-à-dire `FlushFileBuffers`). Son erreur est renvoyée à l'appelant ; on ne déclare jamais un niveau de stabilité plus fort que celui obtenu (RFC 1813 §3.3.7 et §3.3.21).
 - **Serveur sans `fsync@openssh.com`** (extension non annoncée) : rien ne peut être rendu durable, donc **le montage se fait en lecture seule**. L'état passe en `Mounted { read_only: true }` et un `Log` d'avertissement en donne la raison. Un serveur qui annonce l'extension mais refuse la requête fait échouer l'opération concernée (`NFS3ERR_IO`, ou une erreur de `FlushFileBuffers`).
@@ -179,12 +180,14 @@ Règle : **aucune écriture n'est déclarée réussie avant que le serveur l'ait
 
 ### Windows : WinFsp
 
-- `winfsp::FileSystemContext` implémenté sur `RemoteFs`.
+- Adaptateur sur `RemoteFs`, écrit contre l'API C de WinFsp 2.1 (`FspFileSystemCreate`, `FspFileSystemSetMountPoint`, `FspFileSystemStartDispatcher`…) au moyen de liaisons maison, la crate `winfsp-ffi` : structures `#[repr(C)]` reprises des en-têtes de WinFsp, tailles et offsets vérifiés à la compilation. Les crates Rust `winfsp`/`winfsp-sys` ne sont pas utilisées, parce qu'elles sont sous GPL-3.0 (§10).
+- `winfsp-x64.dll` est chargée à l'exécution : dossier d'installation lu dans le registre (`HKLM\SOFTWARE\WOW6432Node\WinFsp`, valeur `InstallDir`), `LoadLibraryW` du chemin complet `bin\winfsp-x64.dll`, puis `GetProcAddress` de chaque fonction. Ni bibliothèque d'import ni `/DELAYLOAD` : le build n'a pas besoin de WinFsp, et le binaire démarre sans lui. DLL ou clé de registre absentes → `WinFspMissing`.
+- Appels synchrones (§2) : chaque callback appelle `RemoteFs` par `Handle::block_on`. Aucune panique ne traverse la frontière FFI : elle devient `STATUS_UNEXPECTED_IO_ERROR`.
 - Montage sur une lettre de lecteur (par défaut la première libre en partant de `Z:`) ou sur un dossier : absent, ou vide et alors supprimé juste avant le montage (WinFsp exige un dossier inexistant). Libellé du volume = nom du profil.
-- `FileInfoTimeout` aligné sur le TTL : cache de métadonnées WinFsp actif. Cache Manager : [EN ATTENTE du spike WinFsp du jalon 1 : la crate `winfsp` ne le documente actif qu'avec `FileInfoTimeout = u32::MAX` ; le spike mesure s'il l'est à 5000 ms, et cette section et la limite ci-dessous suivent son résultat].
-- `write` répond après les acquittements (§3) ; `flush` fait `fsync@openssh.com` et renvoie son erreur à `FlushFileBuffers`. `cleanup` ne renvoie rien, donc aucune erreur n'y est différée. Pour la lecture seule (serveur sans `fsync@openssh.com`), `VolumeParams::read_only_volume(true)`.
-- `flush_and_purge_on_cleanup = true` : les données en cache sont poussées au serveur à la fermeture du dernier handle, au lieu d'attendre le lazy writer.
-- **Limite** (si le Cache Manager est actif, voir ci-dessus) : une écriture faite par le lazy writer après le retour de `WriteFile` n'a plus d'appelant. Une application qui n'appelle pas `FlushFileBuffers` ne voit pas l'échec : il apparaît seulement dans le message système « Échec de l'écriture différée » et dans la notification de l'app (§3), comme sur un partage SMB. Le remède éventuel (réglage de `FileInfoTimeout`) est choisi d'après le spike du jalon 1 et le test de panne du §9.
+- `FileInfoTimeout = 5000`, aligné sur le TTL : cache de métadonnées WinFsp actif. Cache Manager : **inactif** à 5000 ms, mesuré au spike du jalon 1 (`docs/spikes.md`, « WinFsp » : une relecture et une réouverture repassent par `read`). Le pilote WinFsp 2.1 ne l'active qu'avec `FileInfoTimeout = u32::MAX`. La v1 garde 5000 : pas de cache de données sous Windows, et la limite ci-dessous ne s'applique pas. Le Cache Manager (`u32::MAX`) et l'invalidation qu'il exigerait (une modification distante resterait invisible tant qu'un handle est ouvert sur le fichier) sont étudiés au jalon 5.
+- `write` répond après les acquittements (§3) ; `flush` fait `fsync@openssh.com` et renvoie son erreur à `FlushFileBuffers`. `cleanup` ne renvoie rien, donc aucune erreur n'y est différée. Pour la lecture seule (serveur sans `fsync@openssh.com`), drapeau `ReadOnlyVolume` ; WinFsp ne fait que l'annoncer, l'adaptateur refuse donc lui-même toute modification (`STATUS_MEDIA_WRITE_PROTECTED`).
+- `FlushAndPurgeOnCleanup` : si le Cache Manager est actif, les données en cache sont poussées au serveur à la fermeture du dernier handle, au lieu d'attendre le lazy writer. Sans effet à 5000 ms ; gardé pour le jalon 5.
+- **Limite** (Cache Manager actif seulement, donc pas en v1) : une écriture faite par le lazy writer après le retour de `WriteFile` n'a plus d'appelant. Une application qui n'appelle pas `FlushFileBuffers` ne voit pas l'échec : il apparaît seulement dans le message système « Échec de l'écriture différée » et dans la notification de l'app (§3), comme sur un partage SMB. À 5000 ms, chaque `WriteFile` attend `write`, qui attend les acquittements : l'erreur revient à l'application (vérifié par le test de panne du §9).
 - Volume déclaré sensible à la casse, conformément au serveur.
 - Erreurs SFTP traduites en `NTSTATUS`.
 - WinFsp absent au démarrage : message dans l'UI avec un lien d'installation. L'installeur de l'app enchaîne normalement le MSI WinFsp (§10).
@@ -354,6 +357,7 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
   - Compatible avec GPUI (Apache-2.0).
   - Conforme à l'Open Source Definition, donc l'exception FLOSS de WinFsp s'applique : on peut lier WinFsp et redistribuer son installeur non modifié.
   - Obligations : afficher « WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos » avec un lien vers le dépôt WinFsp dans l'UI (À propos) et dans la documentation ; ne jamais distribuer l'app avec du logiciel propriétaire.
+  - Liaisons WinFsp : les crates Rust `winfsp` (0.13.2) et `winfsp-sys` (0.12.1) sont sous GPL-3.0 sans exception, ce qui imposerait la GPL à Amarre. Amarre écrit donc ses propres liaisons (`winfsp-ffi`, `MIT OR Apache-2.0`) à partir des en-têtes de WinFsp et charge `winfsp-x64.dll` à l'exécution. L'exception FLOSS de WinFsp (permission de se lier à la DLL de WinFsp) couvre cet usage.
   - Dépendances sous BSD-3-Clause (dont `nfs3_server`) : leur avis de copyright et leur licence sont reproduits dans « À propos » et dans les archives distribuées.
 - **macOS** :
   - `.app` et DMG via `cargo-packager`, pour arm64 et x86_64 ;
@@ -381,7 +385,7 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
 1. **Spikes de risque** :
    - `mount_nfs` sans root (sinon plan B NetFS) ;
    - cohabitation de `tray-icon` et GPUI sur macOS et Windows ;
-   - « hello » WinFsp avec la crate `winfsp` ;
+   - « hello » WinFsp avec la crate `winfsp` (spike jetable ; le code livré passe par ses propres liaisons, §4) ;
    - sshd local utilisable sur les runners de CI.
 2. **`engine`** : SSH (authentification, agent, known_hosts), `RemoteFs`, tests d'intégration contre OpenSSH en Docker.
 3. **Adaptateurs NFS et WinFsp + worker `--mount`/`--test`** : adaptateur `nfs3_server` et contrat RFC 1813 testé sur le fil avec `nfs3_client`, premier montage réel sur les deux OS sans UI, tests de panne pendant l'écriture.

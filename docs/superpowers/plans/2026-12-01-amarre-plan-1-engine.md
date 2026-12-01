@@ -4,9 +4,9 @@
 
 **Goal:** Livrer le binaire `amarre`, dont le mode worker (`--mount` / `--test`, piloté en JSON lines sur stdin/stdout) monte un dossier SFTP sur macOS (NFSv3 local) et sur Windows (WinFsp), avec caches, écritures acquittées et reconnexion.
 
-**Architecture:** Workspace Cargo avec `crates/engine` (lib : SSH, `RemoteFs`, adaptateurs NFS/WinFsp, worker) et `crates/app` (bin : pour l'instant, uniquement l'aiguillage vers le worker ; l'UI GPUI arrive au plan 2). Le serveur NFSv3 est la crate `nfs3_server`, utilisée telle quelle. Les tests d'intégration tournent contre un vrai OpenSSH en Docker (Linux), les tests E2E contre le sshd local des runners macOS et Windows.
+**Architecture:** Workspace Cargo avec `crates/engine` (lib : SSH, `RemoteFs`, adaptateurs NFS/WinFsp, worker), `crates/winfsp-ffi` (lib : liaisons FFI écrites à la main pour l'API C de WinFsp, contenu Windows seulement) et `crates/app` (bin : pour l'instant, uniquement l'aiguillage vers le worker ; l'UI GPUI arrive au plan 2). Le serveur NFSv3 est la crate `nfs3_server`, utilisée telle quelle. Les tests d'intégration tournent contre un vrai OpenSSH en Docker (Linux), les tests E2E contre le sshd local des runners macOS et Windows.
 
-**Tech Stack:** Rust 1.97 (édition 2024), tokio, russh 0.65, russh-sftp 4.0 (feature `raw-string`), nfs3_server 0.11.1 (nfs3_client 0.9 pour les tests), winfsp 0.13.2, ssh2-config 0.9, serde/serde_json, thiserror 2, tracing.
+**Tech Stack:** Rust 1.97 (édition 2024), tokio, russh 0.65, russh-sftp 4.0 (feature `raw-string`), nfs3_server 0.11.1 (nfs3_client 0.9 pour les tests), WinFsp 2.1 par liaisons maison (`windows-sys` 0.101), ssh2-config 0.9, serde/serde_json, thiserror 2, tracing.
 
 **Spec:** `docs/superpowers/specs/2026-12-01-amarre-design.md`
 
@@ -15,7 +15,8 @@
 ## Global Constraints
 
 - Toolchain `1.97` fixée par `rust-toolchain.toml`, `edition = "2024"`, licence `MIT OR Apache-2.0` sur chaque crate.
-- Dépendances : `russh = "0.65"`, `russh-sftp = { version = "4.0", features = ["raw-string"] }`, `nfs3_server = "0.11.1"` (BSD-3-Clause, cible Unix), `nfs3_client = { version = "0.9", features = ["tokio"] }` (dev-dependency), `winfsp = "=0.13.2"` (cible Windows uniquement ; aussi en `[target.'cfg(windows)'.build-dependencies]` avec la feature `delayload` d'`engine` et d'`app`, Tasks 19 et 20), `ssh2-config = "0.9"`, `tokio = { version = "1", features = ["full"] }`, `serde`/`serde_json`, `thiserror = "2"`, `tracing`. Autorisées en plus : `uuid` (Task 6), `dirs` (Task 7), `futures` et `bytes` (Task 14), `libc` (`getuid`, Task 16), `tracing-appender` (Task 20) ; en dev-dependencies `sha2` et `tempfile` ; `objc2-net-fs` seulement si le plan B de la Task 2 est retenu. Pas de crate d'aléa : le `generation` NFS est `SystemTime::now()` en nanosecondes, tronqué en `u64`. Aucune autre dépendance sans justification dans le message de commit.
+- Dépendances : `russh = "0.65"`, `russh-sftp = { version = "4.0", features = ["raw-string"] }`, `nfs3_server = "0.11.1"` (BSD-3-Clause, cible Unix), `nfs3_client = { version = "0.9", features = ["tokio"] }` (dev-dependency), `windows-sys = "0.101"` (MIT OR Apache-2.0, cible Windows uniquement, dans `winfsp-ffi` et `engine` ; features listées aux Tasks 19 et 20), `ssh2-config = "0.9"`, `tokio = { version = "1", features = ["full"] }`, `serde`/`serde_json`, `thiserror = "2"`, `tracing`. Autorisées en plus : `uuid` (Task 6), `dirs` (Task 7), `futures` et `bytes` (Task 14), `libc` (`getuid`, Task 16), `tracing-appender` (Task 21) ; en dev-dependencies `sha2` et `tempfile` ; `objc2-net-fs` seulement si le plan B de la Task 2 est retenu. Pas de crate d'aléa : le `generation` NFS est `SystemTime::now()` en nanosecondes, tronqué en `u64`. Aucune autre dépendance sans justification dans le message de commit.
+- WinFsp n'est pas une dépendance Cargo. Les crates `winfsp` et `winfsp-sys` sont interdites dans `crates/` : elles sont sous GPL-3.0 sans exception, Amarre est `MIT OR Apache-2.0`. La crate du workspace `winfsp-ffi` (Task 19) déclare elle-même la partie de l'API C de WinFsp 2.1 dont l'adaptateur a besoin et charge `winfsp-x64.dll` à l'exécution (`LoadLibraryW` + `GetProcAddress`). Ni bibliothèque d'import, ni `/DELAYLOAD`, ni `build.rs`, ni WinFsp installé sur la machine de build.
 - Valeurs fixées par la spec, à reprendre telles quelles dans `engine::config` (Tasks 8 et 9), et nulle part ailleurs en littéral :
   - TTL du cache d'attributs, du cache de listings et du cache négatif : **5 s** ;
   - cache de handles : **256 entrées**, fermeture après **5 s** d'inactivité ;
@@ -24,17 +25,17 @@
   - canaux : **1** métadonnées + **3** données ; fenêtre SSH **16 MiB** (`TransportConfig`, Task 8) ;
   - keepalive **15 s**, coupure après **3** réponses manquées (`TransportConfig`, Task 8) ;
   - reconnexion : attente des opérations jusqu'à **30 s**, **5** tentatives au maximum.
-- Valeurs propres au plan, dans `engine::config` (Task 9) : délai d'une requête SFTP `request_timeout = 30 s`, backoff de reconnexion `backoff_base = 1 s` doublé à chaque tentative, plafonné à `backoff_max = 16 s`.
+- Valeurs propres au plan, dans `engine::config` (Task 9) : délai d'une requête SFTP `request_timeout = 30 s`, backoff de reconnexion `backoff_base = 1 s` doublé à chaque tentative, plafonné à `backoff_max = 16 s`. Ajoutée à la Task 20 : `WINFSP_DISPATCHER_THREADS: u32 = 16`, nombre de threads du dispatcher WinFsp (le maximum par défaut de WinFsp), avec un commentaire `// ponytail:` : callbacks synchrones ; le chemin asynchrone de WinFsp (`STATUS_PENDING` puis `FspFileSystemSendResponse`) seulement si le profilage du plan 3 montre des threads du dispatcher saturés.
 - macOS : `mount_nfs -o vers=3,tcp,port=P,mountport=P,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/<export> <point>`, avec `<export>` = les 8 premiers caractères de l'id du profil. Options de verrou décidées par le spike de la Task 2 (`docs/spikes.md`, « Montage NFS macOS ») : `locallocks` seul, la seule variante où `flock`/`lockf` ne finit pas en `ENOTSUP`. Point de montage par défaut `~/Mounts/<nom du profil>`.
-- Windows : `file_info_timeout = 5000` ms, `case_sensitive_search = true`, `flush_and_purge_on_cleanup = true`. Lettre par défaut : la première libre en descendant depuis `Z:`.
+- Windows : `FileInfoTimeout = 5000` ms (Cache Manager inactif à cette valeur, mesuré au spike de la Task 3), drapeaux `CaseSensitiveSearch` et `FlushAndPurgeOnCleanup`. Lettre par défaut : la première libre en descendant depuis `Z:`.
 - Écritures (spec §3 et §4) : un appel d'écriture ne répond qu'après **tous** les acquittements SFTP. Un `WRITE` NFS demandé en `DATA_SYNC`/`FILE_SYNC`, `COMMIT` et le `flush` WinFsp passent par `fsync@openssh.com`. On ne répond jamais un niveau de stabilité inférieur à celui demandé (RFC 1813 §3.3.7) : si le `fsync` échoue, l'opération échoue. Serveur qui n'annonce pas `fsync@openssh.com` → **montage en lecture seule**.
 - Les secrets ne passent que par stdin. Tout type qui en porte un a un `Debug` qui affiche `***`.
 - Noms de fichiers : octets bruts (`Vec<u8>`) de bout en bout, sans normalisation Unicode.
 - Git : travail sur `feature/engine-headless-mount`, commits conventionnels, intégration en fast-forward sur `main`. **Ne jamais forcer `user.name`/`user.email`.**
 - Les tâches Windows se vérifient sur le runner `windows-latest` (WinFsp installé par `choco install winfsp -y`). Le spike UI (Task 4) demande une machine Windows 11 x64 avec écran.
 - Les listes **Files** omettent les retouches de routine : `lib.rs`, `Cargo.toml`, `ci.yml`, `tests/support/mod.rs`, `docs/spikes.md` ; les implémenteurs peuvent les modifier.
-- Vérifier = `cargo test -p engine --lib <module>` pour les tests unitaires, `cargo test -p engine --test <fichier>` pour les fichiers d'intégration. `-- --include-ignored` seulement pour les tests qui demandent `AMARRE_TEST_SSH` (Tasks 19 et 21), jamais pour un `#[ignore = "Task 15"]`.
-- Étapes qu'un agent ne peut pas observer (fenêtre et tray de la Task 4, échec visible seulement sur le runner Windows à la Task 19) : l'implémenteur les rapporte « non vérifié par l'implémenteur », et le contrôleur vérifie (capture d'écran, log CI).
+- Vérifier = `cargo test -p engine --lib <module>` pour les tests unitaires, `cargo test -p engine --test <fichier>` pour les fichiers d'intégration. `-- --include-ignored` seulement pour les tests qui demandent `AMARRE_TEST_SSH` (Tasks 20 et 22), jamais pour un `#[ignore = "Task 15"]`.
+- Étapes qu'un agent ne peut pas observer (fenêtre et tray de la Task 4, échec visible seulement sur le runner Windows aux Tasks 19 et 20) : l'implémenteur les rapporte « non vérifié par l'implémenteur », et le contrôleur vérifie (capture d'écran, log CI).
 - Dans le shell des agents, `perl` est un builtin dont `flock` et `alarm` sont factices : appeler `/usr/bin/perl` explicitement.
 
 ## Review Focus
@@ -46,6 +47,7 @@
 5. **`remote_path` relatif ou commençant par `~`** : il est résolu par `realpath` côté serveur, la racine du montage est le dossier attendu, et un chemin inexistant donne `RemotePathMissing`. Test : Task 9 `remote_path_resolution`.
 6. **Niveau de stabilité NFS** : `committed` n'est jamais plus faible que `stable` ; `COMMIT` et les `WRITE` stables échouent si le `fsync` échoue ; sans `fsync@openssh.com`, tout `WRITE` donne `NFS3ERR_ROFS`. Tests : Task 17, sur le fil avec `nfs3_client`.
 7. **Reconnexion entre une écriture `UNSTABLE` et son `COMMIT`** : le serveur a pu perdre son cache. Le `COMMIT` (ou le `fsync`/`flush`) doit échouer, et pas réussir sur l'ancien contenu avec le même verifier. Le retry unique de la Task 15 refait toute l'opération `RemoteFs` (génération relue, contrôle de continuité refait), jamais le seul appel SFTP. Tests : Task 15 `fsync_refuses_after_reconnect_with_lost_cache`, Task 17 `commit_refused_after_reconnect_with_lost_cache`.
+8. **Frontière FFI WinFsp** : chaque structure a la taille et les offsets des en-têtes de WinFsp 2.1 (assertions évaluées à la compilation) ; aucune panique ne traverse un callback ; un contexte de fichier n'est libéré qu'à `Close` ; l'adaptateur n'est libéré qu'après `FspFileSystemStopDispatcher`. Tests : Task 19 (assertions de disposition, `create_and_delete_without_mount`), Task 20 (`panic_in_callback_is_unexpected_io_error`, `winfsp_mount`).
 
 ---
 
@@ -60,7 +62,7 @@
 - Create: `ci/setup-sshd-macos.sh`, `ci/setup-sshd-windows.ps1`
 
 **Interfaces:**
-- Produces: variables d'environnement CI `AMARRE_TEST_SSH=user@127.0.0.1:22` et `AMARRE_TEST_SSH_KEY=<chemin de clé privée sans passphrase>`, exportées par les deux scripts. Elles sont consommées par les Tasks 19 et 21. Les tests qui en dépendent sont `#[ignore]` sans condition, lisent les deux variables et font `panic!` avec un message clair si l'une manque (jamais de saut silencieux) ; la CI les lance avec `--include-ignored`.
+- Produces: variables d'environnement CI `AMARRE_TEST_SSH=user@127.0.0.1:22` et `AMARRE_TEST_SSH_KEY=<chemin de clé privée sans passphrase>`, exportées par les deux scripts. Elles sont consommées par les Tasks 20 et 22. Les tests qui en dépendent sont `#[ignore]` sans condition, lisent les deux variables et font `panic!` avec un message clair si l'une manque (jamais de saut silencieux) ; la CI les lance avec `--include-ignored`.
 
 - [ ] **Step 1 : créer la branche et le workspace**
 
@@ -88,7 +90,7 @@ Attendu : les 3 jobs sont verts et les étapes de sonde affichent `ok` et une li
 
 - [ ] **Step 6 : consigner les sondes**
 
-Créer `docs/spikes.md`, section « Runners CI » : ce qui a marché sur chaque OS, et le comptage `fsync@openssh.com` de chaque OS ; en cas d'échec, l'erreur exacte et la décision prise. Si sshd est impossible sur un runner, les E2E de cet OS passent en checklist manuelle (Task 21, Step 6). Si le comptage vaut 0 sous Windows, tout montage Windows sera en lecture seule : le signaler au contrôleur, qui tranche le sort des scénarios d'écriture Windows de la Task 21.
+Créer `docs/spikes.md`, section « Runners CI » : ce qui a marché sur chaque OS, et le comptage `fsync@openssh.com` de chaque OS ; en cas d'échec, l'erreur exacte et la décision prise. Si sshd est impossible sur un runner, les E2E de cet OS passent en checklist manuelle (Task 22, Step 6). Si le comptage vaut 0 sous Windows, tout montage Windows sera en lecture seule : le signaler au contrôleur, qui tranche le sort des scénarios d'écriture Windows de la Task 22.
 
 - [ ] **Step 7 : commit**
 
@@ -140,6 +142,8 @@ Dans `docs/spikes.md`, noter la commande ou l'API qui marche, le message d'erreu
 
 ### Task 3 : spike, WinFsp « hello »
 
+Historique : ce spike jetable utilise la crate `winfsp` (winfsp-rs). Le code livré ne l'utilise pas, parce qu'elle est sous GPL-3.0 sans exception : il passe par les liaisons maison de la Task 19. Les mesures restent valables pour Amarre : le Cache Manager, `FileInfoTimeout` et le démontage dépendent du pilote WinFsp 2.1, que la crate ne fait qu'appeler.
+
 **Files:**
 - Create: `spikes/winfsp-hello/` (package autonome avec sa propre table `[workspace]`, hors du workspace racine par `exclude = ["spikes"]` ; supprimé à la fin du jalon 3)
 - Modify: `.github/workflows/ci.yml` (job `spike-winfsp`, retiré avec la crate)
@@ -155,7 +159,7 @@ Le job `spike-winfsp` installe WinFsp et lance le binaire deux fois, avec `T = 5
 
 - [ ] **Step 3 : consigner**
 
-Noter dans `docs/spikes.md` les points de friction de la crate : build, `delayload`, signatures réellement nécessaires ; et, pour chaque `T`, si le Cache Manager est actif. La section WinFsp de la spec (§4, marquée en attente) et la Task 21 Step 5 suivent ce résultat.
+Noter dans `docs/spikes.md` les points de friction de la crate : build, `delayload`, signatures réellement nécessaires ; et, pour chaque `T`, si le Cache Manager est actif. La section WinFsp de la spec (§4, marquée en attente) et la Task 22 Step 5 suivent ce résultat.
 **Porte :** un échec bloquant ici → revenir à l'utilisateur avant la Task 19.
 
 - [ ] **Step 4 : commit**
@@ -210,7 +214,7 @@ Noter dans `docs/spikes.md` les crates et features retenues, la façon de faire 
   - `ErrorKind::i18n_key(self) -> &'static str`, au format `"error.<snake_case>"` ;
   - `impl From<russh_sftp::client::error::Error> for Error`.
 
-Correspondance de chaque variante, reprise telle quelle par `to_nfsstat` (Task 16) et `to_ntstatus` (Task 19), en `match` exhaustif sur `ErrorKind` (sans `_`), et testée variante par variante :
+Correspondance de chaque variante, reprise telle quelle par `to_nfsstat` (Task 16) et `to_ntstatus` (Task 20), en `match` exhaustif sur `ErrorKind` (sans `_`), et testée variante par variante :
 
 | `ErrorKind` | `nfsstat3` | `NTSTATUS` |
 |---|---|---|
@@ -223,7 +227,7 @@ Correspondance de chaque variante, reprise telle quelle par `to_nfsstat` (Task 1
 | `Io`, `SessionLost` | `NFS3ERR_IO` | `STATUS_UNEXPECTED_IO_ERROR` |
 | `AuthRejected`, `HostKeyUnknown`, `HostKeyChanged`, `Unreachable`, `RemotePathMissing`, `WinFspMissing` (avant montage seulement) | `NFS3ERR_IO` | `STATUS_UNEXPECTED_IO_ERROR` |
 
-Les chemins d'écriture (`WRITE`/`COMMIT` NFS, `write`/`flush` WinFsp) ont leur propre correspondance, plus étroite (spec §3 ; Tasks 17 et 19).
+Les chemins d'écriture (`WRITE`/`COMMIT` NFS, `write`/`flush` WinFsp) ont leur propre correspondance, plus étroite (spec §3 ; Tasks 17 et 20).
 
 - [ ] **Step 1 : tests**
 
@@ -346,7 +350,7 @@ const CFG: &str = "Host web\n  HostName web1.example.com\n  User deploy\n  Port 
   - `pub enum SecretKind { Password, Passphrase { key_path: PathBuf } }`
   - `#[derive(Clone, Copy, Debug)] pub struct TransportConfig { pub keepalive: Duration, pub keepalive_max: usize, pub window: u32 }`, dont `Default` reprend `config::{KEEPALIVE, KEEPALIVE_MAX, WINDOW_SIZE}`. Les tests qui veulent un keepalive de 1 s le règlent ici ;
   - `#[derive(Clone)] pub struct ConnectOptions { pub known_hosts: PathBuf, pub agent_socket: Option<PathBuf>, pub transport: TransportConfig }` ; `ConnectOptions::default_paths()` donne `~/.ssh/known_hosts`, `None` (`SSH_AUTH_SOCK`, ou les pipes Windows) et `TransportConfig::default()`.
-  - `#[derive(Clone)] pub struct Credentials` (opaque, `Debug` masqué), conservé pour les reconnexions. `Clone`, comme `ConnectOptions`, parce que le `Reconnector` (Tasks 9 et 20) est `'static`.
+  - `#[derive(Clone)] pub struct Credentials` (opaque, `Debug` masqué), conservé pour les reconnexions. `Clone`, comme `ConnectOptions`, parce que le `Reconnector` (Tasks 9 et 21) est `'static`.
   - `pub async fn connect(p: &Profile, secret: Option<Secret>, opts: &ConnectOptions, prompter: &impl Prompter) -> Result<(SshHandle, Credentials)>`
   - `pub async fn reconnect(p: &Profile, creds: &Credentials, opts: &ConnectOptions) -> Result<SshHandle>`, qui ne prompte jamais : une clé d'hôte inconnue ou changée donne directement l'erreur.
   - `pub type SshHandle = russh::client::Handle<ClientHandler>`.
@@ -356,12 +360,12 @@ const CFG: &str = "Host web\n  HostName web1.example.com\n  User deploy\n  Port 
   - `TestServer::profile(&self, auth: Auth) -> Profile`, avec `remote_path = "/home/test"` ;
   - `TestServer::exec(&self, cmd: &str) -> String` : `docker exec -u test -w /home/test <conteneur> sh -c <cmd>` (chemins relatifs à `/home/test`) ;
   - `TestServer::pause(&self)`, `unpause(&self)`, `restart(&self)`, `stop(&self)` ;
-  - `fixture_key(name) -> PathBuf`, résolu sous `concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures")`, valable depuis `engine` comme depuis `app` (Task 20) ; le `Dockerfile` est trouvé sous la même racine ;
+  - `fixture_key(name) -> PathBuf`, résolu sous `concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures")`, valable depuis `engine` comme depuis `app` (Task 21) ; le `Dockerfile` est trouvé sous la même racine ;
   - `private_key_copy(name) -> tempfile::TempPath` : copie de la clé en mode 0600, exigé par `ssh-add` ;
   - `AutoPrompter { accept_host: bool, secret: Option<&'static str> }`, qui implémente `Prompter` et compte ses appels.
   - `Drop` fait `docker rm -f`.
 
-Banc : image `alpine:3.22` (épinglée : OpenSSH ≥ 9.8, d'où le titre de processus `sshd-session: test@…`) avec `openssh-server` et `openssh-sftp-server`. Utilisateur `test` (uid 1000), mot de passe `amarre-bench-7f3kq9` (distinctif, cherché tel quel par `secret_never_on_argv_or_stdout`, Task 20). Le `Dockerfile` fait `chmod 600` sur les clés d'hôte et crée `ln -s /dev/null /home/test/nullf` (un `fsync` sur un périphérique caractère échoue en `EINVAL`, donc `SSH_FX_FAILURE` : Tasks 14 et 17). `Subsystem sftp /usr/lib/ssh/sftp-server`, avec un vrai processus par canal. `PasswordAuthentication yes`. Lancement : `docker run -d -p 127.0.0.1:<port>:22 --tmpfs /home/test/small:size=64m,uid=1000,gid=1000,mode=0755`, `<port>` étant le port réservé par `start`, puis on attend la bannière `SSH-2.0`. Une session se coupe côté serveur avec `exec("pkill -f 'sshd-session: test@'")` (Tasks 15 et 17).
+Banc : image `alpine:3.22` (épinglée : OpenSSH ≥ 9.8, d'où le titre de processus `sshd-session: test@…`) avec `openssh-server` et `openssh-sftp-server`. Utilisateur `test` (uid 1000), mot de passe `amarre-bench-7f3kq9` (distinctif, cherché tel quel par `secret_never_on_argv_or_stdout`, Task 21). Le `Dockerfile` fait `chmod 600` sur les clés d'hôte et crée `ln -s /dev/null /home/test/nullf` (un `fsync` sur un périphérique caractère échoue en `EINVAL`, donc `SSH_FX_FAILURE` : Tasks 14 et 17). `Subsystem sftp /usr/lib/ssh/sftp-server`, avec un vrai processus par canal. `PasswordAuthentication yes`. Lancement : `docker run -d -p 127.0.0.1:<port>:22 --tmpfs /home/test/small:size=64m,uid=1000,gid=1000,mode=0755`, `<port>` étant le port réservé par `start`, puis on attend la bannière `SSH-2.0`. Une session se coupe côté serveur avec `exec("pkill -f 'sshd-session: test@'")` (Tasks 15 et 17).
 
 - [ ] **Step 1 : tests d'intégration** (`tests/ssh_connect.rs`, avec un `known_hosts` temporaire par test)
 
@@ -565,7 +569,7 @@ Deux `HashMap` (`Arc<[u8]> → Ino`, `Ino → Arc<[u8]>`) et un compteur. `renam
   - `pub struct Listing { pub entries: Vec<DirEntry>, pub index: HashMap<Ino, usize> }` : construit une fois avec le listing et mis en cache avec lui ; l'index sert les cookies READDIRPLUS (Task 16) ;
   - `RemoteFs::new(session: Arc<Session>, root: Vec<u8>, follow_symlinks: bool) -> Arc<RemoteFs>` : synchrone, lit `session.extensions()` une fois ;
   - `RemoteFs::request_count(&self) -> u64` : nombre de requêtes SFTP envoyées (`AtomicU64`, `Relaxed`). Les tests de cache s'en servent ;
-  - `RemoteFs::can_fsync(&self) -> bool` : le serveur annonçait `fsync@openssh.com` à la construction (`Session::extensions`, Task 9). Sans lui, les adaptateurs montent en lecture seule (Tasks 17, 19, 20) ;
+  - `RemoteFs::can_fsync(&self) -> bool` : le serveur annonçait `fsync@openssh.com` à la construction (`Session::extensions`, Task 9). Sans lui, les adaptateurs montent en lecture seule (Tasks 17, 20, 21) ;
   - méthodes `async`, toutes en `Result<_>` :
     - lecture : `lookup(parent, name: &[u8]) -> Attr`, `lookup_path(path: &[u8]) -> Attr` (composants séparés par `/`), `getattr(ino) -> Attr`, `readdir(ino) -> Arc<Listing>` (sans `.` ni `..`), `readlink(ino) -> Vec<u8>`, `statfs() -> StatFs` ;
     - écriture de métadonnées : `setattr(ino, SetAttr) -> Attr`, `create(parent, name, perm: u16, exclusive: bool, truncate: bool) -> Attr`, `mkdir(parent, name, perm) -> Attr`, `symlink(parent, name, target: &[u8]) -> Attr` ;
@@ -632,7 +636,7 @@ Caches et invalidation :
   - `RemoteFs::read(ino, offset: u64, len: u32) -> Result<(Vec<u8>, bool /*eof*/)>` ;
   - `RemoteFs::write(ino, offset: u64, data: &[u8]) -> Result<Attr>`, qui ne rend la main qu'une fois tous les acquittements reçus ;
   - `RemoteFs::fsync(ino) -> Result<()>` ;
-  - `RemoteFs::on_write_error(&self) -> broadcast::Receiver<(Vec<u8> /*chemin*/, ErrorKind)>`, consommé par le worker (Task 20) pour l'événement `Log` d'erreur.
+  - `RemoteFs::on_write_error(&self) -> broadcast::Receiver<(Vec<u8> /*chemin*/, ErrorKind)>`, consommé par le worker (Task 21) pour l'événement `Log` d'erreur.
 
 - [ ] **Step 1 : tests d'I/O**
 
@@ -744,7 +748,7 @@ Boucle : tentatives `1..=max_attempts`, avec un backoff `min(backoff_base * 2^(n
 
 `channels()` attend sur `watch` jusqu'à `Up` ou `Dead`, au plus `reconnect_window`.
 
-`Session::extensions()` est mis à jour à chaque reconnexion. Un serveur qui n'annonce plus `fsync@openssh.com` après reconnexion fait renvoyer `Err(Unsupported)` aux `fsync` ; les chemins d'écriture des adaptateurs en font une erreur d'E/S (Tasks 17 et 19).
+`Session::extensions()` est mis à jour à chaque reconnexion. Un serveur qui n'annonce plus `fsync@openssh.com` après reconnexion fait renvoyer `Err(Unsupported)` aux `fsync` ; les chemins d'écriture des adaptateurs en font une erreur d'E/S (Tasks 17 et 20).
 
 `RemoteFs` :
 - quand la génération change, il vide le cache de handles et les tampons de préchargement ;
@@ -810,7 +814,7 @@ Correspondance des types :
 - Consumes : `RemoteFs::write`, `fsync`, `can_fsync` (Tasks 13 et 14), `NfsAdapter` (Task 16).
 - Produces :
   - `impl nfs3_server::vfs::NfsFileSystem for NfsAdapter` ;
-  - `pub async fn serve(adapter: NfsAdapter, export: &str, generation: u64) -> Result<(u16, JoinHandle<io::Result<()>>)>` : `NFSTcpListener::bind_with_generation("127.0.0.1:0", adapter, generation)`, `with_export_name(export)`, port lu par `get_listen_port()`, `handle_forever` lancé en tâche (ces deux méthodes viennent du trait `NFSTcp`, à importer). `generation` fixe le verifier d'écriture : le worker le fixe une seule fois (Task 20).
+  - `pub async fn serve(adapter: NfsAdapter, export: &str, generation: u64) -> Result<(u16, JoinHandle<io::Result<()>>)>` : `NFSTcpListener::bind_with_generation("127.0.0.1:0", adapter, generation)`, `with_export_name(export)`, port lu par `get_listen_port()`, `handle_forever` lancé en tâche (ces deux méthodes viennent du trait `NFSTcp`, à importer). `generation` fixe le verifier d'écriture : le worker le fixe une seule fois (Task 21).
 
 - [ ] **Step 1 : tests** (`tests/nfs_wire.rs`, de vraies requêtes RPC envoyées par `nfs3_client` à l'adaptateur servi en local, au-dessus de `TestServer`)
 
@@ -871,7 +875,7 @@ Un helper `wire(&TestServer) -> Nfs3Connection` enchaîne `RemoteFs`, `NfsAdapte
 - Produces :
   - `pub fn mount_nfs_args(port: u16, export: &str, target: &Path, read_only: bool) -> Vec<OsString>` : `read_only` ajoute `,rdonly` à la fin des options ;
   - `pub fn parse_mount_table(out: &str) -> Vec<MountEntry>`, avec `pub struct MountEntry { pub source: String, pub target: PathBuf, pub fstype: String }` ;
-  - `pub fn read_mount_table() -> Result<Vec<MountEntry>>` : lance `/sbin/mount` et passe sa sortie à `parse_mount_table` (utilisé par `cleanup_orphan` et le worker, Task 20) ;
+  - `pub fn read_mount_table() -> Result<Vec<MountEntry>>` : lance `/sbin/mount` et passe sa sortie à `parse_mount_table` (utilisé par `cleanup_orphan` et le worker, Task 21) ;
   - `pub fn preflight(target: &Path, table: &[MountEntry]) -> Result<()>` : crée le dossier avec `create_dir_all` s'il manque (sinon `mount_nfs` échoue en `realpath …: No such file or directory`, code 2), puis le canonicalise ; `MountPointBusy` s'il est déjà monté (comparaison avec les cibles de la table, qui sont des chemins canonicalisés) ou non vide ;
   - `pub async fn mount(port, export, target, read_only: bool) -> Result<()>` ;
   - `pub async fn unmount(target, force: bool) -> Result<()>` : `umount`, ou `diskutil unmount force` si `force` ;
@@ -914,23 +918,103 @@ Le chemin de montage peut contenir des espaces (« Mounts/My Server ») : le sec
 - [ ] **Step 4 : vérifier** — `cargo test -p engine --lib mount` et `cargo test -p engine --test macos_mount` (sur macOS) → PASS.
 - [ ] **Step 5 : commit** — `feat(engine): macOS NFS mount, unmount, orphan cleanup`
 
-### Task 19 : adaptateur WinFsp
+### Task 19 : liaisons FFI WinFsp (`winfsp-ffi`)
+
+`winfsp` 0.13.2 et `winfsp-sys` 0.12.1 sont sous GPL-3.0 sans exception (`docs/spikes.md`, « WinFsp ») ; Amarre est `MIT OR Apache-2.0`. Amarre déclare donc lui-même la partie de l'API C de WinFsp dont l'adaptateur a besoin. WinFsp est sous GPLv3 avec une exception FLOSS (`License.txt` du dépôt WinFsp) qui permet à un programme sous licence conforme à l'Open Source Definition de se lier à `winfsp-x64.dll`. Ne rien reprendre du code de winfsp-rs : les déclarations viennent des en-têtes de WinFsp.
+
+Référence : `inc/winfsp/fsctl.h` et `inc/winfsp/winfsp.h` du tag `v2.1` de github.com/winfsp/winfsp (commit `ddca7bd`), la version qu'installe `choco install winfsp`. Chaque déclaration porte un commentaire `// winfsp v2.1, <fichier>:<ligne>`, et l'en-tête de `sys.rs` rappelle le tag.
 
 **Files:**
-- Create: `crates/engine/src/winfsp/mod.rs`, `crates/engine/src/winfsp/context.rs`, `crates/engine/build.rs` (appelle `winfsp::build::winfsp_link_delayload()` sous `cfg(windows)`, pour les binaires de test d'engine ; `winfsp` en `[target.'cfg(windows)'.build-dependencies]`, feature `delayload`). Le binaire `amarre` a son propre `build.rs` (Task 20) : les `link-arg` d'un script de build ne valent que pour son package.
+- Create: `crates/winfsp-ffi/Cargo.toml` (`name = "winfsp-ffi"`, `license = "MIT OR Apache-2.0"`, `publish = false` ; `windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Registry"] }` en `[target.'cfg(windows)'.dependencies]` ; aucune autre dépendance, aucun `build.rs`)
+- Create: `crates/winfsp-ffi/src/lib.rs` (`#![cfg(windows)]` : la crate est vide sur les autres OS ; `compile_error!` si `target_arch` n'est pas `x86_64`, seule cible Windows distribuée), `crates/winfsp-ffi/src/sys.rs` (types, constantes, assertions de disposition), `crates/winfsp-ffi/src/load.rs` (chargeur)
+- Create: `crates/winfsp-ffi/tests/smoke.rs` (`#![cfg(windows)]`)
+
+**Interfaces:**
+- Produces (`winfsp_ffi::sys`, `#[repr(C)]`, noms et ordre des champs du C, `#![allow(non_snake_case, non_camel_case_types)]`). Types Win32 : `NTSTATUS` de `windows-sys` (`i32`), `BOOLEAN` = `u8` (absent de `windows_sys::Win32::Foundation` en 0.101), `ULONG` = `u32`, `SIZE_T` = `usize`, `PWSTR` = `*mut u16`, `PVOID` = `*mut c_void`.
+  - `FSP_FSCTL_VOLUME_PARAMS`, **504 octets** (fsctl.h:192-266) : `Version: u16, SectorSize: u16, SectorsPerAllocationUnit: u16, MaxComponentLength: u16, VolumeCreationTime: u64, VolumeSerialNumber: u32, TransactTimeout: u32, IrpTimeout: u32, IrpCapacity: u32, FileInfoTimeout: u32, Flags: u32, Prefix: [u16; 192], FileSystemName: [u16; 16], AdditionalFlags: u32, VolumeInfoTimeout: u32, DirInfoTimeout: u32, SecurityTimeout: u32, StreamInfoTimeout: u32, EaTimeout: u32, FsextControlCode: u32, Reserved32: [u32; 1], Reserved64: [u64; 2]`. Les 32 champs de bits `UINT32 …:1` du C (fsctl.h:206-235) sont regroupés dans `Flags` (MSVC les range à partir du bit de poids faible) ; constantes `pub const` : `CASE_SENSITIVE_SEARCH = 1 << 0`, `CASE_PRESERVED_NAMES = 1 << 1`, `UNICODE_ON_DISK = 1 << 2`, `READ_ONLY_VOLUME = 1 << 9`, `FLUSH_AND_PURGE_ON_CLEANUP = 1 << 14`, `UM_FILE_CONTEXT_IS_USER_CONTEXT2 = 1 << 16`. Les bits V1 (`AdditionalFlags`, fsctl.h:241-246) restent à 0 : le pilote dérive alors tous les délais de `FileInfoTimeout`.
+  - `FSP_FSCTL_VOLUME_INFO`, **88 octets** (fsctl.h:268-275) : `TotalSize: u64, FreeSize: u64, VolumeLabelLength: u16 /* en octets */, VolumeLabel: [u16; 32]`.
+  - `FSP_FSCTL_FILE_INFO`, **72 octets** (fsctl.h:277-291) : `FileAttributes: u32, ReparseTag: u32, AllocationSize: u64, FileSize: u64, CreationTime: u64, LastAccessTime: u64, LastWriteTime: u64, ChangeTime: u64, IndexNumber: u64, HardLinks: u32, EaSize: u32`.
+  - `FSP_FSCTL_DIR_INFO`, **104 octets** (fsctl.h:299-311) : `Size: u16, FileInfo: FSP_FSCTL_FILE_INFO, Padding: [u8; 24] /* union NextOffset/Padding */, FileNameBuf: [u16; 0] /* membre flexible */`.
+  - `FSP_FILE_SYSTEM_INTERFACE`, **64 pointeurs** (winfsp.h:193-1093, assertion winfsp.h:1094) : une entrée `Option<unsafe extern "C" fn(…)>` par membre, dans l'ordre du C. Typées, celles de la Task 20, à leur index : 0 `GetVolumeInfo(fs, *mut FSP_FSCTL_VOLUME_INFO)` ; 2 `GetSecurityByName(fs, FileName: PWSTR, PFileAttributes: *mut u32, SecurityDescriptor: PVOID, PSecurityDescriptorSize: *mut usize)` ; 3 `Create(fs, FileName, CreateOptions: u32, GrantedAccess: u32, FileAttributes: u32, SecurityDescriptor: PVOID, AllocationSize: u64, PFileContext: *mut PVOID, FileInfo: *mut FSP_FSCTL_FILE_INFO)` ; 4 `Open(fs, FileName, CreateOptions: u32, GrantedAccess: u32, PFileContext: *mut PVOID, FileInfo)` ; 5 `Overwrite(fs, FileContext: PVOID, FileAttributes: u32, ReplaceFileAttributes: BOOLEAN, AllocationSize: u64, FileInfo)` ; 6 `Cleanup(fs, FileContext, FileName: PWSTR, Flags: u32)` sans retour ; 7 `Close(fs, FileContext)` sans retour ; 8 `Read(fs, FileContext, Buffer: PVOID, Offset: u64, Length: u32, PBytesTransferred: *mut u32)` ; 9 `Write(fs, FileContext, Buffer, Offset: u64, Length: u32, WriteToEndOfFile: BOOLEAN, ConstrainedIo: BOOLEAN, PBytesTransferred: *mut u32, FileInfo)` ; 10 `Flush(fs, FileContext, FileInfo)` ; 11 `GetFileInfo(fs, FileContext, FileInfo)` ; 12 `SetBasicInfo(fs, FileContext, FileAttributes: u32, CreationTime: u64, LastAccessTime: u64, LastWriteTime: u64, ChangeTime: u64, FileInfo)` ; 13 `SetFileSize(fs, FileContext, NewSize: u64, SetAllocationSize: BOOLEAN, FileInfo)` ; 15 `Rename(fs, FileContext, FileName: PWSTR, NewFileName: PWSTR, ReplaceIfExists: BOOLEAN)` ; 18 `ReadDirectory(fs, FileContext, Pattern: PWSTR, Marker: PWSTR, Buffer: PVOID, Length: u32, PBytesTransferred: *mut u32)` ; 26 `SetDelete(fs, FileContext, FileName: PWSTR, DeleteFile: BOOLEAN)`. Toutes renvoient `NTSTATUS` sauf `Cleanup` et `Close`. Les autres (1, 14, 16, 17, 19 à 25, 27 à 32) sont `Option<unsafe extern "C" fn()>`, suivies de `Reserved: [Option<unsafe extern "C" fn()>; 31]`. Convention `extern "C"` : l'en-tête n'en déclare aucune (`FSP_API` = `__declspec(dllimport)`, winfsp.h:38-42) ; sur x64, `"C"` et `"system"` sont la même.
+  - `FSP_FILE_SYSTEM`, **792 octets** en 64 bits (winfsp.h:1096-1117, assertion winfsp.h:1118-1121) : tous les champs du C sont déclarés pour pouvoir vérifier la taille (`Version: u16, UserContext: PVOID, VolumeName: [u16; 256], VolumeHandle: HANDLE, EnterOperation, LeaveOperation: Option<…>, Operations: [Option<…>; 22], Interface: *const FSP_FILE_SYSTEM_INTERFACE, DispatcherThread: HANDLE, DispatcherThreadCount: u32, DispatcherResult: NTSTATUS, MountPoint: PWSTR, MountHandle: HANDLE, DebugLog: u32, OpGuardStrategy: i32, OpGuardLock: PVOID /* SRWLOCK */, UmFileContextIsUserContext2: BOOLEAN, UmFileContextIsFullContext: BOOLEAN, UmFlags: u16 /* 3 champs de bits */`). Amarre ne lit et n'écrit que `UserContext`.
+  - constantes : `DISK_DEVICE_NAME = "WinFsp.Disk"` (fsctl.h:52), `CLEANUP_DELETE: u32 = 0x01` (winfsp.h:151), `DLL_NAME = "winfsp-x64.dll"` et `REG_KEY = r"SOFTWARE\WOW6432Node\WinFsp"`, valeur `InstallDir` (fsctl.h:48 et 75-77, `FspLoad` winfsp.h:2186-2230).
+- Produces (`winfsp_ffi`) :
+  - `pub struct Api`, un champ `unsafe extern "C" fn` par fonction exportée par la DLL (toutes `FSP_API`) :
+    - `FspFileSystemCreate(DevicePath: PWSTR, VolumeParams: *const FSP_FSCTL_VOLUME_PARAMS, Interface: *const FSP_FILE_SYSTEM_INTERFACE, PFileSystem: *mut *mut FSP_FILE_SYSTEM) -> NTSTATUS` (winfsp.h:1157) ;
+    - `FspFileSystemDelete(*mut FSP_FILE_SYSTEM)` (winfsp.h:1167) ;
+    - `FspFileSystemSetMountPoint(*mut FSP_FILE_SYSTEM, MountPoint: PWSTR) -> NTSTATUS` (winfsp.h:1187) ;
+    - `FspFileSystemRemoveMountPoint(*mut FSP_FILE_SYSTEM)` (winfsp.h:1196) ;
+    - `FspFileSystemStartDispatcher(*mut FSP_FILE_SYSTEM, ThreadCount: u32) -> NTSTATUS` (winfsp.h:1212) ;
+    - `FspFileSystemStopDispatcher(*mut FSP_FILE_SYSTEM)` (winfsp.h:1219) ;
+    - `FspFileSystemAcquireDirectoryBuffer(PDirBuffer: *mut PVOID, Reset: BOOLEAN, PResult: *mut NTSTATUS) -> BOOLEAN` (winfsp.h:1811) ;
+    - `FspFileSystemFillDirectoryBuffer(PDirBuffer: *mut PVOID, DirInfo: *mut FSP_FSCTL_DIR_INFO, PResult: *mut NTSTATUS) -> BOOLEAN` (winfsp.h:1813) ;
+    - `FspFileSystemReleaseDirectoryBuffer(PDirBuffer: *mut PVOID)` (winfsp.h:1815) ;
+    - `FspFileSystemReadDirectoryBuffer(PDirBuffer: *mut PVOID, Marker: PWSTR, Buffer: PVOID, Length: u32, PBytesTransferred: *mut u32)` (winfsp.h:1816) ;
+    - `FspFileSystemDeleteDirectoryBuffer(PDirBuffer: *mut PVOID)` (winfsp.h:1819).
+
+    Pas de `FspFileSystemAddDirInfo` : `FspFileSystemReadDirectoryBuffer` termine lui-même la réponse. Pas de `FspFileSystemSetOperationGuardStrategy` : c'est une fonction `static inline` de l'en-tête (winfsp.h:1368), et `FspFileSystemCreate` pose déjà la stratégie fine.
+  - `#[derive(Debug, Clone, PartialEq, Eq)] pub enum LoadError { NotInstalled, DllNotFound(u32 /* GetLastError */), MissingSymbol(&'static str) }` ;
+  - `pub fn load_from(install_dir: &Path) -> Result<Api, LoadError>` : `LoadLibraryW` du chemin absolu `install_dir\bin\winfsp-x64.dll` (`InstallDir` finit par `\` ; `Path::join` couvre les deux formes), puis `GetProcAddress` de chaque symbole, converti par `transmute` vers son type. Le module n'est jamais libéré (durée du processus) ;
+  - `pub fn api() -> Result<&'static Api, LoadError>` : `RegGetValueW(HKEY_LOCAL_MACHINE, REG_KEY, "InstallDir", RRF_RT_REG_SZ, …)` (clé ou valeur absente → `NotInstalled`), puis `load_from`, résultat gardé dans un `OnceLock<Result<Api, LoadError>>`. Contrairement à `FspLoad` (winfsp.h:2212), pas d'essai du nom nu dans le chemin de recherche des DLL : un `winfsp-x64.dll` posé à côté de l'exécutable ou dans le dossier courant ne doit jamais être chargé.
+
+- [ ] **Step 1 : tests**
+
+Dans `src/sys.rs`, évaluées à la compilation (donc aussi par `cargo check --target x86_64-pc-windows-msvc`) :
+
+```rust
+const _: () = assert!(size_of::<FSP_FSCTL_VOLUME_PARAMS>() == 504);                  // fsctl.h:266
+const _: () = assert!(offset_of!(FSP_FSCTL_VOLUME_PARAMS, Flags) == 36);
+const _: () = assert!(offset_of!(FSP_FSCTL_VOLUME_PARAMS, FileSystemName) == 424);
+const _: () = assert!(offset_of!(FSP_FSCTL_VOLUME_PARAMS, AdditionalFlags) == 456);  // sizeof V0, fsctl.h:259
+const _: () = assert!(size_of::<FSP_FSCTL_VOLUME_INFO>() == 88);                     // fsctl.h:275
+const _: () = assert!(size_of::<FSP_FSCTL_FILE_INFO>() == 72);                       // fsctl.h:291
+const _: () = assert!(size_of::<FSP_FSCTL_DIR_INFO>() == 104);                       // fsctl.h:311
+const _: () = assert!(offset_of!(FSP_FSCTL_DIR_INFO, FileNameBuf) == 104);
+const _: () = assert!(size_of::<FSP_FILE_SYSTEM_INTERFACE>() == 64 * size_of::<usize>()); // winfsp.h:1094
+const _: () = assert!(offset_of!(FSP_FILE_SYSTEM_INTERFACE, ReadDirectory) == 18 * size_of::<usize>());
+const _: () = assert!(offset_of!(FSP_FILE_SYSTEM_INTERFACE, SetDelete) == 26 * size_of::<usize>());
+const _: () = assert!(size_of::<FSP_FILE_SYSTEM>() == 792);                          // winfsp.h:1118-1121
+const _: () = assert!(offset_of!(FSP_FILE_SYSTEM, UserContext) == 8);
+```
+
+`tests/smoke.rs` (pas `#[ignore]` : le job CI `windows` installe WinFsp) :
+
+```rust
+#[test] fn bogus_install_dir_is_dll_not_found() {
+    assert!(matches!(load_from(Path::new(r"C:\amarre-no-winfsp")), Err(LoadError::DllNotFound(_)))); }
+#[test] fn create_and_delete_without_mount() {
+    /* api() → Ok ; VolumeParams à zéro puis Version = 504, SectorSize = 4096, SectorsPerAllocationUnit = 1, FileInfoTimeout = 5000,
+       Flags = CASE_SENSITIVE_SEARCH | CASE_PRESERVED_NAMES | UNICODE_ON_DISK | UM_FILE_CONTEXT_IS_USER_CONTEXT2, FileSystemName = "amarre-smoke" ;
+       interface à zéro (aucun callback) ; FspFileSystemCreate("WinFsp.Disk") == STATUS_SUCCESS et pointeur non nul ;
+       UserContext écrit puis relu ; FspFileSystemDelete. Ni SetMountPoint ni StartDispatcher : aucun lecteur n'apparaît */ }
+```
+
+- [ ] **Step 2 : vérifier l'échec** — depuis macOS, `cargo check -p winfsp-ffi --target x86_64-pc-windows-msvc` (après `rustup target add x86_64-pc-windows-msvc`) → échec de compilation ; sur le runner Windows, `cargo test -p winfsp-ffi` → idem.
+
+- [ ] **Step 3 : implémenter** `sys.rs` et `load.rs` selon les Interfaces. Chaînes larges : `OsStr::encode_wide` suivi d'un `0`. Un symbole introuvable donne `MissingSymbol("<nom C>")`.
+
+- [ ] **Step 4 : vérifier** — depuis macOS : `cargo check -p winfsp-ffi --target x86_64-pc-windows-msvc` et `cargo clippy -p winfsp-ffi --target x86_64-pc-windows-msvc -- -D warnings` → OK (les assertions de disposition passent) ; `cargo test -p winfsp-ffi` sur macOS compile une crate vide. Job CI `windows` : `cargo test -p winfsp-ffi` → PASS (hors Windows : « non vérifié par l'implémenteur », le contrôleur lit le log CI).
+- [ ] **Step 5 : commit** — `feat(winfsp-ffi): hand-written WinFsp 2.1 bindings with runtime DLL loading`
+
+### Task 20 : adaptateur WinFsp
+
+**Files:**
+- Create: `crates/engine/src/mount/winfsp/mod.rs` (préflight, lettres, `to_ntstatus`, `WinFspMount`), `crates/engine/src/mount/winfsp/callbacks.rs` (les 16 callbacks `extern "C"`, `guard`, la `static INTERFACE`), `crates/engine/src/mount/winfsp/context.rs` (`FileContext`, tampon de listing, conversions de chemins, de dates et de `FSP_FSCTL_FILE_INFO`) ; le module est `#[cfg(windows)]`. Dans `crates/engine/Cargo.toml`, en `[target.'cfg(windows)'.dependencies]` : `winfsp-ffi = { path = "../winfsp-ffi" }` et `windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Wdk_Storage_FileSystem"] }` (constantes `STATUS_*`, `FILE_ATTRIBUTE_*`, `FILE_DIRECTORY_FILE`). Pas de `build.rs`.
+- Modify: `crates/engine/src/config.rs` (`WINFSP_DISPATCHER_THREADS`, Global Constraints)
 - Create: `crates/engine/tests/winfsp_mount.rs` (`#![cfg(windows)]`)
 
 **Interfaces:**
-- Consumes : l'API de `RemoteFs`, `lookup_path`, `statfs`.
-- Produces :
+- Consumes : `winfsp_ffi::{api, Api, LoadError, sys::*}` (Task 19) ; `RemoteFs` (Tasks 13 et 14) : `lookup_path`, `getattr`, `readdir`, `create`, `mkdir`, `setattr`, `remove`, `rmdir`, `rename`, `read`, `write`, `fsync`, `statfs`, `can_fsync`.
+- Produces (`engine::mount::winfsp`) :
   - `pub fn to_ntstatus(e: &Error) -> NTSTATUS` : la table de la Task 5, en `match` exhaustif sur `ErrorKind` (sans `_`), pour les callbacks hors écriture ;
   - `pub fn first_free_drive_letter(in_use: impl Fn(char) -> bool) -> Option<char>` (de `Z` vers `D`) : produit pour la lettre par défaut proposée par l'UI du plan 2 ; aucun consommateur dans ce plan ;
   - `pub fn check_drive_free(letter: char) -> Result<()>` : `MountPointBusy` si la lettre est prise ; aucun appel WinFsp ni `RemoteFs` ;
   - `pub fn prepare_dir_target(target: &Path) -> Result<()>` : le parent doit exister (sinon `MountPointBusy`) ; cible absente → `Ok` ; dossier vide → supprimé, puis `Ok` (WinFsp exige un dossier inexistant) ; non vide ou fichier → `MountPointBusy`. Que du `std::fs` ;
   - `pub fn preflight(target: &MountTarget) -> Result<()>` : `Drive` → `check_drive_free`, `Path` → `prepare_dir_target` ;
-  - `pub struct WinFspMount` ;
-  - `WinFspMount::start(fs: Arc<RemoteFs>, rt: tokio::runtime::Handle, target: &MountTarget, label: &str) -> Result<WinFspMount>` : la cible a déjà passé `preflight` (Task 20) ; `winfsp_init()` (échec → `WinFspMissing`), `FileSystemHost::new_async`, `mount` et `start` ;
-  - `WinFspMount::stop(self)`.
+  - `impl From<winfsp_ffi::LoadError> for Error` : toujours `WinFspMissing`, le détail part dans un `tracing::warn!` ;
+  - `pub struct WinFspMount` (`unsafe impl Send` : deux pointeurs bruts, déplacés vers `spawn_blocking` par le worker) ;
+  - `WinFspMount::start(fs: Arc<RemoteFs>, rt: tokio::runtime::Handle, target: &MountTarget, label: &str) -> Result<WinFspMount>` : la cible a déjà passé `preflight` (Task 21) ;
+  - `WinFspMount::stop(self)` : synchrone et bloquant, c'est `drop(self)` ; le `Drop` fait le démontage, pour qu'un montage oublié libère quand même le volume.
 
 - [ ] **Step 1 : tests**
 
@@ -941,47 +1025,81 @@ Le chemin de montage peut contenir des espaces (« Mounts/My Server ») : le sec
     /* dossier temporaire t : t/absent → Ok, non créé ; t/vide (dossier vide) → Ok et supprimé ;
        t/plein (contient un fichier) → MountPointBusy, intact ; t/x/y (parent absent) → MountPointBusy */ }
 #[test] fn ntstatus_mapping() { /* chaque variante d'ErrorKind → le NTSTATUS de la table de la Task 5 */ }
+#[test] fn load_error_is_winfsp_missing() { assert_eq!(Error::from(LoadError::NotInstalled).kind(), ErrorKind::WinFspMissing); }
+#[test] fn panic_in_callback_is_unexpected_io_error() { assert_eq!(guard(|| panic!("boom")), STATUS_UNEXPECTED_IO_ERROR); }
+#[test] fn windows_path_to_remote() { /* "\\" → b"" (racine) ; "\\a\\b" → b"a/b" ; nom contenant un surrogate isolé → Err(STATUS_OBJECT_NAME_INVALID) */ }
+#[test] fn filetime_conversion() { /* UNIX_EPOCH → 116_444_736_000_000_000 ; UNIX_EPOCH + 1 s → + 10_000_000 */ }
 ```
 
 `tests/winfsp_mount.rs` (tests `#[ignore]` sans condition, `panic!` si `AMARRE_TEST_SSH` ou `AMARRE_TEST_SSH_KEY` manque) utilise ces deux variables et monte sur une lettre libre :
-- `std::fs` : write, read, rename par-dessus un fichier existant, remove_dir_all ;
+- `std::fs` : write, read, rename par-dessus un fichier existant, `create_dir`, `read_dir` (3 entrées, sans `.` ni `..` côté `std`), remove_dir_all ;
+- `File::create` sur un fichier existant (passe par `Overwrite`) le vide ; `set_len` agrandit puis réduit (`SetFileSize`) ;
 - `FlushFileBuffers` (`File::sync_all`) renvoie `Ok` ;
-- les métadonnées sont visibles sur un lien symbolique suivi.
+- les métadonnées sont visibles sur un lien symbolique suivi ;
+- après `stop`, `check_drive_free(lettre)` est `Ok`.
 
-La casse n'est pas testée ici : le serveur est le NTFS local du runner, qui ne peut pas contenir `Foo` et `foo`. `case_sensitive_search(true)` est vérifié en revue.
+La casse n'est pas testée ici : le serveur est le NTFS local du runner, qui ne peut pas contenir `Foo` et `foo`. `CASE_SENSITIVE_SEARCH` est vérifié en revue.
 
-- [ ] **Step 2 : vérifier l'échec** sur le runner Windows (`cargo test -p engine --test winfsp_mount -- --include-ignored`) ; l'implémenteur hors Windows le rapporte « non vérifié par l'implémenteur » et le contrôleur lit le log CI.
+- [ ] **Step 2 : vérifier l'échec** sur le runner Windows (`cargo test -p engine --lib mount::winfsp` puis `cargo test -p engine --test winfsp_mount -- --include-ignored`) ; l'implémenteur hors Windows le rapporte « non vérifié par l'implémenteur » et le contrôleur lit le log CI.
 
 - [ ] **Step 3 : implémenter**
 
-`FileContext` : `{ ino, is_dir, path: Vec<u8>, delete_on_close: AtomicBool, dir_buffer: DirBuffer }`.
+Cycle de vie de `WinFspMount` :
+1. `winfsp_ffi::api()?` (échec → `WinFspMissing`).
+2. `FSP_FSCTL_VOLUME_PARAMS` à zéro, puis : `Version = size_of::<FSP_FSCTL_VOLUME_PARAMS>()`, `SectorSize = 4096`, `SectorsPerAllocationUnit = 1`, `FileInfoTimeout = config::CACHE_TTL` en ms (5000), `Flags = CASE_SENSITIVE_SEARCH | CASE_PRESERVED_NAMES | UNICODE_ON_DISK | FLUSH_AND_PURGE_ON_CLEANUP | UM_FILE_CONTEXT_IS_USER_CONTEXT2`, plus `READ_ONLY_VOLUME` si `!fs.can_fsync()` (sans `fsync@openssh.com`, lecture seule comme sur macOS) ; `FileSystemName = "amarre"` ; `Prefix` vide, donc périphérique `DISK_DEVICE_NAME`. `MaxComponentLength`, `IrpTimeout` et `IrpCapacity` restent à 0 : le pilote met ses valeurs par défaut (255, 5 min, 1000).
+3. `adapter = Box::into_raw(Box::new(WinFspAdapter { fs, rt, label, read_only }))`, `label` en UTF-16 tronqué à 32 unités.
+4. `FspFileSystemCreate(DISK_DEVICE_NAME, &params, &INTERFACE, &mut ptr)`, puis `(*ptr).UserContext = adapter`.
+5. `FspFileSystemSetMountPoint(ptr, "X:" ou chemin absolu)`, puis `FspFileSystemStartDispatcher(ptr, config::WINFSP_DISPATCHER_THREADS)`.
+6. Un échec défait les étapes précédentes dans l'ordre inverse (`FspFileSystemDelete`, puis `Box::from_raw(adapter)`) et donne `Error::Io(format!("WinFsp {étape}: {status:#010x}"))`.
 
-Chemins : chemin WinFsp UTF-16 `\a\b` → UTF-8 `a/b` → `lookup_path`. Un nom non convertible donne `STATUS_OBJECT_NAME_INVALID`. Dans un listing, un nom serveur non UTF-8 est omis, avec un seul `tracing::warn!` par dossier.
+`Drop` : `FspFileSystemRemoveMountPoint`, `FspFileSystemStopDispatcher` (rend la main quand plus aucun callback ne tourne), `FspFileSystemDelete`, et seulement alors `Box::from_raw(adapter)`. Libérer l'adaptateur plus tôt laisserait un pointeur pendant aux callbacks en cours.
 
-Opérations :
-- l'hôte est construit par `FileSystemHost::new_async` ; `read_async`, `write_async` et `read_directory_async` (`AsyncFileSystemContext`) appellent `RemoteFs` directement, avec `spawn_task` = `rt.spawn` ; les autres callbacks font `rt.block_on`.
-- `write` gère `write_to_eof` (offset = taille courante) et `constrained_io` (pas d'extension au-delà de la taille).
-- `flush` → `fs.fsync`, dont l'erreur est renvoyée à `FlushFileBuffers`.
-- erreurs, correspondance propre au chemin d'écriture (spec §3) : `write` → `PermissionDenied` donne `STATUS_ACCESS_DENIED`, toute autre `STATUS_UNEXPECTED_IO_ERROR` ; `flush` → toujours `STATUS_UNEXPECTED_IO_ERROR`. `to_ntstatus` sert aux autres callbacks.
-- `create` → `fs.create(exclusive = true, truncate = false)` ; `AlreadyExists` donne `STATUS_OBJECT_NAME_COLLISION`.
-- `set_delete` vérifie qu'un dossier est vide (`readdir`) ; la suppression elle-même a lieu dans `cleanup` (flag `FspCleanupDelete`). Une erreur à ce moment passe par `tracing::warn!`, puisque `cleanup` ne renvoie rien.
+Concurrence : les callbacks sont synchrones et arrivent sur les `WINFSP_DISPATCHER_THREADS` threads du dispatcher de WinFsp. Chacun fait `adapter.rt.block_on(async { … })` : ce ne sont pas des threads tokio, `block_on` y est permis. Pas de `STATUS_PENDING` ni de `FspFileSystemSendResponse` (winfsp.h:1232-1240) dans ce plan. Verrou de WinFsp : la stratégie fine, posée par `FspFileSystemCreate`, rend `Create`, `Cleanup` avec suppression et `Rename` exclusifs sur le volume ; lectures, écritures et `GetFileInfo` tournent en parallèle (winfsp.h:124-137).
 
-`VolumeParams` :
-- `file_info_timeout(5000)`, `case_sensitive_search(true)`, `case_preserved_names(true)`, `unicode_on_disk(true)`, `flush_and_purge_on_cleanup(true)` ;
-- `filesystem_name("amarre")`, `sector_size(4096)`, `sectors_per_allocation_unit(1)` ;
-- `read_only_volume(!fs.can_fsync())` : sans `fsync@openssh.com`, le volume est en lecture seule, comme sur macOS.
+Frontière FFI :
+- chaque callback est un `unsafe extern "C" fn` dont le corps passe par `guard(|| …) -> NTSTATUS` : `catch_unwind(AssertUnwindSafe(f))`, une panique donne `tracing::error!` et `STATUS_UNEXPECTED_IO_ERROR`. `Cleanup` et `Close`, sans valeur de retour, ignorent ce statut ;
+- adaptateur : `&*((*fs).UserContext as *const WinFspAdapter)` ;
+- contexte de fichier : avec `UM_FILE_CONTEXT_IS_USER_CONTEXT2`, `FileContext` est un descripteur propre à chaque ouverture (winfsp.h:179-184 ; sans ce drapeau, WinFsp exige le même nœud pour toutes les ouvertures d'un fichier). `Open` et `Create` écrivent `Box::into_raw(Box<FileContext>)` dans `*PFileContext`, les autres callbacks lisent `&*(FileContext as *const FileContext)`, et seul `Close` fait `Box::from_raw`.
 
-`get_volume_info` : taille et espace libre depuis `statfs` (valeurs fixes 1 TiB / 1 TiB si `statvfs` n'est pas annoncé), libellé = `label`. Le worker crée `RemoteFs` avec `follow_symlinks = cfg!(windows)` (Task 20).
+`FileContext` : `{ ino, is_dir, path: Vec<u8>, dir_buffer: DirBuffer }`, avec `DirBuffer(UnsafeCell<PVOID>)` dont le `Drop` appelle `FspFileSystemDeleteDirectoryBuffer`. Pas de drapeau de suppression : le pilote retient la demande de `SetDelete` et la transmet à `Cleanup` par `CLEANUP_DELETE`.
 
-- [ ] **Step 4 : vérifier** — job CI `windows` : `cargo test -p engine --test winfsp_mount -- --include-ignored` → PASS.
-- [ ] **Step 5 : commit** — `feat(engine): WinFsp adapter over RemoteFs`
+Chemins : `PWSTR` terminé par un NUL, `\a\b` → UTF-8 `a/b` (`\` seul → chemin vide, la racine du montage) → `lookup_path`. Un nom non convertible donne `STATUS_OBJECT_NAME_INVALID`. Dans un listing, un nom serveur non UTF-8 est omis, avec un seul `tracing::warn!` par dossier.
 
-### Task 20 : worker et binaire `amarre`
+`FSP_FSCTL_FILE_INFO` depuis `Attr` : `FileAttributes` = `FILE_ATTRIBUTE_DIRECTORY` pour un dossier, sinon `FILE_ATTRIBUTE_NORMAL` ; `FileSize = size`, `AllocationSize` = `size` arrondi au multiple de 4096 supérieur ; `CreationTime`, `LastWriteTime` et `ChangeTime` = mtime, `LastAccessTime` = atime, en FILETIME (unités de 100 ns depuis 1601 : `unix_100ns + 116_444_736_000_000_000` ; le spike affichait `01/01/1601` avec des dates nulles) ; `IndexNumber = ino` ; le reste à 0.
+
+Callbacks (les 16 entrées typées de la Task 19 ; toutes les autres restent nulles) :
+- `GetVolumeInfo` → `statfs` (1 TiB / 1 TiB si `statvfs` n'est pas annoncé) ; `VolumeLabel` = `label`, `VolumeLabelLength` en octets.
+- `GetSecurityByName` → `lookup_path` ; `*PFileAttributes` rempli s'il n'est pas nul ; `*PSecurityDescriptorSize = 0` s'il n'est pas nul (descripteur vide : WinFsp accorde l'accès demandé, spike Task 3).
+- `Open` → `lookup_path`, nouveau `FileContext`, `FileInfo`.
+- `Create` → `CreateOptions & FILE_DIRECTORY_FILE` : `fs.mkdir` ; sinon `fs.create(exclusive = true, truncate = false)`. `AlreadyExists` donne `STATUS_OBJECT_NAME_COLLISION`. Puis comme `Open`.
+- `Overwrite` (ouverture `CREATE_ALWAYS` ou `TRUNCATE_EXISTING` d'un fichier existant) → `setattr(size = 0)`, attributs ignorés.
+- `Read` → `fs.read` ; `offset` ≥ taille → `STATUS_END_OF_FILE`.
+- `Write` → `WriteToEndOfFile` : offset = taille courante (`getattr`) ; `ConstrainedIo` : pas d'extension au-delà de la taille (longueur tronquée, 0 octet si l'offset la dépasse) ; `FileInfo` depuis l'`Attr` rendu par `fs.write`.
+- `Flush` → `FileContext` nul (vidage du volume, winfsp.h:483) : `STATUS_SUCCESS` ; sinon `fs.fsync`, dont l'erreur est renvoyée à `FlushFileBuffers`.
+- `GetFileInfo` → `getattr`.
+- `SetBasicInfo` → `setattr` avec `atime`/`mtime` pour les dates non nulles (0 = inchangée) ; attributs ignorés.
+- `SetFileSize` → `SetAllocationSize == 0` : `setattr(size = NewSize)` ; sinon, troncature seulement si `NewSize` est inférieur à la taille (winfsp.h:550-560).
+- `Rename` → `ReplaceIfExists == 0` et cible existante (`lookup_path`) : `STATUS_OBJECT_NAME_COLLISION` ; sinon `fs.rename` avec les inos des deux parents.
+- `ReadDirectory` → si `FspFileSystemAcquireDirectoryBuffer(&buf, Reset = (Marker nul))` rend vrai : remplir avec `readdir` par `FspFileSystemFillDirectoryBuffer`, plus `.` et `..` hors de la racine (la racine d'un volume n'en a pas, spike Task 3), puis `FspFileSystemReleaseDirectoryBuffer`. Un statut d'échec est renvoyé tel quel. Enfin `FspFileSystemReadDirectoryBuffer(&buf, Marker, Buffer, Length, PBytesTransferred)`, qui trie, reprend après le marqueur et termine la réponse. Chaque `FSP_FSCTL_DIR_INFO` est construit dans un tampon aligné sur 8 octets de 104 + 2 × 255 octets, avec `Size` = 104 + octets du nom en UTF-16.
+- `SetDelete` → si `DeleteFile` et dossier : `readdir` non vide donne `STATUS_DIRECTORY_NOT_EMPTY`. Rien n'est supprimé ici.
+- `Cleanup` → `Flags & CLEANUP_DELETE` : `remove` ou `rmdir` dans le dossier parent. Une erreur passe par `tracing::warn!`, puisque `Cleanup` ne renvoie rien.
+- `Close` → `Box::from_raw` du contexte.
+
+Lecture seule : `READ_ONLY_VOLUME` ne fait qu'annoncer `FILE_READ_ONLY_VOLUME` (`src/sys/volinfo.c:104` du tag v2.1), le pilote ne bloque rien. Avec `read_only`, `Create`, `Overwrite`, `Write`, `SetBasicInfo`, `SetFileSize`, `Rename` et `SetDelete` renvoient donc eux-mêmes `STATUS_MEDIA_WRITE_PROTECTED`.
+
+Erreurs, correspondance propre au chemin d'écriture (spec §3) : `Write` → `PermissionDenied` donne `STATUS_ACCESS_DENIED`, toute autre erreur `STATUS_UNEXPECTED_IO_ERROR` ; `Flush` → toujours `STATUS_UNEXPECTED_IO_ERROR`. `to_ntstatus` sert aux autres callbacks.
+
+Le worker crée `RemoteFs` avec `follow_symlinks = cfg!(windows)` (Task 21).
+
+- [ ] **Step 4 : vérifier** — job CI `windows` : `cargo test -p engine --lib mount::winfsp` et `cargo test -p engine --test winfsp_mount -- --include-ignored` → PASS. Depuis macOS, seul `winfsp-ffi` se vérifie pour la cible Windows ; `cargo check -p engine --target x86_64-pc-windows-msvc` n'est pas exigé (le script de build d'`aws-lc-sys`, tiré par `russh`, demande probablement une chaîne C Windows) : la CI fait foi.
+- [ ] **Step 5 : commit** — `feat(engine): WinFsp adapter over RemoteFs on own FFI bindings`
+
+### Task 21 : worker et binaire `amarre`
 
 **Files:**
 - Create: `crates/engine/src/worker/run.rs`
 - Modify: `crates/engine/src/worker/mod.rs` (déclare `run`, exporte `run` et `Mode`)
-- Create: `crates/app/Cargo.toml` (`[package] name = "amarre"` ; `engine` en dépendance et en dev-dependency ; `winfsp` en `[target.'cfg(windows)'.build-dependencies]`, feature `delayload`), `crates/app/build.rs` (`winfsp::build::winfsp_link_delayload()` sous `cfg(windows)`, pour `amarre.exe`), `crates/app/src/main.rs`
+- Create: `crates/app/Cargo.toml` (`[package] name = "amarre"` ; `engine` en dépendance et en dev-dependency), `crates/app/src/main.rs`. Pas de `build.rs` : WinFsp est chargé à l'exécution (Task 19).
 - Create: `crates/app/tests/worker_protocol.rs`
 
 **Interfaces:**
@@ -1011,12 +1129,12 @@ Ils lancent `env!("CARGO_BIN_EXE_amarre")` avec `HOME` (et `USERPROFILE`) point�
 
 1. Lire la première ligne et exiger un `Start` dont `profile.id` est l'id de `Mode` ; sinon code 2, sans rien émettre.
 2. Initialiser `tracing` vers `<data_dir>/amarre/logs/<profile-id>.log` (rotation quotidienne avec `tracing-appender`, 7 fichiers gardés) ; seuls les `warn` et `error` des cibles `engine` et `amarre` sont aussi émis en `Event::Log`, ceux de `nfs3_server` restent dans le fichier.
-3. Mode `Mount` : préparer la cible **avant** `Connecting` (spec §4) : `mount::preflight(target, &read_mount_table()?)` sur macOS, `winfsp::preflight(target)` sur Windows ; un échec émet `Failed` sans `Connecting`. Mode `Test` : rien n'est préparé ni créé. Puis émettre `Connecting`.
+3. Mode `Mount` : préparer la cible **avant** `Connecting` (spec §4) : `mount::preflight(target, &read_mount_table()?)` sur macOS, `mount::winfsp::preflight(target)` sur Windows ; un échec émet `Failed` sans `Connecting`. Mode `Test` : rien n'est préparé ni créé. Puis émettre `Connecting`.
 4. `connect`, avec un `Prompter` qui émet `Event::Prompt` (id croissant) et attend la `PromptReply` correspondante dans une `HashMap<u32, oneshot::Sender>`, alimentée par la tâche de lecture de stdin. Le `Reconnector` capture des clones de `Profile`, `Credentials` et `ConnectOptions` et appelle `ssh::reconnect`.
 5. `Session::open`, puis `resolve_root`. En mode `Test` : émettre `Tested` et sortir (code 0).
 6. Monter, avec `fs = RemoteFs::new(session, root, follow_symlinks = cfg!(windows))` :
    - **macOS** : `nfs::serve(NfsAdapter::new(fs), <8 premiers caractères de l'id>, generation)`, avec `generation` = nanosecondes de `SystemTime::now()` tronquées en `u64`, fixé une fois par worker, puis `mount::mount(port, export, target, read_only)`.
-   - **Windows** : `WinFspMount::start`.
+   - **Windows** : `WinFspMount::start` ; le démontage (étape 7) appelle `WinFspMount::stop` dans `tokio::task::spawn_blocking`, car il bloque jusqu'à la fin des callbacks en cours.
    - **autres OS** (Linux) : `Failed { error: Unsupported, detail: "platform" }`, code 1.
 
    `read_only = !fs.can_fsync()`. S'il vaut `true`, émettre d'abord `Log { level: Warn }` : « serveur sans fsync@openssh.com, montage en lecture seule ». Puis émettre `Mounted { path, read_only }`.
@@ -1031,7 +1149,7 @@ Ils lancent `env!("CARGO_BIN_EXE_amarre")` avec `HOME` (et `USERPROFILE`) point�
 - [ ] **Step 4 : vérifier** — `cargo test -p amarre --test worker_protocol` → PASS.
 - [ ] **Step 5 : commit** — `feat: headless worker (--mount/--test) and amarre binary`
 
-### Task 21 : E2E de montage (macOS et Windows)
+### Task 22 : E2E de montage (macOS et Windows)
 
 **Files:**
 - Create: `crates/app/tests/e2e_mount.rs` (`#![cfg(any(target_os = "macos", windows))]`)
@@ -1039,7 +1157,7 @@ Ils lancent `env!("CARGO_BIN_EXE_amarre")` avec `HOME` (et `USERPROFILE`) point�
 - Create: `docs/e2e-checklist.md`, seulement si un runner ne permet pas le sshd local (Task 1)
 
 **Interfaces:**
-- Consumes : le binaire (Task 20), `mount::cleanup_orphan` et `read_mount_table` (Task 18, macOS), `check_drive_free` (Task 19, Windows), et `AMARRE_TEST_SSH`/`AMARRE_TEST_SSH_KEY` (Task 1).
+- Consumes : le binaire (Task 21), `mount::cleanup_orphan` et `read_mount_table` (Task 18, macOS), `check_drive_free` (Task 20, Windows), et `AMARRE_TEST_SSH`/`AMARRE_TEST_SSH_KEY` (Task 1).
 
 - [ ] **Step 1 : préparer un volume distant de 64 MiB pour la panne « disque plein »**
 
@@ -1060,7 +1178,7 @@ Les tests de panne utilisent un second profil dont `remote_path` est ce volume.
 #[test] fn disk_full_reports_error_to_app() {
     /* second profil (racine = volume de 64 MiB) ;
        macOS : écrire dans le montage jusqu'à erreur → write, close ou sync_all renvoie Err ;
-       Windows : sync_all renvoie Err, et un WriteFile + CloseHandle sans flush produit Event::Log { level: Error } ;
+       Windows : `write_all` renvoie Err dès le `WriteFile` (Cache Manager inactif à `FileInfoTimeout = 5000`, spike Task 3), `sync_all` aussi, et Event::Log { level: Error } est émis ;
        dans les deux cas, les octets déclarés écrits sont identiques côté serveur */ }
 #[test] fn stdin_eof_unmounts() { /* fermer stdin → Unmounted, puis sortie avec le code 0 */ }
 #[cfg(target_os = "macos")] #[tokio::test] async fn killed_worker_is_cleaned_up() {
@@ -1078,11 +1196,11 @@ Localement sur macOS, avec `AMARRE_TEST_SSH=$USER@127.0.0.1:22`, `AMARRE_TEST_SS
 
 Ajouter l'étape aux jobs `macos` et `windows`, puis pousser. Attendu : vert sur les deux.
 
-- [ ] **Step 5 : vérifier les deux limites signalées dans la spec**
+- [ ] **Step 5 : consigner la sémantique des écritures**
 
 Noter dans `docs/spikes.md`, section « Sémantique des écritures » :
-- si macOS remonte bien l'erreur à `close()`/`fsync()` (résultat de `disk_full_reports_error_to_app`) ;
-- sous Windows, le comportement avec le cache, lu d'après le spike de la Task 3 (Cache Manager actif ou non à `file_info_timeout(5000)`). **Montrer le résultat à l'utilisateur.** Si le Cache Manager est actif et que la limite du lazy writer est jugée inacceptable, choisir avec lui un autre `file_info_timeout` parmi ceux mesurés au spike et mesurer l'effet au plan 3 ; s'il est inactif, la limite ne s'applique pas. Dans les deux cas, retirer la mention « en attente » de la spec (§4 WinFsp) en écrivant le résultat.
+- si macOS remonte bien l'erreur à `close()`/`fsync()` (résultat de `disk_full_reports_error_to_app`). **Montrer le résultat à l'utilisateur** ;
+- sous Windows : le spike de la Task 3 a mesuré le Cache Manager **inactif** à `FileInfoTimeout = 5000`, valeur gardée pour ce plan. Il n'y a donc pas de lazy writer, et la limite d'écriture différée ne s'applique pas (spec §4 WinFsp, déjà à jour). Le volet Windows de `disk_full_reports_error_to_app` le confirme : `WriteFile` renvoie lui-même l'erreur. S'il ne la renvoie pas, le signaler au contrôleur avant d'intégrer. Le Cache Manager (`FileInfoTimeout = u32::MAX`) et l'invalidation qu'il demanderait sont reportés au plan 3.
 
 - [ ] **Step 6 : checklist manuelle**
 
@@ -1099,11 +1217,12 @@ Puis, après la revue finale de la branche : `git rebase main` et `git switch ma
 
 | Spec | Tâches |
 |---|---|
-| §2 architecture, protocole, cycle de vie | 6, 20, 21 |
+| §2 architecture, protocole, cycle de vie | 6, 21, 22 |
 | §3 canaux, inodes, caches, lecture, écriture, sémantique, reconnexion | 9 à 15 |
-| §4 NFS macOS (nfs3_server), WinFsp, états, vérifications avant montage | 2, 3, 16 à 19, 20 |
-| §5 known_hosts, agent, secrets via stdin, import ssh_config | 7, 8, 20 |
-| §8 erreurs, logs | 5, 20 |
+| §4 NFS macOS (nfs3_server), WinFsp, états, vérifications avant montage | 2, 3, 16 à 21 |
+| §5 known_hosts, agent, secrets via stdin, import ssh_config | 7, 8, 21 |
+| §8 erreurs, logs | 5, 21 |
 | §9 tests unitaires, intégration, pannes, E2E | toutes ; bench → plan 3 |
-| §11 jalons 1 à 3 | 1 à 21 |
+| §10 licence : liaisons WinFsp sans code GPL | 19 |
+| §11 jalons 1 à 3 | 1 à 22 |
 | §5 profils TOML + coffre, §6 UI, §7 supervisor, §10 distribution | plans 2 et 3 |
