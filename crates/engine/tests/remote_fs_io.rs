@@ -244,17 +244,48 @@ async fn idle_handles_are_closed() {
     assert_eq!(fds(), n0);
 }
 
-/// A file removed behind our back keeps its ino and cached write handle: a successful
-/// exclusive create proves that handle stale, and writes must reach the new file.
+/// A file removed behind our back keeps its ino and cached handles: a successful exclusive
+/// create proves them stale (both modes), and I/O must reach the new file.
 #[tokio::test]
-async fn exclusive_create_replaces_stale_write_handle() {
+async fn exclusive_create_replaces_stale_handles() {
     let server = TestServer::start();
     let fs = mount(&server).await;
     let ino = fs.create(ROOT, b"f", 0o644, false, true).await.unwrap().ino;
     fs.write(ino, 0, b"old").await.unwrap();
+    assert_eq!(fs.read(ino, 0, 16).await.unwrap().0, b"old");
     server.exec("rm f");
     let again = fs.create(ROOT, b"f", 0o644, true, false).await.unwrap().ino;
     assert_eq!(again, ino);
     fs.write(ino, 0, b"new").await.unwrap();
     assert_eq!(server.exec("cat f"), "new");
+    assert_eq!(fs.read(ino, 0, 16).await.unwrap(), (b"new".to_vec(), true));
+}
+
+/// Prefetched bytes expire `CACHE_TTL` after their own fetch, even while later fetches keep
+/// the buffer fed. Reads of one SFTP step each (`L`): the read at 3L fetches 4L..6L, the
+/// read at 4L (3 s later) fetches 6L..9L, the read at 5L (3 s later again) must not get the
+/// 6 s old bytes of 5L, which the server overwrote meanwhile.
+#[tokio::test]
+async fn prefetched_chunk_expires_while_buffer_is_fed() {
+    let server = TestServer::start();
+    server.exec("head -c 16777216 /dev/zero > f");
+    let session = open_session(&server).await;
+    let step = session.extensions().read_len;
+    let root = session.resolve_root("/home/test").await.unwrap();
+    let fs = RemoteFs::new(session, root, false);
+    let ino = fs.lookup(ROOT, b"f").await.unwrap().ino;
+    let at = |k: u64| k * u64::from(step);
+    for k in 0..4 {
+        fs.read(ino, at(k), step).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    server.exec(&format!(
+        "printf fresh | dd of=f bs=1 seek={} conv=notrunc 2>/dev/null",
+        at(5)
+    ));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    fs.read(ino, at(4), step).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let (d, _) = fs.read(ino, at(5), step).await.unwrap();
+    assert_eq!(&d[..5], b"fresh");
 }

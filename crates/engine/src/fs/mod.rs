@@ -509,7 +509,16 @@ impl RemoteFs {
             .open(remote, flags, attrs)
             .await
             .map_err(Error::from);
-        Self::invalidate(&mut self.state(), &rel);
+        {
+            let mut st = self.state();
+            Self::invalidate(&mut st, &rel);
+            // A successful exclusive create proves any handle cached for `ino`, in either
+            // mode, belongs to a file removed behind our back.
+            if exclusive && opened.is_ok() {
+                let stale = st.handles.take(ino);
+                st.released.extend(stale);
+            }
+        }
         let handle = match opened {
             Ok(h) => h.handle,
             Err(e) if exclusive => return Err(self.exists_or(e, &rel).await),
@@ -517,8 +526,7 @@ impl RemoteFs {
         };
         // Kept as the inode's write handle: NFS has no open, and a file created read-only
         // (git: O_CREAT | O_WRONLY, 0444) must stay writable by its creator. Moved meanwhile:
-        // released, and the attributes below say what `rel` is now. A successful exclusive
-        // create proves any handle cached for `ino` belongs to a file removed behind our back.
+        // released, and the attributes below say what `rel` is now.
         // ponytail: only while the handle stays cached: after HANDLE_IDLE without a write, or
         // once evicted (over HANDLE_CACHE_CAP handles, e.g. more than 256 creates before their
         // first write), the reopen fails PermissionDenied (mode set read-only later, long-idle
@@ -532,7 +540,6 @@ impl RemoteFs {
                 generation: ch.generation,
                 handle,
             }),
-            exclusive,
         );
         self.load(&rel).await
     }
