@@ -12,3 +12,9 @@ thiserror = "2"
 serde_json = "1"
 uuid = { version = "1", features = ["serde", "v4"] }
 ssh2-config = "0.9"
+# ring instead of the default aws-lc-rs: no cmake/nasm needed on the Windows runner.
+russh = { version = "0.65", default-features = false, features = ["ring", "rsa", "flate2"] }
+tokio = { version = "1", features = ["full"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -23,7 +23,8 @@ jobs:
       - name: Probe sshd
         run: ci/setup-sshd-macos.sh
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      # Integration tests need the Docker bench: linux job only.
+      - run: cargo test --workspace --lib
 
   windows:
     runs-on: windows-latest
@@ -38,7 +39,7 @@ jobs:
         shell: pwsh
         run: ci/setup-sshd-windows.ps1
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo test --workspace --lib
 
   spike-winfsp:
     runs-on: windows-latest

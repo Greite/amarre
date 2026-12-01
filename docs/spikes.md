@@ -116,3 +116,17 @@ Spike du 2026-12-01 : `spikes/gpui-tray`, une fenêtre GPUI (`Label` avec un com
 
 - **macOS 27.2 arm64, thème système sombre (implémenteur)** : build et `clippy -D warnings` propres avec 1.100.1 ; le processus reste vivant ; la fenêtre de 420 × 241 points s'affiche centrée, en thème sombre, barre de titre transparente avec feux tricolores, `Input` et `Button` rendus ; l'icône (carré bleu) est présente dans la barre des menus. Non vérifié par l'implémenteur (agent sans droit d'accessibilité pour cliquer) : réponse du menu du tray, compteur, survie à la fermeture de la fenêtre, « Quitter », bascule clair/sombre à chaud.
 - **Windows 11 x64** : en attente, binaire produit par le job CI `spike-gpui-windows` (artefact `gpui-tray-windows`, conservé 7 jours), à lancer par l'utilisateur.
+
+## Banc
+
+Banc OpenSSH des tests d'intégration du moteur : `crates/engine/tests/fixtures/sshd` (image `alpine:3.22`, construite par `tests/support`). Mesuré le 2026-12-01 :
+
+```console
+$ docker run --rm amarre-test-sshd /usr/sbin/sshd -V
+OpenSSH_10.0p2, OpenSSL 3.5.9 29 Sep 2026
+```
+
+- OpenSSH ≥ 9.8 : chaque session authentifiée tourne dans un processus `sshd-session: test@…`, ce qui permet de couper une session côté serveur avec `pkill -f 'sshd-session: test@'`.
+- La clé d'hôte est choisie sur la ligne de commande (`sshd -h`), pas dans `sshd_config` : `start_with_alt_host_key` lance le même conteneur avec la clé alternative.
+- `learn_known_hosts_path` de russh commence un fichier `known_hosts` neuf par une ligne vide. La numérotation `KeyChanged { line }` ignore les lignes de commentaire `#` ; `known_hosts::replace` suit la même règle.
+- russh est compilé avec `ring` au lieu d'`aws-lc-rs` (défaut) : pas de cmake ni de nasm à installer sur le runner Windows.
