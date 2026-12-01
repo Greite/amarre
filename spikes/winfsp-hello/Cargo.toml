@@ -7,7 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
-winfsp = { version = "=0.13.2", default-features = false, features = ["async-io"] }
+winfsp = { version = "=0.13.2", default-features = false, features = ["async-io", "system"] }
 
 [build-dependencies]
 winfsp = { version = "=0.13.2", default-features = false, features = ["delayload"] }
