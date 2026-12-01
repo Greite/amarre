@@ -117,4 +117,5 @@ jobs:
         with:
           name: gpui-tray-windows
           path: spikes/gpui-tray/target/release/gpui-tray.exe
+          if-no-files-found: error
           retention-days: 7

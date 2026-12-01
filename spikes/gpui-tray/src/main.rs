@@ -1,5 +1,8 @@
 //! Spike: GPUI + gpui-component window and a tray-icon menu on the same main thread.
 
+// No console window on Windows: closing it would kill the app.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::sync::Arc;
 
 use futures::StreamExt;
@@ -80,6 +83,8 @@ fn open(clicks: Entity<usize>, cx: &mut App) {
 
 fn main() {
     gpui_kit::application()
+        // Icons for gpui-component (Windows caption buttons of the TitleBar among them).
+        .with_assets(gpui_kit::assets::Assets)
         // Closing the last window must not quit (the default on Windows).
         .with_quit_mode(QuitMode::Explicit)
         .run(|cx| {
@@ -87,8 +92,8 @@ fn main() {
             let clicks = cx.new(|_| 0usize);
             open(clicks.clone(), cx);
 
-            // The tray lives on the main thread, created once the platform loop runs;
-            // GPUI's loop (NSApp / GetMessageW) pumps its native events.
+            // The tray lives on the main thread, created in the `run` callback (on macOS,
+            // after the loop started); GPUI's loop (NSApp / GetMessageW) pumps its events.
             let bump_item = MenuItem::new("Incrémenter", true, None);
             let quit_item = MenuItem::new("Quitter", true, None);
             let menu = Menu::new();
@@ -120,6 +125,7 @@ fn main() {
                             clicks.update(cx, bump);
                             if cx.windows().is_empty() {
                                 open(clicks.clone(), cx);
+                                cx.activate(true);
                             }
                         });
                     }
