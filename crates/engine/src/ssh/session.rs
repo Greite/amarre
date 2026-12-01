@@ -8,6 +8,7 @@ use russh_sftp::client::RawSftpSession;
 use russh_sftp::client::rawsession::Limits;
 use russh_sftp::extensions;
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 use super::SshHandle;
 use crate::config::{DEFAULT_IO_CHUNK, MAX_READ_LEN, SessionConfig};
@@ -121,7 +122,7 @@ struct Conn {
 }
 
 pub struct Session {
-    /// For `lost` to hand the reconnection task an `Arc`.
+    /// For the reconnection task, which must not keep the session alive.
     me: Weak<Session>,
     // Sync lock: never held across an `.await`, nor while taking `state`'s lock.
     conn: Mutex<Conn>,
@@ -150,6 +151,22 @@ impl Session {
     /// Current channels. A closed connection starts a reconnection; during one, waits up to
     /// `reconnect_window` for its outcome. `SessionLost` when it fails or takes longer.
     pub async fn channels(&self) -> Result<Arc<SftpChannels>> {
+        self.channels_until(self.reconnect_deadline()).await
+    }
+
+    /// `reconnect_window` from now: until when an operation may wait for reconnections.
+    pub fn reconnect_deadline(&self) -> Instant {
+        Instant::now() + self.cfg.reconnect_window
+    }
+
+    /// `channels`, waiting for a reconnection until `deadline` at most.
+    pub async fn channels_until(&self, deadline: Instant) -> Result<Arc<SftpChannels>> {
+        if self.is_up() {
+            let c = self.conn.lock().unwrap();
+            if !c.handle.is_closed() {
+                return Ok(c.channels.clone());
+            }
+        }
         let mut rx = self.state.subscribe();
         let wait = async {
             loop {
@@ -173,9 +190,16 @@ impl Session {
                 let _ = rx.changed().await;
             }
         };
-        tokio::time::timeout(self.cfg.reconnect_window, wait)
+        tokio::time::timeout_at(deadline, wait)
             .await
             .unwrap_or(Err(Error::SessionLost))
+    }
+
+    /// Without a watch receiver, for the paths taken on every operation.
+    pub fn is_up(&self) -> bool {
+        // Copied out: the state's read lock goes before anything else is locked.
+        let state = *self.state.borrow();
+        state == SessionState::Up
     }
 
     /// Latest known extensions, refreshed by each reconnection.
@@ -201,40 +225,36 @@ impl Session {
             }
             current
         });
-        if start && let Some(me) = self.me.upgrade() {
-            tokio::spawn(me.reconnect());
+        if start {
+            tokio::spawn(Self::reconnect(self.me.clone()));
         }
     }
 
     /// Attempts `1..=max_attempts`, each after a backoff doubling from `backoff_base` up to
-    /// `backoff_max`: `Up` on a new generation, else `Dead`.
-    async fn reconnect(self: Arc<Self>) {
-        let cfg = &self.cfg;
-        let generation = self.generation() + 1;
-        for attempt in 1..=cfg.max_attempts {
+    /// `backoff_max`: `Up` on a new generation, else `Dead`. Holds the session only during an
+    /// attempt: once it is dropped (unmount), no further login.
+    async fn reconnect(me: Weak<Self>) {
+        let mut attempt = 1;
+        loop {
+            let Some(s) = me.upgrade() else { return };
+            let cfg = &s.cfg;
+            if attempt > cfg.max_attempts {
+                s.state
+                    .send_replace(SessionState::Dead(ErrorKind::SessionLost));
+                return;
+            }
             if attempt > 1 {
-                self.state
-                    .send_replace(SessionState::Reconnecting { attempt });
+                s.state.send_replace(SessionState::Reconnecting { attempt });
             }
             let backoff = cfg
                 .backoff_base
-                .saturating_mul(2u32.saturating_pow(attempt - 1));
-            tokio::time::sleep(backoff.min(cfg.backoff_max)).await;
-            // Bounded: a frozen server can hold a handshake forever.
-            let opened = tokio::time::timeout(cfg.request_timeout, async {
-                let handle = (self.reconnector)().await?;
-                let channels = SftpChannels::open(&handle, cfg, generation).await?;
-                Ok((handle, channels))
-            })
-            .await
-            .unwrap_or(Err(Error::SessionLost));
-            match opened {
-                Ok((handle, channels)) => {
-                    let channels = Arc::new(channels);
-                    *self.conn.lock().unwrap() = Conn { handle, channels };
-                    self.state.send_replace(SessionState::Up);
-                    return;
-                }
+                .saturating_mul(2u32.saturating_pow(attempt - 1))
+                .min(cfg.backoff_max);
+            drop(s);
+            tokio::time::sleep(backoff).await;
+            let Some(s) = me.upgrade() else { return };
+            match s.attempt().await {
+                Ok(()) => return,
                 // Final answers: more logins would not change them, and could get the
                 // account locked.
                 Err(
@@ -242,14 +262,29 @@ impl Session {
                     | Error::HostKeyUnknown { .. }
                     | Error::HostKeyChanged { .. }),
                 ) => {
-                    self.state.send_replace(SessionState::Dead(e.kind()));
+                    s.state.send_replace(SessionState::Dead(e.kind()));
                     return;
                 }
-                Err(_) => {}
+                Err(_) => attempt += 1,
             }
         }
-        self.state
-            .send_replace(SessionState::Dead(ErrorKind::SessionLost));
+    }
+
+    /// A new connection and its channels, extensions re-read; `Up` on success.
+    async fn attempt(&self) -> Result<()> {
+        let generation = self.generation() + 1;
+        // Bounded: a frozen server can hold a handshake forever.
+        let (handle, channels) = tokio::time::timeout(self.cfg.request_timeout, async {
+            let handle = (self.reconnector)().await?;
+            let channels = SftpChannels::open(&handle, &self.cfg, generation).await?;
+            Ok::<_, Error>((handle, channels))
+        })
+        .await
+        .unwrap_or(Err(Error::SessionLost))?;
+        let channels = Arc::new(channels);
+        *self.conn.lock().unwrap() = Conn { handle, channels };
+        self.state.send_replace(SessionState::Up);
+        Ok(())
     }
 
     /// Absolute remote root as raw bytes. `~` and `~/x` are relative to the login directory.

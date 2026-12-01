@@ -97,6 +97,10 @@ impl Prefetch {
     /// returns the part to fetch beyond what is buffered or in flight: one fetch at a time, in
     /// whole `step`s (SFTP reads) unless it ends the file. At the cap each sequential read adds
     /// only its length to the tail: small reads are batched until the tail is worth a `step`.
+    // ponytail: a reader slower than about READAHEAD_MAX / CACHE_TTL (1.6 MiB/s) sees the
+    // head expire before it gets there: `want.start < self.start` then resets the buffer and
+    // its fresh tail goes too, refetched about 2.6 to 7 times. Shrink the window when unread
+    // chunks expire if such readers matter.
     fn plan(&mut self, offset: u64, want: Range<u64>, step: u64, size: u64) -> Option<Range<u64>> {
         let covered = self.inflight.as_ref().map_or(self.end, |f| f.stop);
         if want.start < self.start || want.start > covered {

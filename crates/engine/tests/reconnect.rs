@@ -154,6 +154,8 @@ async fn lost_cache(
 async fn fsync_refuses_after_reconnect_with_lost_cache() {
     let server = TestServer::start();
     let (session, fs, ino, mut errors) = lost_cache(&server).await;
+    // Nothing has reconnected yet: the fsync itself goes through the reconnection.
+    assert_eq!(session.generation(), 0);
     assert_eq!(fs.fsync(ino).await.unwrap_err().kind(), ErrorKind::Io);
     assert!(session.generation() > 0);
     assert_eq!(errors.try_recv().unwrap(), (b"f".to_vec(), ErrorKind::Io));
@@ -195,4 +197,28 @@ async fn writes_after_reconnect_sync_normally() {
     fs.write(ino, 3, b"two").await.unwrap();
     fs.fsync(ino).await.unwrap();
     assert_eq!(server.exec("cat f"), "onetwo");
+}
+
+/// A write cut by the connection's loss and replayed on the new session raises no alarm, but
+/// keeps the generation of its first attempt: the fsync then reports the possible loss, once.
+#[tokio::test]
+async fn replayed_write_succeeds_then_fsync_reports_once() {
+    let server = TestServer::start();
+    let (session, fs) = mount(&server).await;
+    let mut errors = fs.on_write_error();
+    let ino = fs.create(ROOT, b"f", 0o644, false, true).await.unwrap().ino;
+    fs.write(ino, 0, b"one").await.unwrap();
+    fs.fsync(ino).await.unwrap();
+    // Frozen rather than killed: the write certainly goes to the first session, cut by the
+    // keepalive, before its replay on the next one.
+    server.pause();
+    let unpause = server.unpause_after(Duration::from_secs(5));
+    let written = fs.write(ino, 3, b"two").await;
+    unpause.join().unwrap();
+    written.unwrap();
+    assert!(session.generation() > 0);
+    assert!(errors.try_recv().is_err());
+    assert_eq!(fs.fsync(ino).await.unwrap_err().kind(), ErrorKind::Io);
+    assert_eq!(errors.try_recv().unwrap(), (b"f".to_vec(), ErrorKind::Io));
+    assert!(errors.try_recv().is_err());
 }

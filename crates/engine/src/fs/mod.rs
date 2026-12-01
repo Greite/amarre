@@ -25,7 +25,7 @@ use io::{ReadBuffers, Unsynced};
 
 use crate::config::{CACHE_TTL, HANDLE_CACHE_CAP, HANDLE_IDLE, WRITE_ERROR_BACKLOG};
 use crate::error::{Error, ErrorKind, Result};
-use crate::ssh::{Extensions, Session, SessionState, SftpChannels};
+use crate::ssh::{Extensions, Session, SftpChannels};
 
 struct State {
     inodes: InodeTable,
@@ -140,7 +140,12 @@ impl RemoteFs {
     /// and never closed (the new server may give their ids to other files), and the read-ahead
     /// buffers with them.
     async fn channels(&self) -> Result<Arc<SftpChannels>> {
-        let ch = self.session.channels().await?;
+        self.channels_until(self.session.reconnect_deadline()).await
+    }
+
+    /// `channels`, waiting for a reconnection until `deadline` at most.
+    async fn channels_until(&self, deadline: tokio::time::Instant) -> Result<Arc<SftpChannels>> {
+        let ch = self.session.channels_until(deadline).await?;
         let mut st = self.state();
         if ch.generation > st.generation {
             st.generation = ch.generation;
@@ -154,15 +159,17 @@ impl RemoteFs {
     /// Runs `op`. A transport error reports the session lost; an idempotent `op` (`retry`) then
     /// runs once more, whole, on the new session: its checks (fsync's continuity) see the new
     /// generation. Not when `op` started during a reconnection, which it already waited for.
-    // ponytail: an op that finds the connection closed waits for the reconnection, then its
-    // retry waits again: up to twice `reconnect_window` when attempts hang. Pass the window
-    // left down to `channels` if that matters.
+    /// The retry waits for the reconnection until `reconnect_window` after the start: one
+    /// window per operation, as NFS timeouts expect (spec §3).
+    // ponytail: the retried `op`'s own waits start a window anew, only if the new session is
+    // lost too; pass the deadline down to every `channels` if that matters.
     async fn run<T, F>(&self, retry: bool, op: impl Fn() -> F) -> Result<T>
     where
         F: Future<Output = Result<T>>,
     {
+        let deadline = self.session.reconnect_deadline();
         let mut generation = self.session.generation();
-        let mut retry = retry && *self.session.state().borrow() == SessionState::Up;
+        let mut retry = retry && self.session.is_up();
         loop {
             let r = op().await;
             if !matches!(r, Err(Error::SessionLost)) {
@@ -172,7 +179,7 @@ impl RemoteFs {
             if !std::mem::take(&mut retry) {
                 return r;
             }
-            generation = self.channels().await?.generation;
+            generation = self.channels_until(deadline).await?.generation;
         }
     }
 
@@ -517,6 +524,8 @@ impl RemoteFs {
             if exclusive && opened.is_ok() {
                 let stale = st.handles.take(ino);
                 st.released.extend(stale);
+                // Their unsynced writes went with that file: no false alarm on the next fsync.
+                st.unsynced.remove(&ino);
             }
         }
         let handle = match opened {
