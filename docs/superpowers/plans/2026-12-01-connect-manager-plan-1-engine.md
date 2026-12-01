@@ -4,9 +4,9 @@
 
 **Goal:** Livrer le binaire `connect-manager`, dont le mode worker (`--mount` / `--test`, piloté en JSON lines sur stdin/stdout) monte un dossier SFTP sur macOS (NFSv3 local) et sur Windows (WinFsp), avec caches, écritures acquittées et reconnexion.
 
-**Architecture:** Workspace Cargo avec `crates/engine` (lib : SSH, `RemoteFs`, adaptateurs NFS/WinFsp, worker) et `crates/app` (bin : pour l'instant, uniquement l'aiguillage vers le worker ; l'UI GPUI arrive au plan 2). `nfsserve` est patché dans `vendor/nfsserve`. Les tests d'intégration tournent contre un vrai OpenSSH en Docker (Linux), les tests E2E contre le sshd local des runners macOS et Windows.
+**Architecture:** Workspace Cargo avec `crates/engine` (lib : SSH, `RemoteFs`, adaptateurs NFS/WinFsp, worker) et `crates/app` (bin : pour l'instant, uniquement l'aiguillage vers le worker ; l'UI GPUI arrive au plan 2). Le serveur NFSv3 est la crate `nfs3_server`, utilisée telle quelle. Les tests d'intégration tournent contre un vrai OpenSSH en Docker (Linux), les tests E2E contre le sshd local des runners macOS et Windows.
 
-**Tech Stack:** Rust 1.97 (édition 2024), tokio, russh 0.65, russh-sftp 4.0 (feature `raw-string`), nfsserve 0.11 (patché), winfsp 0.13.2, ssh2-config 0.9, serde/serde_json, thiserror 2, tracing.
+**Tech Stack:** Rust 1.97 (édition 2024), tokio, russh 0.65, russh-sftp 4.0 (feature `raw-string`), nfs3_server 0.11.1 (nfs3_client 0.9 pour les tests), winfsp 0.13.2, ssh2-config 0.9, serde/serde_json, thiserror 2, tracing.
 
 **Spec:** `docs/superpowers/specs/2026-12-01-connect-manager-design.md`
 
@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - Toolchain `1.97` fixée par `rust-toolchain.toml`, `edition = "2024"`, licence `MIT OR Apache-2.0` sur chaque crate.
-- Dépendances : `russh = "0.65"`, `russh-sftp = { version = "4.0", features = ["raw-string"] }`, `nfsserve = "0.11"` (remplacé par `vendor/nfsserve` via `[patch.crates-io]`), `winfsp = "=0.13.2"` (cible Windows uniquement), `ssh2-config = "0.9"`, `tokio = { version = "1", features = ["full"] }`. Aucune autre dépendance sans justification dans le message de commit.
+- Dépendances : `russh = "0.65"`, `russh-sftp = { version = "4.0", features = ["raw-string"] }`, `nfs3_server = "0.11.1"` (BSD-3-Clause, cible Unix), `nfs3_client = "0.9"` (dev-dependency), `winfsp = "=0.13.2"` (cible Windows uniquement), `ssh2-config = "0.9"`, `tokio = { version = "1", features = ["full"] }`. Aucune autre dépendance sans justification dans le message de commit.
 - Valeurs fixées par la spec, à reprendre telles quelles dans `engine::config` (Task 9) :
   - TTL du cache d'attributs, du cache de listings et du cache négatif : **5 s** ;
   - cache de handles : **256 entrées**, fermeture après **5 s** d'inactivité ;
@@ -26,7 +26,7 @@
   - reconnexion : attente des opérations jusqu'à **30 s**, **5** tentatives au maximum.
 - macOS : `mount_nfs -o vers=3,tcp,port=P,mountport=P,nolocks,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/<export> <point>`. Point de montage par défaut `~/Mounts/<nom du profil>`.
 - Windows : `file_info_timeout = 5000` ms, `case_sensitive_search = true`, `flush_and_purge_on_cleanup = true`. Lettre par défaut : la première libre en descendant depuis `Z:`.
-- Écritures (spec §3) : un appel d'écriture ne répond qu'après **tous** les acquittements SFTP. `COMMIT`/`flush` → `fsync@openssh.com` ; si le serveur ne l'annonce pas, succès avec **un** avertissement par montage.
+- Écritures (spec §3 et §4) : un appel d'écriture ne répond qu'après **tous** les acquittements SFTP. Un `WRITE` NFS demandé en `DATA_SYNC`/`FILE_SYNC`, `COMMIT` et le `flush` WinFsp passent par `fsync@openssh.com`. On ne répond jamais un niveau de stabilité inférieur à celui demandé (RFC 1813 §3.3.7) : si le `fsync` échoue, l'opération échoue. Serveur qui n'annonce pas `fsync@openssh.com` → **montage en lecture seule**.
 - Les secrets ne passent que par stdin. Tout type qui en porte un a un `Debug` qui affiche `***`.
 - Noms de fichiers : octets bruts (`Vec<u8>`) de bout en bout, sans normalisation Unicode.
 - Git : travail sur `feature/engine-headless-mount`, commits conventionnels, intégration en fast-forward sur `main`. **Ne jamais forcer `user.name`/`user.email`.**
@@ -36,9 +36,10 @@
 
 1. **Rename par-dessus un fichier ouvert** (sauvegarde atomique d'un éditeur) : après `rename(tmp → a)`, une lecture de `a` renvoie le nouveau contenu, jamais celui de l'ancien handle en cache. Test : Task 14 `rename_over_cached_file_serves_new_content`.
 2. **Noms non UTF-8 ou en NFD créés côté serveur** : ils sont listés, et on peut faire `lookup` puis les lire avec exactement les mêmes octets. Test : Task 13 `non_utf8_and_nfd_names_round_trip`.
-3. **Dossier de plus de 10 000 entrées parcouru en plusieurs pages NFS** : chaque entrée sort exactement une fois. Test : Task 17 `readdir_pagination_yields_each_entry_once`.
+3. **Dossier de plus de 10 000 entrées parcouru en plusieurs pages NFS** : chaque entrée sort exactement une fois. Test : Task 17 `readdirplus_pagination_yields_each_entry_once`.
 4. **Fichier de plus de 4 GiB** : une écriture à l'offset 5 GiB, puis la relecture et la taille, sont exactes (pas de troncature 32 bits). Test : Task 14 `write_and_read_beyond_4gib`.
 5. **`remote_path` relatif ou commençant par `~`** : il est résolu par `realpath` côté serveur, la racine du montage est le dossier attendu, et un chemin inexistant donne `RemotePathMissing`. Test : Task 9 `remote_path_resolution`.
+6. **Niveau de stabilité NFS** : `committed` n'est jamais plus faible que `stable` ; `COMMIT` et les `WRITE` stables échouent si le `fsync` échoue ; sans `fsync@openssh.com`, tout `WRITE` donne `NFS3ERR_ROFS`. Tests : Task 17, sur le fil avec `nfs3_client`.
 
 ---
 
@@ -91,17 +92,17 @@ Créer `docs/spikes.md`, section « Runners CI » : ce qui a marché sur chaque 
 
 **Files:**
 - Modify: `docs/spikes.md` (section « Montage NFS macOS »)
-- Le code du spike reste dans un clone hors dépôt (`/tmp/nfsserve`) : rien n'est commité.
+- Le code du spike reste dans un clone hors dépôt (`/tmp/nfs3`) : rien n'est commité.
 
 - [ ] **Step 1 : lancer le serveur d'exemple**
 
 ```bash
-git clone https://github.com/xetdata/nfsserve /tmp/nfsserve && cd /tmp/nfsserve
+git clone https://github.com/Vaiz/nfs3 /tmp/nfs3 && cd /tmp/nfs3
 mkdir -p /tmp/nfs-src && echo hello > /tmp/nfs-src/a.txt
-cargo run --release --example mirrorfs --features demo -- /tmp/nfs-src
+cargo run --release -p nfs3_server --example mirrorfs --features fs_util -- /tmp/nfs-src 127.0.0.1 11111
 ```
 
-Noter le port affiché. Si l'exemple n'existe pas sous ce nom, prendre celui de `examples/` qui sert un dossier.
+Le serveur écoute sur le port `P = 11111`.
 
 - [ ] **Step 2 : monter en utilisateur normal**
 
@@ -247,7 +248,7 @@ Correspondance : `Status(NoSuchFile)` → `NotFound`, `Status(PermissionDenied)`
   - `pub enum Command { Start { profile: Profile, secret: Option<Secret> }, PromptReply { id: u32, answer: PromptAnswer }, Unmount { force: bool } }`
   - `pub enum PromptAnswer { Accept, Reject, Secret { value: Secret } }`
   - `pub enum Event { State { state: MountState }, Prompt { id: u32, kind: PromptKind }, Log { level: LogLevel, msg: String } }`
-  - `pub enum MountState { Connecting, Mounted { path: String }, Reconnecting { attempt: u32 }, Tested, Unmounted, Failed { error: ErrorKind, detail: String } }`
+  - `pub enum MountState { Connecting, Mounted { path: String, read_only: bool }, Reconnecting { attempt: u32 }, Tested, Unmounted, Failed { error: ErrorKind, detail: String } }`
   - `pub enum PromptKind { HostKey { host: String, fingerprint: String, previous: Option<String> }, Passphrase { key_path: PathBuf }, Password }`
   - `pub enum LogLevel { Info, Warn, Error }`
   - `pub fn encode(e: &Event) -> String` (une ligne JSON, sans `\n` final) et `pub fn decode_command(line: &str) -> Result<Command, serde_json::Error>`.
@@ -526,6 +527,7 @@ Deux `HashMap` (`Arc<[u8]> → Ino`, `Ino → Arc<[u8]>`) et un compteur. `renam
   - `pub struct StatFs { pub total: u64, pub free: u64, pub block_size: u32 }` ;
   - `RemoteFs::new(session: Arc<Session>, root: Vec<u8>, follow_symlinks: bool) -> Arc<RemoteFs>` ;
   - `RemoteFs::request_count(&self) -> u64` : nombre de requêtes SFTP envoyées (`AtomicU64`, `Relaxed`). Les tests de cache s'en servent ;
+  - `RemoteFs::can_fsync(&self) -> bool` : le serveur annonce `fsync@openssh.com`. Sans lui, les adaptateurs montent en lecture seule (Tasks 17, 19, 20) ;
   - méthodes `async`, toutes en `Result<_>` :
     - lecture : `lookup(parent, name: &[u8]) -> Attr`, `lookup_path(path: &[u8]) -> Attr` (composants séparés par `/`), `getattr(ino) -> Attr`, `readdir(ino) -> Arc<[DirEntry]>` (sans `.` ni `..`), `readlink(ino) -> Vec<u8>`, `statfs() -> StatFs` ;
     - écriture de métadonnées : `setattr(ino, SetAttr) -> Attr`, `create(parent, name, perm: u16, exclusive: bool) -> Attr`, `mkdir(parent, name, perm) -> Attr`, `symlink(parent, name, target: &[u8]) -> Attr` ;
@@ -609,12 +611,12 @@ Caches et invalidation :
        le préfixe déclaré écrit (somme des Ok) est identique octet pour octet à `head -c N` côté serveur */ }
 #[tokio::test] async fn permission_revoked_mid_write() { /* exec("chmod 0444 f") entre deux write → le write suivant est en Err ; aucun Ok ne manque côté serveur */ }
 #[tokio::test] async fn sshd_killed_beyond_window_fails() { /* docker pause pendant 8 s : le write en cours → Err(SessionLost) en moins de 15 s ; jamais Ok */ }
-#[tokio::test] async fn fsync_refused_by_server_is_error() { /* TestServer::start_with_sftp_flags("-P fsync") : sftp-server annonce l'extension mais refuse la requête → fsync renvoie Err, sans échec silencieux */ }
+#[tokio::test] async fn fsync_unadvertised_is_unsupported() { /* TestServer::start_with_sftp_flags("-P fsync") : sftp-server n'annonce plus l'extension → can_fsync() == false ; fsync → Err, kind == Unsupported */ }
 ```
 
 Pour `sshd_killed_beyond_window_fails`, la session est configurée avec `keepalive = 1 s`, `reconnect_window = 3 s`, `max_attempts = 2` et `backoff_base = 100 ms` : le test reste rapide. Il ne passe vert qu'à la Task 15 ; d'ici là, il reste en `#[ignore = "Task 15"]`.
 
-Ajouter `TestServer::start_with_sftp_flags(flags: &str)` au support (Task 8) : le conteneur démarre avec `Subsystem sftp /usr/lib/ssh/sftp-server <flags>`. La branche « extension non annoncée » (succès plus un seul avertissement) est un `if` trivial, et un test aurait besoin d'un serveur SFTP sans l'extension : pas de test dédié.
+Ajouter `TestServer::start_with_sftp_flags(flags: &str)` au support (Task 8) : le conteneur démarre avec `Subsystem sftp /usr/lib/ssh/sftp-server <flags>`. Avec `-P fsync`, OpenSSH refuse la requête **et** retire l'extension de son annonce (`compose_extension` de `sftp-server.c`).
 
 - [ ] **Step 3 : vérifier l'échec.**
 
@@ -634,8 +636,8 @@ Lecture :
 - en cas de succès, l'attribut en cache est mis à jour (`size = max`, `mtime = now`), le listing du parent et le tampon de préchargement de l'inode sont invalidés.
 
 `fsync` :
-- avec l'extension `fsync`, appel `fsync(handle Write)`, en ouvrant le handle si besoin ;
-- sans elle, `Ok` et `warn!`, une seule fois par `RemoteFs` (`AtomicBool`).
+- avec l'extension `fsync`, appel `fsync(handle Write)`, en ouvrant le handle si besoin. Son erreur est renvoyée telle quelle ;
+- sans elle, `Err(Error::Unsupported)`. Jamais de succès sans `fsync` réel : c'est ce qui permet aux adaptateurs de ne pas mentir sur la durabilité.
 
 Une tâche de fond, toutes les secondes, appelle `HandleCache::expire` et ferme les handles expirés.
 
@@ -690,63 +692,26 @@ Boucle : tentatives `1..=max_attempts`, avec un backoff `backoff_base * 2^(n-1)`
 
 ## Jalon 3 : adaptateurs, worker, montage
 
-### Task 16 : patch de `nfsserve` (UNSTABLE + COMMIT)
+### Task 16 : adaptateur NFS, lecture et métadonnées
 
 **Files:**
-- Create: `vendor/nfsserve/` (copie de la crate 0.11.0 publiée, avec sa licence)
-- Modify: `vendor/nfsserve/src/vfs.rs`, `vendor/nfsserve/src/nfs_handlers.rs`, le `Cargo.toml` racine (`[patch.crates-io] nfsserve = { path = "vendor/nfsserve" }`)
-- Create: `vendor/PATCHES.md`
+- Create: `crates/engine/src/nfs.rs` (`#[cfg(unix)]`, compilé sous Linux pour la CI) et `crates/engine/tests/nfs_adapter.rs`
 
 **Interfaces:**
-- Produces, dans le trait `NFSFileSystem`, deux méthodes avec une implémentation par défaut, ce qui garde la compatibilité amont :
-  - `fn unstable_writes(&self) -> bool { false }` ;
-  - `async fn commit(&self, id: fileid3) -> Result<fattr3, nfsstat3> { self.getattr(id).await }`.
-- Comportement du `WRITE` : si `unstable_writes()`, `committed = UNSTABLE`, sinon `FILE_SYNC` comme avant. Dans les deux cas, `verf = serverid()`.
-- `NFSPROC3_COMMIT` : `COMMIT3args` (`file`, `offset`, `count`) → `vfs.commit(id)` → `COMMIT3resok { file_wcc, verf: serverid() }` ; une erreur donne `COMMIT3resfail` avec ses `wcc_data`.
-
-- [ ] **Step 1 : tests** (dans `vendor/nfsserve/src/nfs_handlers.rs`, `mod tests`, avec un FS mémoire minimal défini dans le test)
-
-```rust
-#[tokio::test] async fn write_reply_is_unstable_when_enabled() { /* sérialiser WRITE3args → nfsproc3_write → désérialiser : NFS3_OK et committed == UNSTABLE */ }
-#[tokio::test] async fn write_reply_stays_file_sync_by_default() { /* même chose avec unstable_writes() == false → FILE_SYNC */ }
-#[tokio::test] async fn commit_calls_vfs_and_returns_verifier() { /* NFSPROC3_COMMIT → commit() appelé 1 fois ; verf == serverid() */ }
-#[tokio::test] async fn commit_error_is_propagated() { /* commit() renvoie NFS3ERR_IO → réponse NFS3ERR_IO */ }
-```
-
-- [ ] **Step 2 : vérifier l'échec** — `cargo test -p nfsserve` → échec.
-- [ ] **Step 3 : implémenter** le patch, en suivant le style de `nfsproc3_write`. Retirer `NFSPROC3_COMMIT` de la liste des procédures non implémentées.
-- [ ] **Step 4 : vérifier** — `cargo test -p nfsserve` → PASS.
-- [ ] **Step 5 : documenter**
-
-`vendor/PATCHES.md` : version de base, résumé du patch, lien vers la PR amont, et condition de retrait (« dès qu'une version publiée contient `commit`/`unstable_writes` »).
-Ouvrir la PR amont sur `xetdata/nfsserve` **après accord de l'utilisateur** : c'est une action publique.
-
-- [ ] **Step 6 : commit** — `feat(vendor): nfsserve UNSTABLE writes and COMMIT support`
-
-### Task 17 : adaptateur NFS
-
-**Files:**
-- Create: `crates/engine/src/nfs.rs` (`#[cfg(unix)]`, compilé sous Linux pour les tests CI) et `crates/engine/tests/nfs_adapter.rs`
-
-**Interfaces:**
-- Consumes : l'API complète de `RemoteFs` (Tasks 13 et 14).
+- Consumes : l'API de `RemoteFs` (Tasks 13 et 14).
 - Produces :
-  - `pub struct NfsAdapter { fs: Arc<RemoteFs>, uid: u32, gid: u32, verifier: [u8; 8] }` ;
-  - `NfsAdapter::new(fs) -> Self` : `uid`/`gid` du processus, `verifier` tiré au hasard une fois ;
-  - `impl NFSFileSystem for NfsAdapter` ;
+  - `pub struct NfsAdapter { fs: Arc<RemoteFs>, uid: u32, gid: u32 }` ;
+  - `NfsAdapter::new(fs: Arc<RemoteFs>) -> Self` : `uid`/`gid` du processus ;
+  - `impl nfs3_server::vfs::NfsReadFileSystem for NfsAdapter`, avec `type Handle = FileHandleU64` (la valeur est l'`Ino`) ;
   - `pub fn to_nfsstat(e: &Error) -> nfsstat3`.
 
 - [ ] **Step 1 : tests** (appels directs aux méthodes du trait, sans montage, contre `TestServer`)
 
 ```rust
 #[test] fn error_mapping() { /* NotFound→NFS3ERR_NOENT, PermissionDenied→NFS3ERR_ACCES, Unsupported→NFS3ERR_NOTSUPP, Io/SessionLost→NFS3ERR_IO */ }
-#[tokio::test] async fn readdir_pagination_yields_each_entry_once() {
-    /* exec("mkdir big && cd big && seq 1 10001 | xargs touch") ;
-       paginer avec readdir(dir, start_after, 500) jusqu'à end == true ;
-       noms collectés == ensemble des 10 001 noms, sans doublon */ }
-#[tokio::test] async fn readdir_unknown_cookie_is_bad_cookie() { /* start_after inconnu → NFS3ERR_BAD_COOKIE */ }
+#[tokio::test] async fn readdirplus_resumes_after_cookie() { /* dossier de 5 fichiers ; cookie de la 2e entrée → l'itérateur rend les entrées 3 à 5 puis Eof */ }
+#[tokio::test] async fn readdirplus_unknown_cookie_is_bad_cookie() { /* cookie inconnu → NFS3ERR_BAD_COOKIE */ }
 #[tokio::test] async fn getattr_reports_local_owner() { /* fattr3.uid == getuid() */ }
-#[tokio::test] async fn write_is_unstable_and_commit_fsyncs() { /* unstable_writes() == true ; commit(id) → Ok ; serverid() constant sur deux appels */ }
 ```
 
 - [ ] **Step 2 : vérifier l'échec.**
@@ -754,16 +719,66 @@ Ouvrir la PR amont sur `xetdata/nfsserve` **après accord de l'utilisateur** : c
 - [ ] **Step 3 : implémenter**
 
 Correspondance des types :
-- `fileid3` correspond directement à `Ino` ;
+- `FileHandleU64` correspond directement à `Ino`, `fileid3` aussi ;
 - `Attr` → `fattr3` : type, mode = perm | bits de type, `nlink` = 1 (fichier) ou 2 (dossier), uid/gid locaux, tailles, horodatages.
 
-Opérations :
-- `readdir(dir, start_after, max)` : position de `start_after` dans la liste `fs.readdir`, en O(1) grâce à une `HashMap` `ino → index` construite par listing et gardée avec lui. Un cookie absent donne `NFS3ERR_BAD_COOKIE`.
-- `create` → `fs.create(exclusive = false)` ; `create_exclusive` → `exclusive = true`.
-- `commit` → `fs.fsync(id)` puis `getattr`.
-- `rename`, `remove` et `rmdir` (même procédure NFS, `nfsserve` les distingue par `remove`) : si `remove` échoue sur un dossier, essayer `rmdir`.
+`readdirplus(dir, cookie)` : liste `fs.readdir(dir)` ; le cookie d'une entrée est son `ino`, `0` = début. La position du cookie se trouve en O(1) grâce à une `HashMap` `ino → index`, construite avec le listing et gardée avec lui. Cookie absent → `NFS3ERR_BAD_COOKIE`. L'itérateur rend les `DirEntryPlus` suivants puis `NextResult::Eof` ; `nfs3_server` découpe lui-même en pages selon `maxcount`. `readdir` et `fsinfo` gardent leur implémentation par défaut.
 
-- [ ] **Step 4 : vérifier**, puis **Step 5 : commit** — `feat(engine): NFSv3 adapter over RemoteFs`
+- [ ] **Step 4 : vérifier**, puis **Step 5 : commit** — `feat(engine): NFSv3 read-side adapter over RemoteFs`
+
+### Task 17 : écritures NFS, `COMMIT` et lecture seule, testés sur le fil
+
+**Files:**
+- Modify: `crates/engine/src/nfs.rs`
+- Create: `crates/engine/tests/nfs_wire.rs`
+
+**Interfaces:**
+- Consumes : `RemoteFs::write`, `fsync`, `can_fsync` (Tasks 13 et 14), `NfsAdapter` (Task 16).
+- Produces :
+  - `impl nfs3_server::vfs::NfsFileSystem for NfsAdapter` ;
+  - `pub async fn serve(adapter: NfsAdapter, export: &str, generation: u64) -> Result<(u16, JoinHandle<()>)>` : `NFSTcpListener::bind_with_generation("127.0.0.1:0", adapter, generation)`, `with_export_name(export)`, port lu par `get_listen_port()`, `handle_forever` lancé en tâche. `generation` fixe le verifier d'écriture : le worker le tire au hasard une seule fois.
+
+- [ ] **Step 1 : tests** (`tests/nfs_wire.rs`, de vraies requêtes RPC envoyées par `nfs3_client` à l'adaptateur servi en local, au-dessus de `TestServer`)
+
+Un helper `wire(&TestServer) -> Nfs3Connection` enchaîne `RemoteFs`, `NfsAdapter` et `serve`, puis `Nfs3ConnectionBuilder::new(TokioConnector, "127.0.0.1", "/<export>")` avec `.mount_port(p).nfs3_port(p).connect_from_privileged_port(false).mount()`.
+
+```rust
+#[tokio::test] async fn write_honours_each_stable_level() {
+    /* pour stable ∈ {UNSTABLE, DATA_SYNC, FILE_SYNC} : WRITE3 de 4 KiB → NFS3_OK ;
+       committed == UNSTABLE si stable == UNSTABLE, sinon FILE_SYNC (jamais plus faible que stable) ;
+       count == 4096 ; contenu identique côté serveur */ }
+#[tokio::test] async fn commit_keeps_verifier() { /* WRITE UNSTABLE puis COMMIT(offset 0, count 0) → NFS3_OK ; verf de COMMIT == verf du WRITE, et identique sur un second COMMIT */ }
+#[tokio::test] async fn readdirplus_pagination_yields_each_entry_once() {
+    /* exec("mkdir big && cd big && seq 1 10001 | xargs touch") ;
+       READDIRPLUS avec maxcount = 8 KiB, en suivant cookie et cookieverf, jusqu'à eof ;
+       noms collectés == ensemble des 10 001 noms, sans doublon */ }
+#[tokio::test] async fn no_fsync_ext_means_read_only() {
+    /* TestServer::start_with_sftp_flags("-P fsync") ; READ → NFS3_OK ;
+       WRITE (les trois niveaux), CREATE, SETATTR et COMMIT → NFS3ERR_ROFS */ }
+#[tokio::test] async fn stable_write_and_commit_fail_when_session_dies() {
+    /* config courte de la Task 14 ; docker pause au-delà de la fenêtre :
+       WRITE FILE_SYNC et COMMIT → NFS3ERR_IO, jamais NFS3_OK */ }
+```
+
+Le cas « écriture acquittée puis `fsync` refusé » n'a pas d'injection simple avec OpenSSH. Le code tient en un `?` sur `fs.fsync` avant de construire la réponse ; la revue le vérifie.
+
+- [ ] **Step 2 : vérifier l'échec.**
+
+- [ ] **Step 3 : implémenter**
+
+- Lecture seule : `capabilities()` renvoie `ReadOnly` si `!fs.can_fsync()`, ce qui restreint aussi les réponses `ACCESS`. Chaque méthode d'écriture commence par la même garde, qui renvoie `NFS3ERR_ROFS`. On ne dépend donc pas des procédures que `nfs3_server` filtre lui-même.
+- `write(id, offset, data, stable)` :
+  - `fs.write(ino, offset, data)`, qui répond après tous les acquittements ;
+  - si `stable != UNSTABLE`, `fs.fsync(ino)` ;
+  - toute erreur passe par `to_nfsstat` ;
+  - en cas de succès, renvoie `(fattr3, UNSTABLE)` pour `UNSTABLE`, `(fattr3, FILE_SYNC)` sinon.
+- `commit(id, offset, count)` → `fs.fsync(ino)` sur le fichier entier, ce que la RFC autorise pour toute plage.
+- `create` → `fs.create(exclusive = false)` ; `create_exclusive` → `exclusive = true`.
+- `remove` : si l'échec vient d'un dossier, essayer `rmdir`, car NFS n'envoie qu'une procédure pour les deux.
+- `rename`, `mkdir`, `symlink`, `setattr` : appel direct à `RemoteFs`.
+
+- [ ] **Step 4 : vérifier** — `cargo test -p engine --test nfs_wire --test nfs_adapter` → PASS.
+- [ ] **Step 5 : commit** — `feat(engine): RFC 1813 write stability and COMMIT over fsync@openssh.com`
 
 ### Task 18 : montage macOS
 
@@ -773,10 +788,10 @@ Opérations :
 **Interfaces:**
 - Consumes : la voie de montage retenue à la Task 2. Si c'est NetFS, `mount_nfs_args` devient `netfs_url(port, export) -> String` et les tests changent en conséquence.
 - Produces :
-  - `pub fn mount_nfs_args(port: u16, export: &str, target: &Path) -> Vec<OsString>` ;
+  - `pub fn mount_nfs_args(port: u16, export: &str, target: &Path, read_only: bool) -> Vec<OsString>` : `read_only` ajoute `,rdonly` à la fin des options ;
   - `pub fn parse_mount_table(out: &str) -> Vec<MountEntry>`, avec `pub struct MountEntry { pub source: String, pub target: PathBuf, pub fstype: String }` ;
   - `pub fn preflight(target: &Path, table: &[MountEntry]) -> Result<()>` : crée le dossier s'il manque ; `MountPointBusy` s'il est déjà monté ou non vide ;
-  - `pub async fn mount(port, export, target) -> Result<()>` ;
+  - `pub async fn mount(port, export, target, read_only: bool) -> Result<()>` ;
   - `pub async fn unmount(target, force: bool) -> Result<()>` : `umount`, ou `diskutil unmount force` si `force` ;
   - `pub async fn cleanup_orphan(target: &Path) -> Result<bool>` : force le démontage si `target` apparaît dans la table avec une source `localhost:/…` en `nfs`.
 
@@ -784,8 +799,10 @@ Opérations :
 
 ```rust
 #[test] fn mount_args_are_exact() {
-    assert_eq!(mount_nfs_args(4242, "abc", Path::new("/Users/u/Mounts/web")),
-      ["-o", "vers=3,tcp,port=4242,mountport=4242,nolocks,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5", "localhost:/abc", "/Users/u/Mounts/web"].map(OsString::from));
+    let opts = "vers=3,tcp,port=4242,mountport=4242,nolocks,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5";
+    assert_eq!(mount_nfs_args(4242, "abc", Path::new("/Users/u/Mounts/web"), false),
+      ["-o", opts, "localhost:/abc", "/Users/u/Mounts/web"].map(OsString::from));
+    assert_eq!(mount_nfs_args(4242, "abc", Path::new("/Users/u/Mounts/web"), true)[1], OsString::from(format!("{opts},rdonly")));
 }
 #[test] fn parses_macos_mount_output() {
     let t = parse_mount_table("localhost:/abc on /Users/u/Mounts/web (nfs, nodev, nosuid, mounted by u)\n/dev/disk3s1 on / (apfs, local)\n");
@@ -840,12 +857,13 @@ Chemins : chemin WinFsp UTF-16 `\a\b` → UTF-8 `a/b` → `lookup_path`. Un nom 
 Opérations :
 - `read_async`, `write_async` et `read_directory_async` (`AsyncFileSystemContext`) appellent `RemoteFs` directement, avec `spawn_task` = `rt.spawn` ; les autres callbacks font `rt.block_on`.
 - `write` gère `write_to_eof` (offset = taille courante) et `constrained_io` (pas d'extension au-delà de la taille).
-- `flush` → `fs.fsync`.
+- `flush` → `fs.fsync`, dont l'erreur est renvoyée à `FlushFileBuffers`.
 - `set_delete` vérifie qu'un dossier est vide (`readdir`) ; la suppression elle-même a lieu dans `cleanup` (flag `FspCleanupDelete`). Une erreur à ce moment est publiée en `Log` d'erreur, puisque `cleanup` ne renvoie rien.
 
 `VolumeParams` :
 - `file_info_timeout(5000)`, `case_sensitive_search(true)`, `case_preserved_names(true)`, `unicode_on_disk(true)`, `flush_and_purge_on_cleanup(true)` ;
-- `filesystem_name("connect-manager")`, `sector_size(4096)`, `sectors_per_allocation_unit(1)`.
+- `filesystem_name("connect-manager")`, `sector_size(4096)`, `sectors_per_allocation_unit(1)` ;
+- `read_only_volume(!fs.can_fsync())` : sans `fsync@openssh.com`, le volume est en lecture seule, comme sur macOS.
 
 `get_volume_info` : taille et espace libre depuis `statfs` (valeurs fixes 1 TiB / 1 TiB si `statvfs` n'est pas annoncé), libellé = `label`. `RemoteFs` est créé avec `follow_symlinks = true`.
 
@@ -890,10 +908,10 @@ Ils lancent `env!("CARGO_BIN_EXE_connect-manager")` avec `HOME` (et `USERPROFILE
 4. `connect`, avec un `Prompter` qui émet `Event::Prompt` (id croissant) et attend la `PromptReply` correspondante dans une `HashMap<u32, oneshot::Sender>`, alimentée par la tâche de lecture de stdin.
 5. `Session::open`, puis `resolve_root`. En mode `Test` : émettre `Tested` et sortir.
 6. Monter :
-   - **macOS** : `NFSTcpListener::bind("127.0.0.1:0", NfsAdapter::new(fs))`, `with_export_name(<8 premiers caractères de l'id>)`, `handle_forever` lancé en tâche, puis `mount::mount`.
+   - **macOS** : `nfs::serve(NfsAdapter::new(fs), <8 premiers caractères de l'id>, generation)`, avec un `generation: u64` aléatoire tiré une fois par worker, puis `mount::mount(port, export, target, read_only)`.
    - **Windows** : `WinFspMount::start`.
 
-   Émettre `Mounted { path }`.
+   `read_only = !fs.can_fsync()`. S'il vaut `true`, émettre d'abord `Log { level: Warn }` : « serveur sans fsync@openssh.com, montage en lecture seule ». Puis émettre `Mounted { path, read_only }`.
 7. Boucle `select!` sur trois sources :
    - **stdin** : `Unmount { force }` → démontage. Un `MountPointBusy` produit un `Log` et l'état reste `Mounted`.
    - **EOF** sur stdin → démontage forcé.
@@ -924,7 +942,7 @@ Ils lancent `env!("CARGO_BIN_EXE_connect-manager")` avec `HOME` (et `USERPROFILE
 
 ```rust
 #[test] fn mount_ops_unmount() {
-    /* --mount → Mounted { path } ; dans path : create, write, rename par-dessus, remove, mkdir/rmdir via std::fs ;
+    /* --mount → Mounted { path, read_only: false } ; dans path : create, write, rename par-dessus, remove, mkdir/rmdir via std::fs ;
        chaque effet vérifié côté serveur par `ssh … stat` ; Unmount → Unmounted ; le point de montage n'est plus dans la table */ }
 #[test] fn git_clone_and_status() { /* `git clone` d'un dépôt local de 2 000 fichiers vers le montage ; `git status --porcelain` vide, code 0 */ }
 #[test] fn copy_1gib_matches_hash() { /* copie de 1 GiB local → montage ; sha256 côté serveur == local */ }

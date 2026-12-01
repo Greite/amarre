@@ -61,7 +61,7 @@ flowchart LR
 - `engine` (lib, sans UI)
   - `ssh` : connexion `russh`, authentification (mot de passe, clé, agent), known_hosts, import `ssh2-config`.
   - `fs` : `RemoteFs`, système de fichiers SFTP (§3).
-  - `nfs` (`cfg(target_os = "macos")`) : adaptateur `nfsserve`, patché pour `UNSTABLE` + `COMMIT` (§4), copie dans `vendor/nfsserve` branchée par `[patch.crates-io]`.
+  - `nfs` (`cfg(unix)`, utilisé sur macOS) : adaptateur `nfs3_server` (§4).
   - `winfsp` (`cfg(windows)`) : adaptateur `winfsp`.
   - `worker` : boucle du sous-processus et types du protocole.
 - `app` (bin) : UI GPUI (`gpui`, `gpui-component`), supervisor, profils, coffre (`keyring`), tray (`tray-icon`), lancement au login (`auto-launch`), i18n (`rust-i18n`, `sys-locale`). Le point d'entrée dirige `--mount`/`--test` vers `engine::worker`.
@@ -78,7 +78,7 @@ UI → worker :
 - `Unmount`
 
 Worker → UI :
-- `State(Connecting | Mounted { path } | Reconnecting { attempt } | Failed { error })`
+- `State(Connecting | Mounted { path, read_only } | Reconnecting { attempt } | Failed { error })`
 - `Prompt { id, kind: HostKey { fingerprint, changed } | Passphrase | Password }`
 - `Log { level, msg }`
 
@@ -97,7 +97,7 @@ Règles :
 
 ### Concurrence dans le worker
 
-Runtime tokio multi-thread. `nfsserve` est async et tourne directement dessus. Les callbacks WinFsp, synchrones, arrivent sur les threads de WinFsp et appellent `Handle::block_on` ; ce ne sont pas des threads tokio, donc sans risque.
+Runtime tokio multi-thread. `nfs3_server` est async et tourne directement dessus. Les callbacks WinFsp de lecture, d'écriture et de listage passent par `AsyncFileSystemContext` sur ce même runtime ; les autres, synchrones, arrivent sur les threads de WinFsp et appellent `Handle::block_on`. Ce ne sont pas des threads tokio, donc sans risque.
 
 ## 3. Moteur de fichiers : `RemoteFs`
 
@@ -135,7 +135,8 @@ Règle : **aucune écriture n'est déclarée réussie avant que le serveur l'ait
 - Chaque appel d'écriture de l'adaptateur (`WRITE` NFS, `write` WinFsp) est découpé en requêtes SFTP de la taille de `limits@openssh.com`. Ces requêtes partent en parallèle sur le canal de données, et l'appel ne répond qu'une fois **tous** les acquittements reçus. Une seule erreur fait échouer l'appel. SFTP v3 ne distingue que quelques statuts : `SSH_FX_PERMISSION_DENIED` donne `NFS3ERR_ACCES`/`STATUS_ACCESS_DENIED`, et tout le reste, disque plein compris (`SSH_FX_FAILURE`), donne `NFS3ERR_IO`/`STATUS_UNEXPECTED_IO_ERROR`.
 - Le débit vient du parallélisme entre appels : le noyau émet plusieurs écritures simultanées (client NFS macOS, lazy writer de Windows), et chacune est elle-même découpée en parallèle. Aucun acquittement n'est anticipé.
 - Un acquittement SFTP signifie que `sftp-server` a fait son `write(2)` : la donnée est dans le cache de pages du serveur. Elle survit à la perte du réseau, du worker ou du client, mais pas à une coupure de courant du serveur.
-- Durabilité sur disque : `fsync@openssh.com` sur le handle ouvert, déclenché par `COMMIT` (NFS) et par `flush` (WinFsp, c'est-à-dire `FlushFileBuffers`). Son erreur est renvoyée à l'appelant. Si le serveur n'annonce pas l'extension, ces deux opérations réussissent après les acquittements, avec un avertissement unique dans le log : la durabilité s'arrête alors au cache de pages du serveur.
+- Durabilité sur disque : `fsync@openssh.com` sur le handle ouvert. Il est déclenché par un `WRITE` NFS demandé en `DATA_SYNC` ou `FILE_SYNC`, par `COMMIT` (NFS) et par `flush` (WinFsp, c'est-à-dire `FlushFileBuffers`). Son erreur est renvoyée à l'appelant ; on ne déclare jamais un niveau de stabilité plus fort que celui obtenu (RFC 1813 §3.3.7 et §3.3.21).
+- **Serveur sans `fsync@openssh.com`** (extension non annoncée) : rien ne peut être rendu durable, donc **le montage se fait en lecture seule**. L'état passe en `Mounted { read_only: true }` et un `Log` d'avertissement en donne la raison. Un serveur qui annonce l'extension mais refuse la requête fait échouer l'opération concernée (`NFS3ERR_IO`, ou une erreur de `FlushFileBuffers`).
 - Une écriture en échec est aussi signalée dans l'UI (`Log` de niveau erreur, avec le chemin du fichier), parce que certains chemins de l'OS ne peuvent pas la remonter à l'application (§4, Windows).
 - `rename` utilise `posix-rename@openssh.com` (écrasement atomique) quand le serveur l'annonce. Sinon : `remove` de la cible, puis `rename`.
 
@@ -156,13 +157,13 @@ Règle : **aucune écriture n'est déclarée réussie avant que le serveur l'ait
 
 ### macOS : NFSv3 embarqué
 
-- `nfsserve::vfs::NFSFileSystem` implémenté sur `RemoteFs`. Les `fileid3` correspondent aux inodes de `RemoteFs`.
-- **Patch obligatoire de `nfsserve`.** La 0.11.0 répond toujours `committed: FILE_SYNC` (`nfs_handlers.rs:1197`) et ne gère pas `COMMIT` (PROC_UNAVAIL, l.152-159). Sans patch, macOS considérerait chaque écriture comme durable et ne transmettrait jamais `fsync()`. Le patch :
-  - ajoute `NFSFileSystem::commit(id, offset, count) -> Result<fattr3, nfsstat3>`, implémentée par `fsync@openssh.com` ;
-  - fait répondre `WRITE` avec `UNSTABLE` et implémente `NFSPROC3_COMMIT` ;
-  - fixe le verifier `writeverf3` à une valeur aléatoire tirée au démarrage du worker, constante pendant toute sa durée de vie. Une reconnexion SSH ne perd pas les données acquittées (elles sont dans le cache de pages du serveur), donc le verifier ne change pas.
-
-  Il est maintenu dans `vendor/nfsserve`, proposé en amont, et retiré dès qu'une version publiée le contient.
+- `nfs3_server::vfs::NfsFileSystem` (crate `nfs3_server` 0.11.1, BSD-3-Clause) implémenté sur `RemoteFs`. Handles `FileHandleU64` = inodes de `RemoteFs`. Pas de fork ni de patch.
+- Stabilité des écritures (RFC 1813 §3.3.7), selon le niveau `stable` demandé :
+  - `UNSTABLE` : écriture acquittée (§3), réponse `committed = UNSTABLE` ;
+  - `DATA_SYNC` ou `FILE_SYNC` : écriture acquittée, puis `fsync@openssh.com`, réponse `committed = FILE_SYNC`. Si le `fsync` échoue, `WRITE` échoue (`NFS3ERR_IO`) : on ne répond jamais un niveau inférieur à celui demandé.
+- `COMMIT` → `fsync@openssh.com` ; une erreur renvoie `NFS3ERR_IO`.
+- Verifier d'écriture : `bind_with_generation(addr, fs, generation)`, avec un `generation` aléatoire tiré au démarrage du worker et constant pendant toute sa durée de vie. Une reconnexion SSH ne perd pas les données acquittées (elles sont dans le cache de pages du serveur), donc le verifier ne change pas.
+- Lecture seule (serveur sans `fsync@openssh.com`) : `NFSTcpListener::bind_ro`, et montage avec l'option `rdonly` en plus.
 - Le client NFS de macOS rapporte les erreurs d'écritures asynchrones à `close()`/`fsync()` [INFERENCE : vérifié par le test de panne du §9].
 - Le serveur écoute sur `127.0.0.1:0` : un port aléatoire par worker.
 - Montage :
@@ -180,7 +181,7 @@ Règle : **aucune écriture n'est déclarée réussie avant que le serveur l'ait
 - `winfsp::FileSystemContext` implémenté sur `RemoteFs`.
 - Montage sur une lettre de lecteur (par défaut la première libre en partant de `Z:`) ou sur un dossier vide. Libellé du volume = nom du profil.
 - `FileInfoTimeout` aligné sur le TTL : cache de métadonnées WinFsp et Cache Manager actifs.
-- `write` répond après les acquittements (§3) ; `flush` fait `fsync@openssh.com` et renvoie son erreur à `FlushFileBuffers`. `cleanup` ne renvoie rien, donc aucune erreur n'y est différée.
+- `write` répond après les acquittements (§3) ; `flush` fait `fsync@openssh.com` et renvoie son erreur à `FlushFileBuffers`. `cleanup` ne renvoie rien, donc aucune erreur n'y est différée. Pour la lecture seule (serveur sans `fsync@openssh.com`), `VolumeParams::read_only_volume(true)`.
 - `flush_and_purge_on_cleanup = true` : les données en cache sont poussées au serveur à la fermeture du dernier handle, au lieu d'attendre le lazy writer.
 - **Limite** : une écriture faite par le lazy writer après le retour de `WriteFile` n'a plus d'appelant. Une application qui n'appelle pas `FlushFileBuffers` ne voit pas l'échec : il apparaît seulement dans le message système « Échec de l'écriture différée » et dans la notification de l'app (§3), comme sur un partage SMB. Si le test de panne du §9 rend ce comportement inacceptable, on coupe le cache de données (`FileInfoTimeout = 0`) et on mesure le coût au banc [INFERENCE : effet exact de `FileInfoTimeout = 0` sur le Cache Manager à confirmer au jalon 3].
 - Volume déclaré sensible à la casse, conformément au serveur.
@@ -267,7 +268,7 @@ Utilitaire natif et sobre, construit sur les conventions de la plateforme. Une s
 
 | État | Forme | Texte |
 |---|---|---|
-| Monté | ● plein, couleur succès | « Monté » |
+| Monté | ● plein, couleur succès | « Monté », ou « Monté · lecture seule (serveur sans fsync) » |
 | Connexion / reconnexion | ◯ anneau qui tourne, couleur avertissement | « Connexion… », « Reconnexion 2/5 » |
 | Échec | ▲, couleur erreur | « Échec · <cause courte> » |
 | Démonté | ○ contour, couleur atténuée | « Démonté » |
@@ -303,7 +304,7 @@ L'anneau qui tourne est la **seule animation** de l'app ; il est statique quand 
   - forcer un démontage avec des fichiers ouverts ;
   - remplacer une clé d'hôte changée.
 - **Prompts du worker** (clé d'hôte, passphrase, mot de passe) : dialogues modaux. Une case « Mémoriser » est proposée pour les secrets.
-- **À propos** : version, licences, mention WinFsp obligatoire (§10).
+- **À propos** : version, licences des dépendances, mention WinFsp obligatoire (§10).
 
 ### Accessibilité
 
@@ -328,7 +329,8 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
 | Niveau | Contenu | Exécution |
 |---|---|---|
 | Unitaires | Table d'inodes (dont rename de sous-arbre), TTL et invalidation des caches, heuristique de read-ahead, sérialisation du protocole worker, import de ssh_config, traductions d'erreurs | `cargo test`, CI macOS/Windows/Linux |
-| Intégration `RemoteFs` | Toutes les opérations contre un vrai OpenSSH (Docker), y compris coupure réseau et reconnexion. **Pannes pendant l'écriture** : disque plein (tmpfs de 64 MiB dans le conteneur), permission retirée en cours d'écriture, `sshd` tué au-delà de la fenêtre de 30 s. On vérifie que chaque écriture qui échoue renvoie une erreur, et qu'à l'inverse chaque plage déclarée réussie se retrouve octet pour octet sur le serveur. `COMMIT` sans `fsync@openssh.com` réussit en émettant l'avertissement | CI Linux |
+| Intégration `RemoteFs` | Toutes les opérations contre un vrai OpenSSH (Docker), y compris coupure réseau et reconnexion. **Pannes pendant l'écriture** : disque plein (tmpfs de 64 MiB dans le conteneur), permission retirée en cours d'écriture, `sshd` tué au-delà de la fenêtre de 30 s. On vérifie que chaque écriture qui échoue renvoie une erreur, et qu'à l'inverse chaque plage déclarée réussie se retrouve octet pour octet sur le serveur. `fsync` refusé par le serveur → erreur | CI Linux |
+| Contrat NFS sur le fil | Avec `nfs3_client` contre l'adaptateur servi en local : `WRITE` `UNSTABLE`, `DATA_SYNC` et `FILE_SYNC` renvoient un `committed` au moins aussi fort que demandé ; `COMMIT` réussit et garde le même verifier ; `fsync` refusé → `WRITE` stable et `COMMIT` en `NFS3ERR_IO` ; adaptateur en lecture seule → `NFS3ERR_ROFS` | CI Linux |
 | E2E montage | Monter ; create/rename/remove ; `git clone` + `git status` ; copie de 1 GiB ; démontage ; kill du worker puis nettoyage au relancement. **Panne pendant l'écriture** (disque distant plein) : sur macOS, `write`/`close`/`fsync` renvoient une erreur ; sur Windows, `FlushFileBuffers` renvoie une erreur, et la notification de l'app apparaît pour un `WriteFile` + `CloseHandle` sans flush. Dans les deux cas, aucun contenu déclaré écrit ne manque sur le serveur | Runners macOS et Windows contre le sshd local. Si les runners ne le permettent pas (jalon 1) : checklist manuelle par release dans `docs/` |
 | UI | Machine d'états du supervisor, validation du formulaire de profil | `gpui::TestAppContext` |
 | Bench | Les 3 objectifs du §1 | `bench/` en local : Docker OpenSSH + `tc netem` 20 ms |
@@ -339,6 +341,7 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
   - Compatible avec GPUI (Apache-2.0).
   - Conforme à l'Open Source Definition, donc l'exception FLOSS de WinFsp s'applique : on peut lier WinFsp et redistribuer son installeur non modifié.
   - Obligations : afficher « WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos » avec un lien vers le dépôt WinFsp dans l'UI (À propos) et dans la documentation ; ne jamais distribuer l'app avec du logiciel propriétaire.
+  - Dépendances sous BSD-3-Clause (dont `nfs3_server`) : leur avis de copyright et leur licence sont reproduits dans « À propos » et dans les archives distribuées.
 - **macOS** :
   - `.app` et DMG via `cargo-packager`, pour arm64 et x86_64 ;
   - signature Developer ID avec hardened runtime, puis notarisation ;
@@ -368,7 +371,7 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
    - « hello » WinFsp avec la crate `winfsp` ;
    - sshd local utilisable sur les runners de CI.
 2. **`engine`** : SSH (authentification, agent, known_hosts), `RemoteFs`, tests d'intégration contre OpenSSH en Docker.
-3. **Adaptateurs NFS et WinFsp + worker `--mount`/`--test`** : patch `nfsserve` (`UNSTABLE` + `COMMIT`, proposé en amont), premier montage réel sur les deux OS sans UI, tests de panne pendant l'écriture.
+3. **Adaptateurs NFS et WinFsp + worker `--mount`/`--test`** : adaptateur `nfs3_server` et contrat RFC 1813 testé sur le fil avec `nfs3_client`, premier montage réel sur les deux OS sans UI, tests de panne pendant l'écriture.
 4. **App GPUI** : supervisor, profils, secrets, known_hosts, import de ssh_config, tray, auto-mount, lancement au login, i18n.
 5. **Performance** : banc et réglages jusqu'aux objectifs du §1.
 6. **Distribution** : packaging, signature, notarisation, updater, CI de release.
