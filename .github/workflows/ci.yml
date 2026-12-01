@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe sshd
+        run: ci/setup-sshd-macos.sh
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: choco install winfsp -y
+      - name: Check WinFsp
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\Program Files (x86)\WinFsp\bin\winfsp-x64.dll')) { throw 'winfsp-x64.dll missing' }
+      - name: Probe sshd
+        shell: pwsh
+        run: ci/setup-sshd-windows.ps1
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
