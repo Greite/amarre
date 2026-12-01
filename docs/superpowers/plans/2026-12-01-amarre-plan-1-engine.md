@@ -24,7 +24,7 @@
   - canaux : **1** métadonnées + **3** données ; fenêtre SSH **16 MiB** (`TransportConfig`, Task 8) ;
   - keepalive **15 s**, coupure après **3** réponses manquées (`TransportConfig`, Task 8) ;
   - reconnexion : attente des opérations jusqu'à **30 s**, **5** tentatives au maximum.
-- Valeurs propres au plan, dans `engine::config` (Task 9) : délai d'une requête SFTP `request_timeout = 30 s`, backoff de reconnexion `backoff_base = 1 s` doublé à chaque tentative.
+- Valeurs propres au plan, dans `engine::config` (Task 9) : délai d'une requête SFTP `request_timeout = 30 s`, backoff de reconnexion `backoff_base = 1 s` doublé à chaque tentative, plafonné à `backoff_max = 16 s`.
 - macOS : `mount_nfs -o vers=3,tcp,port=P,mountport=P,nolocks,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/<export> <point>`, avec `<export>` = les 8 premiers caractères de l'id du profil. Les options de verrou sont celles retenues par le spike de la Task 2 (`nolocks,locallocks` ou `locallocks` seul) ; la chaîne ci-dessus est la candidate de départ. Point de montage par défaut `~/Mounts/<nom du profil>`.
 - Windows : `file_info_timeout = 5000` ms, `case_sensitive_search = true`, `flush_and_purge_on_cleanup = true`. Lettre par défaut : la première libre en descendant depuis `Z:`.
 - Écritures (spec §3 et §4) : un appel d'écriture ne répond qu'après **tous** les acquittements SFTP. Un `WRITE` NFS demandé en `DATA_SYNC`/`FILE_SYNC`, `COMMIT` et le `flush` WinFsp passent par `fsync@openssh.com`. On ne répond jamais un niveau de stabilité inférieur à celui demandé (RFC 1813 §3.3.7) : si le `fsync` échoue, l'opération échoue. Serveur qui n'annonce pas `fsync@openssh.com` → **montage en lecture seule**.
@@ -33,7 +33,7 @@
 - Git : travail sur `feature/engine-headless-mount`, commits conventionnels, intégration en fast-forward sur `main`. **Ne jamais forcer `user.name`/`user.email`.**
 - Les tâches Windows se vérifient sur le runner `windows-latest` (WinFsp installé par `choco install winfsp -y`). Le spike UI (Task 4) demande une machine Windows 11 x64 avec écran.
 - Les listes **Files** omettent les retouches de routine : `lib.rs`, `Cargo.toml`, `ci.yml`, `tests/support/mod.rs`, `docs/spikes.md` ; les implémenteurs peuvent les modifier.
-- Vérifier = `cargo test -p engine --lib <module>` pour les tests unitaires, `cargo test -p engine --test <fichier>` pour les fichiers d'intégration (`-- --include-ignored` quand ils demandent Docker).
+- Vérifier = `cargo test -p engine --lib <module>` pour les tests unitaires, `cargo test -p engine --test <fichier>` pour les fichiers d'intégration. `-- --include-ignored` seulement pour les tests qui demandent `AMARRE_TEST_SSH` (Tasks 19 et 21), jamais pour un `#[ignore = "Task 15"]`.
 - Étapes qu'un agent ne peut pas observer (fenêtre et tray de la Task 4, échec visible seulement sur le runner Windows à la Task 19) : l'implémenteur les rapporte « non vérifié par l'implémenteur », et le contrôleur vérifie (capture d'écran, log CI).
 
 ## Review Focus
@@ -164,7 +164,7 @@ Noter dans `docs/spikes.md` les points de friction de la crate : build, `delaylo
 ### Task 4 : spike, GPUI + gpui-component + tray-icon
 
 **Files:**
-- Create: `spikes/gpui-tray/` (crate hors workspace, supprimée à la fin du plan 2)
+- Create: `spikes/gpui-tray/` (package autonome avec sa propre table `[workspace]`, hors du workspace racine par `exclude = ["spikes"]` ; supprimé à la fin du plan 2)
 - Modify: `docs/spikes.md`
 
 - [ ] **Step 1 : choisir le couple GPUI / gpui-component**
@@ -336,6 +336,7 @@ const CFG: &str = "Host web\n  HostName web1.example.com\n  User deploy\n  Port 
 - Create: `crates/engine/tests/fixtures/sshd/Dockerfile`, `sshd_config`, `ssh_host_ed25519_key[.pub]`, `ssh_host_ed25519_key_alt[.pub]`, `id_ed25519[.pub]` (sans passphrase), `id_ed25519_enc[.pub]` (passphrase `passphrase`). Ce sont des clés de test, à générer par `ssh-keygen` ; ne jamais les réutiliser ailleurs.
 - Create: `crates/engine/tests/support/mod.rs` (commence par `#![allow(dead_code)]` : chaque binaire de test n'en utilise qu'une partie), `crates/engine/tests/ssh_connect.rs`
 - Create: `crates/engine/src/ssh/connect.rs`, `crates/engine/src/ssh/known_hosts.rs`, `crates/engine/src/ssh/prompt.rs`
+- Modify: `crates/engine/src/ssh/mod.rs` (Task 7 ; déclare les nouveaux sous-modules)
 - Create: `crates/engine/src/config.rs` (constantes de transport `KEEPALIVE = 15 s`, `KEEPALIVE_MAX = 3`, `WINDOW_SIZE = 16 MiB` ; complété à la Task 9)
 
 **Interfaces:**
@@ -407,6 +408,7 @@ Authentification :
 
 **Files:**
 - Create: `crates/engine/src/ssh/session.rs`, `crates/engine/tests/session.rs`
+- Modify: `crates/engine/src/ssh/mod.rs` (déclare `session`)
 - Modify: `crates/engine/src/config.rs` (Task 8)
 
 **Interfaces:**
@@ -496,7 +498,7 @@ Deux `HashMap` (`Arc<[u8]> → Ino`, `Ino → Arc<[u8]>`) et un compteur. `renam
 - Produces :
   - `pub struct TtlCache<K, V>`, avec `new(ttl)`, `get(&self, k: &K, now: Instant) -> Option<V>` (où `V: Clone`), `insert(&mut self, k, v, now)`, `remove(&mut self, k: &K)`, `clear()` ;
   - `#[derive(Hash, Eq, PartialEq, Clone, Copy)] pub enum OpenMode { Read, Write }` ;
-  - `pub struct OpenHandle { pub chan: usize, pub handle: String }` : un handle SFTP et l'index du canal de données qui l'a ouvert (un handle n'existe que dans ce processus `sftp-server`) ;
+  - `pub struct OpenHandle { pub chan: usize, pub handle: SftpHandle }` (`russh_sftp::protocol::SftpHandle`, octets opaques renvoyés par `open`) : un handle SFTP et l'index du canal de données qui l'a ouvert (un handle n'existe que dans ce processus `sftp-server`) ;
   - `pub struct HandleCache`, qui stocke des `Arc<OpenHandle>`, avec :
     - `new(cap, idle)` ;
     - `get(&mut self, ino, mode, now) -> Option<Arc<OpenHandle>>` (rafraîchit l'usage ; l'appelant garde ce clone pendant son opération) ;
@@ -698,7 +700,7 @@ Une tâche de fond, toutes les secondes, appelle `HandleCache::expire` et ferme 
 ### Task 15 : reconnexion
 
 **Files:**
-- Modify: `crates/engine/src/ssh/session.rs`, `crates/engine/src/fs/mod.rs`
+- Modify: `crates/engine/src/ssh/session.rs`, `crates/engine/src/fs/mod.rs`, `crates/engine/src/fs/io.rs` (Task 14), `crates/engine/tests/write_faults.rs` (Task 14, retrait du `#[ignore]`)
 - Create: `crates/engine/tests/reconnect.rs`
 
 **Interfaces:**
@@ -893,7 +895,7 @@ Un helper `wire(&TestServer) -> Nfs3Connection` enchaîne `RemoteFs`, `NfsAdapte
 
 Le chemin de montage peut contenir des espaces (« Mounts/My Server ») : le second cas de `parses_macos_mount_output` le couvre ; la ligne se découpe sur le premier ` on ` et le dernier ` (`. Dans `mount_args_are_exact`, `opts` reprend les options de verrou retenues à la Task 2 (`nolocks,locallocks` tant que le spike ne dit pas autre chose).
 
-- [ ] **Step 2 : vérifier l'échec** (`cargo test -p engine --lib mount`), puis **Step 3 : implémenter** avec `tokio::process::Command`. Un code de sortie non nul donne `Error::Io(stderr)` ; `EBUSY` au démontage donne `MountPointBusy`.
+- [ ] **Step 2 : vérifier l'échec** (`cargo test -p engine --lib mount`), puis **Step 3 : implémenter** : `mount`, `unmount` et `cleanup_orphan` avec `tokio::process::Command` ; `read_mount_table`, synchrone, avec `std::process::Command`. Un code de sortie non nul donne `Error::Io(stderr)` ; `EBUSY` au démontage donne `MountPointBusy`.
 - [ ] **Step 4 : vérifier** — `cargo test -p engine --lib mount` → PASS.
 - [ ] **Step 5 : commit** — `feat(engine): macOS NFS mount, unmount, orphan cleanup`
 
@@ -907,10 +909,12 @@ Le chemin de montage peut contenir des espaces (« Mounts/My Server ») : le sec
 - Consumes : l'API de `RemoteFs`, `lookup_path`, `statfs`.
 - Produces :
   - `pub fn to_ntstatus(e: &Error) -> NTSTATUS` : la table de la Task 5, en `match` exhaustif sur `ErrorKind` (sans `_`), pour les callbacks hors écriture ;
-  - `pub fn first_free_drive_letter(in_use: impl Fn(char) -> bool) -> Option<char>` (de `Z` vers `D`) ;
+  - `pub fn first_free_drive_letter(in_use: impl Fn(char) -> bool) -> Option<char>` (de `Z` vers `D`) : produit pour la lettre par défaut proposée par l'UI du plan 2 ; aucun consommateur dans ce plan ;
   - `pub fn check_drive_free(letter: char) -> Result<()>` : `MountPointBusy` si la lettre est prise ; aucun appel WinFsp ni `RemoteFs` ;
+  - `pub fn prepare_dir_target(target: &Path) -> Result<()>` : le parent doit exister (sinon `MountPointBusy`) ; cible absente → `Ok` ; dossier vide → supprimé, puis `Ok` (WinFsp exige un dossier inexistant) ; non vide ou fichier → `MountPointBusy`. Que du `std::fs` ;
+  - `pub fn preflight(target: &MountTarget) -> Result<()>` : `Drive` → `check_drive_free`, `Path` → `prepare_dir_target` ;
   - `pub struct WinFspMount` ;
-  - `WinFspMount::start(fs: Arc<RemoteFs>, rt: tokio::runtime::Handle, target: &MountTarget, label: &str) -> Result<WinFspMount>` : `check_drive_free` pour une lettre, puis `winfsp_init()` (échec → `WinFspMissing`), `FileSystemHost::new_async`, `mount` et `start` ;
+  - `WinFspMount::start(fs: Arc<RemoteFs>, rt: tokio::runtime::Handle, target: &MountTarget, label: &str) -> Result<WinFspMount>` : la cible a déjà passé `preflight` (Task 20) ; `winfsp_init()` (échec → `WinFspMissing`), `FileSystemHost::new_async`, `mount` et `start` ;
   - `WinFspMount::stop(self)`.
 
 - [ ] **Step 1 : tests**
@@ -918,6 +922,9 @@ Le chemin de montage peut contenir des espaces (« Mounts/My Server ») : le sec
 ```rust
 #[test] fn drive_letter_picks_highest_free() { assert_eq!(first_free_drive_letter(|c| c == 'Z'), Some('Y')); assert_eq!(first_free_drive_letter(|_| true), None); }
 #[test] fn busy_drive_letter_is_mount_point_busy() { assert_eq!(check_drive_free('C').unwrap_err().kind(), ErrorKind::MountPointBusy); }
+#[test] fn dir_target_rules() {
+    /* dossier temporaire t : t/absent → Ok, non créé ; t/vide (dossier vide) → Ok et supprimé ;
+       t/plein (contient un fichier) → MountPointBusy, intact ; t/x/y (parent absent) → MountPointBusy */ }
 #[test] fn ntstatus_mapping() { /* chaque variante d'ErrorKind → le NTSTATUS de la table de la Task 5 */ }
 ```
 
@@ -958,6 +965,7 @@ Opérations :
 
 **Files:**
 - Create: `crates/engine/src/worker/run.rs`
+- Modify: `crates/engine/src/worker/mod.rs` (déclare `run`, exporte `run` et `Mode`)
 - Create: `crates/app/Cargo.toml` (`[package] name = "amarre"` ; `engine` en dépendance et en dev-dependency ; `winfsp` en `[target.'cfg(windows)'.build-dependencies]`, feature `delayload`), `crates/app/build.rs` (`winfsp::build::winfsp_link_delayload()` sous `cfg(windows)`, pour `amarre.exe`), `crates/app/src/main.rs`
 - Create: `crates/app/tests/worker_protocol.rs`
 
@@ -988,7 +996,7 @@ Ils lancent `env!("CARGO_BIN_EXE_amarre")` avec `HOME` (et `USERPROFILE`) point�
 
 1. Lire la première ligne et exiger un `Start` dont `profile.id` est l'id de `Mode` ; sinon code 2, sans rien émettre.
 2. Initialiser `tracing` vers `<data_dir>/amarre/logs/<profile-id>.log` (rotation quotidienne avec `tracing-appender`, 7 fichiers gardés) ; seuls les `warn` et `error` des cibles `engine` et `amarre` sont aussi émis en `Event::Log`, ceux de `nfs3_server` restent dans le fichier.
-3. Mode `Mount` : préparer la cible **avant** `Connecting` (spec §4) : `preflight(target, &read_mount_table()?)` sur macOS, `check_drive_free` ou `first_free_drive_letter` sur Windows ; un échec émet `Failed` sans `Connecting`. Mode `Test` : rien n'est préparé ni créé. Puis émettre `Connecting`.
+3. Mode `Mount` : préparer la cible **avant** `Connecting` (spec §4) : `mount::preflight(target, &read_mount_table()?)` sur macOS, `winfsp::preflight(target)` sur Windows ; un échec émet `Failed` sans `Connecting`. Mode `Test` : rien n'est préparé ni créé. Puis émettre `Connecting`.
 4. `connect`, avec un `Prompter` qui émet `Event::Prompt` (id croissant) et attend la `PromptReply` correspondante dans une `HashMap<u32, oneshot::Sender>`, alimentée par la tâche de lecture de stdin. Le `Reconnector` capture des clones de `Profile`, `Credentials` et `ConnectOptions` et appelle `ssh::reconnect`.
 5. `Session::open`, puis `resolve_root`. En mode `Test` : émettre `Tested` et sortir (code 0).
 6. Monter, avec `fs = RemoteFs::new(session, root, follow_symlinks = cfg!(windows))` :
