@@ -426,7 +426,7 @@ Authentification :
   - `pub struct Session` ;
   - `pub type Reconnector = Box<dyn Fn() -> BoxFuture<'static, Result<SshHandle>> + Send + Sync>` ;
   - `async fn Session::open(handle: SshHandle, cfg: SessionConfig, reconnector: Reconnector) -> Result<Arc<Session>>`. Le `reconnector` est stocké dès maintenant, mais seule la Task 15 s'en sert. Les tests de cette tâche passent `Box::new(|| Box::pin(async { Err(Error::SessionLost) }))` ;
-  - `Session::channels(&self) -> Result<Arc<SftpChannels>>`, qui attend au plus `reconnect_window` pendant une reconnexion (Task 15) ;
+  - `async fn Session::channels(&self) -> Result<Arc<SftpChannels>>`, qui attend au plus `reconnect_window` pendant une reconnexion (Task 15) ; asynchrone dès cette tâche pour que les appelants (Tasks 13 et suivantes) écrivent `channels().await?` une fois pour toutes ;
   - `Session::extensions(&self) -> Extensions` : synchrone, dernières extensions connues, mises à jour à chaque reconnexion (Task 15) ;
   - `Session::generation(&self) -> u64` ;
   - `Session::resolve_root(&self, remote_path: &str) -> Result<Vec<u8>>`.
