@@ -3,6 +3,7 @@ mod support;
 use std::sync::Arc;
 use std::time::Instant;
 
+use engine::config::{DEFAULT_IO_CHUNK, MAX_READ_LEN};
 use engine::error::{Error, ErrorKind};
 use engine::profile::{Auth, Secret};
 use engine::ssh::{ConnectOptions, Session, SessionConfig, connect};
@@ -38,10 +39,12 @@ async fn open(server: &TestServer) -> Arc<Session> {
 async fn opens_meta_and_three_data_channels() {
     let server = TestServer::start();
     let s = open(&server).await;
-    let ch = s.channels().unwrap();
+    let ch = s.channels().await.unwrap();
     assert_eq!(ch.data.len(), 3);
     assert!(ch.ext.posix_rename && ch.ext.fsync);
-    assert!(ch.ext.read_len > 0 && ch.ext.write_len > 0);
+    assert!(ch.ext.statvfs);
+    assert!(ch.ext.read_len > DEFAULT_IO_CHUNK && ch.ext.write_len > DEFAULT_IO_CHUNK);
+    assert!(ch.ext.read_len <= MAX_READ_LEN);
     assert_eq!(s.generation(), 0);
 }
 
@@ -50,7 +53,7 @@ async fn meta_not_blocked_by_bulk_read() {
     let server = TestServer::start();
     server.exec("dd if=/dev/urandom of=/home/test/big bs=1M count=256 2>/dev/null");
     let s = open(&server).await;
-    let ch = s.channels().unwrap();
+    let ch = s.channels().await.unwrap();
     let len = ch.ext.read_len;
     let h = ch.data[0]
         .open("/home/test/big", OpenFlags::READ, FileAttributes::empty())

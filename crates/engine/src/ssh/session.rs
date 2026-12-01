@@ -9,7 +9,7 @@ use russh_sftp::client::rawsession::Limits;
 use russh_sftp::extensions;
 
 use super::SshHandle;
-use crate::config::{DEFAULT_IO_CHUNK, SessionConfig};
+use crate::config::{DEFAULT_IO_CHUNK, MAX_READ_LEN, SessionConfig};
 use crate::error::{Error, Result};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -54,7 +54,7 @@ impl SftpChannels {
                     u32::try_from(v).unwrap_or(u32::MAX)
                 }
             };
-            read_len = clamp(l.max_read_len);
+            read_len = clamp(l.max_read_len).min(MAX_READ_LEN);
             write_len = clamp(l.max_write_len);
             let limits = Limits::from(l);
             for s in std::iter::once(&mut meta).chain(data.iter_mut()) {
@@ -76,6 +76,7 @@ async fn open_channel(
     handle: &SshHandle,
     cfg: &SessionConfig,
 ) -> Result<(RawSftpSession, russh_sftp::protocol::Version)> {
+    // ponytail: russh's error text is dropped (SessionLost has no payload); log it once tracing lands (Task 21).
     let lost = |_| Error::SessionLost;
     let channel = handle.channel_open_session().await.map_err(lost)?;
     channel
@@ -84,7 +85,7 @@ async fn open_channel(
         .map_err(lost)?;
     let sftp = RawSftpSession::new(channel.into_stream());
     let version = sftp.init().await?;
-    sftp.set_timeout(cfg.request_timeout.as_secs());
+    sftp.set_timeout(cfg.request_timeout.as_secs().max(1));
     Ok((sftp, version))
 }
 
@@ -114,7 +115,7 @@ impl Session {
     }
 
     /// Current channels. Waiting for an ongoing reconnection comes with Task 15.
-    pub fn channels(&self) -> Result<Arc<SftpChannels>> {
+    pub async fn channels(&self) -> Result<Arc<SftpChannels>> {
         Ok(self.channels.lock().unwrap().clone())
     }
 
@@ -137,7 +138,7 @@ impl Session {
             Error::NotFound => Error::RemotePathMissing(remote_path.to_owned()),
             e => e,
         };
-        let ch = self.channels()?;
+        let ch = self.channels().await?;
         let name = ch.meta.realpath(rel).await.map_err(missing)?;
         let path = name
             .files

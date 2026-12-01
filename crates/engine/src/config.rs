@@ -44,3 +44,7 @@ impl Default for SessionConfig {
         }
     }
 }
+/// Largest SFTP read the client can receive: russh-sftp's inbound packet cap
+/// (`client::Config::max_packet_len` = 262144) minus the DATA reply framing
+/// (length 4 + type 1 + id 4 + data length 4 = 13 bytes, counted conservatively).
+pub const MAX_READ_LEN: u32 = 262_144 - 13;
