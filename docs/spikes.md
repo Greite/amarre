@@ -32,13 +32,16 @@ umount ~/Mounts/spike
 |---|---|---|---|---|---|---|
 | `nolocks,locallocks` | 0 | `hello` / `b.txt` créé côté source | **`nolocks`** | `ENOTSUP` (errno 45) | `ENOTSUP` | 0 |
 | `locallocks` | 0 | `hello` / `b.txt` créé côté source | `locallocks` | OK, un 2e processus est exclu (`EAGAIN`) | OK, exclusion idem | 0 |
+| `nolocks` | 0 | non testé | `nolocks` | `ENOTSUP` | `ENOTSUP` | 0 |
+| `locallocks,nolocks` | 0 | non testé | **`nolocks`** | non mesuré | `ENOTSUP` | 0 |
 
 - **Porte : franchie.** `mount_nfs` monte et `umount` démonte en utilisateur normal (`mount` affiche `mounted by <user>`, options `nodev, nosuid`). Le plan B NetFS n'a pas été nécessaire.
 - **Options de verrou retenues : `locallocks`.** `nolocks` et `locallocks` ne se cumulent pas : `nolocks` l'emporte quel que soit l'ordre, et tout verrou renvoie alors `ENOTSUP`. La chaîne d'options de la spec (§4) doit donc porter `locallocks` seul.
-- Le test de verrou en Perl (`flock` de Perl) affiche `flock ok` même sous `nolocks` et n'exclut pas un 2e processus sous `locallocks` : il ne mesure rien. Les résultats ci-dessus viennent de `fcntl.flock`/`fcntl.lockf` en Python, avec un témoin sur APFS (exclusion attendue).
+- Les verrous se testent avec `/usr/bin/perl` ou Python (`fcntl.flock`/`fcntl.lockf`), qui appellent bien `flock(2)`/`fcntl(2)`. Piège : le `perl` intégré au shell de l'agent de code n'en est pas un vrai, son `flock` ne fait rien et renvoie vrai (`flock ok` même sous `nolocks`). Les résultats ci-dessus viennent de Python, avec un fork qui tente le même verrou et un témoin sur APFS (exclusion attendue).
 - `rsize`/`wsize=1048576`, `acregmax=5`, `acdirmax=5` sont appliqués tels quels ; `dsize` reste à 32768.
-- Point de montage absent : échec, `mount_nfs: realpath <chemin>: No such file or directory`, code 2. Il faut créer le dossier avant.
+- Point de montage absent : échec, `mount_nfs: realpath <chemin>: No such file or directory`, code 2, que ce soit le parent (`~/Mounts`) ou le dossier final qui manque. Il faut créer tout le chemin avant (`create_dir_all`).
 - Point de montage avec une espace (`~/Mounts/spike dir`) : OK. `127.0.0.1:/` marche comme `localhost:/`.
 - `umount` réussit même quand un processus a son dossier courant dans le montage.
 - Le montage apparaît dans `ls` et comme disque `spike` dans le Finder ; `df` affiche 1,0 Ti (valeurs fournies par le serveur).
 - macOS écrit des fichiers AppleDouble `._<nom>` côté serveur (NFSv3 n'a pas d'attributs étendus) dès qu'un fichier porte un xattr, par exemple `com.apple.provenance`. Le Finder et Spotlight sondent aussi `.DS_Store`, `._.`, `.metadata_never_index` et `DCIM` (réponses `NFS3ERR_NOENT`).
+- Non testé : arrêt du serveur pendant le montage ; `diskutil unmount force` sans root ; `umount` avec un fichier ouvert (texte de l'erreur `EBUSY`) ; export d'un chemin autre que `/`.
