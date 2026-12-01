@@ -9,3 +9,5 @@ publish = false
 russh-sftp = { version = "4.0", features = ["raw-string"] }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
+serde_json = "1"
+uuid = { version = "1", features = ["serde", "v4"] }
