@@ -243,3 +243,18 @@ async fn idle_handles_are_closed() {
     tokio::time::sleep(HANDLE_IDLE + Duration::from_secs(2)).await;
     assert_eq!(fds(), n0);
 }
+
+/// A file removed behind our back keeps its ino and cached write handle: a successful
+/// exclusive create proves that handle stale, and writes must reach the new file.
+#[tokio::test]
+async fn exclusive_create_replaces_stale_write_handle() {
+    let server = TestServer::start();
+    let fs = mount(&server).await;
+    let ino = fs.create(ROOT, b"f", 0o644, false, true).await.unwrap().ino;
+    fs.write(ino, 0, b"old").await.unwrap();
+    server.exec("rm f");
+    let again = fs.create(ROOT, b"f", 0o644, true, false).await.unwrap().ino;
+    assert_eq!(again, ino);
+    fs.write(ino, 0, b"new").await.unwrap();
+    assert_eq!(server.exec("cat f"), "new");
+}

@@ -31,10 +31,12 @@ pub(super) struct Prefetch {
     ra: ReadAhead,
     start: u64,
     end: u64,
-    /// SFTP DATA payloads as received, stamped with the end of their fetch.
-    chunks: VecDeque<(Instant, Vec<u8>)>,
+    /// SFTP DATA payloads as received.
+    chunks: VecDeque<Vec<u8>>,
     /// The file ended at `end` when it was fetched.
     eof: bool,
+    /// End of the last fetch that added to the buffer.
+    fetched: Option<Instant>,
     inflight: Option<InFlight>,
 }
 
@@ -49,7 +51,7 @@ impl Prefetch {
     /// Appends the buffered bytes of `pos..end` to `out`; returns the position reached.
     fn copy(&self, mut pos: u64, end: u64, out: &mut Vec<u8>) -> u64 {
         let mut at = self.start;
-        for (_, c) in &self.chunks {
+        for c in &self.chunks {
             let next = at + c.len() as u64;
             if at <= pos && pos < next && pos < end {
                 let stop = end.min(next);
@@ -61,19 +63,16 @@ impl Prefetch {
         pos
     }
 
-    /// Drops the chunks fetched `CACHE_TTL` ago or more, like any other cached data. Chunks
-    /// are appended in fetch order: the stale ones are a prefix, the rest stays contiguous.
+    /// Empties a buffer whose last fetch is `CACHE_TTL` old or more, like any other cached
+    /// data. One stamp for the whole buffer: a reader that keeps it fed keeps it, and the
+    /// fetch in flight (fresh) stays.
     fn drop_stale(&mut self, now: Instant) {
-        let mut dropped = false;
-        while let Some((at, c)) = self.chunks.front()
-            && now.duration_since(*at) >= CACHE_TTL
+        if self
+            .fetched
+            .is_some_and(|at| now.duration_since(at) >= CACHE_TTL)
         {
-            self.start += c.len() as u64;
-            self.chunks.pop_front();
-            dropped = true;
-        }
-        if dropped && self.chunks.is_empty() {
-            self.eof = false;
+            self.chunks.clear();
+            (self.start, self.eof, self.fetched) = (self.end, false, None);
         }
     }
 
@@ -85,7 +84,8 @@ impl Prefetch {
 
     /// Empties the buffer, now starting at `at`; a fetch in flight is forgotten.
     fn reset(&mut self, at: u64) {
-        (self.start, self.end, self.eof, self.inflight) = (at, at, false, None);
+        (self.start, self.end, self.eof) = (at, at, false);
+        (self.fetched, self.inflight) = (None, None);
         self.chunks.clear();
     }
 
@@ -99,7 +99,7 @@ impl Prefetch {
         if want.start < self.start || want.start > covered {
             self.reset(want.start);
         }
-        while let Some((_, c)) = self.chunks.front()
+        while let Some(c) = self.chunks.front()
             && self.start + c.len() as u64 <= offset
         {
             self.start += c.len() as u64;
@@ -250,12 +250,12 @@ impl RemoteFs {
                 b.inflight = None;
                 // A failed fetch leaves the bytes to the reads, which report the error.
                 if let Ok((parts, eof)) = r {
-                    let now = Instant::now();
                     for p in parts {
                         b.end += p.len() as u64;
-                        b.chunks.push_back((now, p));
+                        b.chunks.push_back(p);
                     }
                     b.eof = eof;
+                    b.fetched = Some(Instant::now());
                 }
             }
             drop(st);
@@ -289,7 +289,11 @@ impl RemoteFs {
                     self.tick();
                     async move {
                         match sftp.read(h.handle.clone(), o, len).await {
-                            Ok(d) => Ok((!d.data.is_empty()).then_some(d.data)),
+                            // A reply longer than asked is the server's bug: never past `end`.
+                            Ok(mut d) => {
+                                d.data.truncate(len as usize);
+                                Ok((!d.data.is_empty()).then_some(d.data))
+                            }
                             Err(e) if is_eof(&e) => Ok(None),
                             Err(e) => Err(Error::from(e)),
                         }
@@ -329,9 +333,14 @@ impl RemoteFs {
             Ok(end) => end,
             Err(e) => {
                 // The pipelined chunks before the failed one may have landed: the inode's
-                // cached size and bytes go. Failures are rare: the epoch bump of a full
-                // invalidation costs nothing and keeps a racing fetch from caching old state.
-                Self::invalidate(&mut self.state(), &rel);
+                // cached size and bytes go, by ino too since `rel` may have been renamed
+                // meanwhile. Failures are rare: the epoch bump of a full invalidation costs
+                // nothing and keeps a racing fetch from caching old state.
+                let mut st = self.state();
+                Self::invalidate(&mut st, &rel);
+                st.attrs.remove(&ino);
+                st.buffers.remove(ino);
+                drop(st);
                 // Without a subscriber there is nobody to tell.
                 let _ = self.write_errors.send((rel.to_vec(), e.kind()));
                 return Err(e);
@@ -423,16 +432,24 @@ impl RemoteFs {
             .open(self.remote(&rel), flags, FileAttributes::empty())
             .await?
             .handle;
-        self.cache_handle(ino, mode, &rel, Arc::new(OpenHandle { chan, handle }))
+        self.cache_handle(
+            ino,
+            mode,
+            &rel,
+            Arc::new(OpenHandle { chan, handle }),
+            false,
+        )
     }
 
     /// Caches `h`, opened on `rel`, as the `mode` handle of `ino`; returns the cached handle.
+    /// `stale`: any handle cached for `ino` is known to be another file's, `h` replaces it.
     pub(super) fn cache_handle(
         &self,
         ino: Ino,
         mode: OpenMode,
         rel: &[u8],
         h: Arc<OpenHandle>,
+        stale: bool,
     ) -> Result<Arc<OpenHandle>> {
         let mut st = self.state();
         // Renamed or removed while opening: `h` may be another file's, or none of `ino`'s.
@@ -442,8 +459,9 @@ impl RemoteFs {
         }
         let now = Instant::now();
         // A concurrent caller cached one meanwhile: use it and release ours. Replacing it
-        // would close a handle that caller may be using.
-        if let Some(cached) = st.handles.get(ino, mode, now) {
+        // would close a handle that caller may be using (a replaced one is released too, and
+        // closed only once nobody holds it).
+        if !stale && let Some(cached) = st.handles.get(ino, mode, now) {
             st.released.push(h);
             return Ok(cached);
         }
