@@ -566,7 +566,7 @@ Deux `HashMap` (`Arc<[u8]> → Ino`, `Ino → Arc<[u8]>`) et un compteur. `renam
   - `pub struct DirEntry { pub name: Vec<u8>, pub attr: Attr }` ;
   - `pub struct SetAttr { pub size: Option<u64>, pub perm: Option<u16>, pub atime: Option<SystemTime>, pub mtime: Option<SystemTime> }` ;
   - `pub struct StatFs { pub total: u64, pub free: u64, pub block_size: u32 }` ;
-  - `pub struct Listing { pub entries: Vec<DirEntry>, pub index: HashMap<Ino, usize> }` : construit une fois avec le listing et mis en cache avec lui ; l'index sert les cookies READDIRPLUS (Task 16) ;
+  - `pub struct Listing { pub entries: Vec<DirEntry> }`, entrées triées par `ino` croissant : construit une fois avec le listing et mis en cache avec lui ; l'ordre par ino sert les cookies READDIRPLUS (Task 16) ;
   - `RemoteFs::new(session: Arc<Session>, root: Vec<u8>, follow_symlinks: bool) -> Arc<RemoteFs>` : synchrone, lit `session.extensions()` une fois ;
   - `RemoteFs::request_count(&self) -> u64` : nombre de requêtes SFTP envoyées (`AtomicU64`, `Relaxed`). Les tests de cache s'en servent ;
   - `RemoteFs::can_fsync(&self) -> bool` : le serveur annonçait `fsync@openssh.com` à la construction (`Session::extensions`, Task 9). Sans lui, les adaptateurs montent en lecture seule (Tasks 17, 20, 21) ;
@@ -788,7 +788,7 @@ Règle de continuité (spec §3) :
 ```rust
 #[test] fn error_mapping() { /* chaque variante d'ErrorKind → le nfsstat3 de la table de la Task 5 */ }
 #[tokio::test] async fn readdirplus_resumes_after_cookie() { /* dossier de 5 fichiers ; cookie de la 2e entrée → l'itérateur rend les entrées 3 à 5 puis Eof */ }
-#[tokio::test] async fn readdirplus_unknown_cookie_is_bad_cookie() { /* cookie inconnu → NFS3ERR_BAD_COOKIE */ }
+#[tokio::test] async fn readdirplus_resumes_after_removed_cookie() { /* cookie d'une entrée supprimée entre deux pages → reprise aux entrées d'ino supérieur, jamais NFS3ERR_BAD_COOKIE (le client macOS traite BAD_COOKIE comme une fin de listing silencieuse) */ }
 #[tokio::test] async fn getattr_reports_local_owner() { /* fattr3.uid == getuid() */ }
 ```
 
@@ -798,9 +798,9 @@ Règle de continuité (spec §3) :
 
 Correspondance des types :
 - `FileHandleU64` correspond directement à `Ino`, `fileid3` aussi ;
-- `Attr` → `fattr3` : type, mode = perm | bits de type, `nlink` = 1 (fichier) ou 2 (dossier), uid/gid locaux, tailles, horodatages. En lecture seule (`!fs.can_fsync()`), le mode perd ses bits d'écriture (`mode & !0o222`), dans `getattr` comme dans READDIRPLUS.
+- `Attr` → `fattr3` : type, mode = perm sur les 12 bits bas seulement (RFC 1813 `mode3`, sans bits de type), `nlink` = 1 (fichier) ou 2 (dossier), uid/gid locaux, tailles, horodatages. En lecture seule (`!fs.can_fsync()`), le mode perd ses bits d'écriture (`mode & !0o222`), dans `getattr` comme dans READDIRPLUS.
 
-`readdirplus(dir, cookie)` : liste `fs.readdir(dir)` (`Arc<Listing>`) ; le cookie d'une entrée est son `ino`, `0` = début. La position du cookie se trouve en O(1) par `Listing.index`. Cookie absent → `NFS3ERR_BAD_COOKIE`. L'itérateur rend les `DirEntryPlus` suivants puis `NextResult::Eof` ; `nfs3_server` découpe lui-même en pages selon `maxcount`. `readdir` et `fsinfo` gardent leur implémentation par défaut.
+`readdirplus(dir, cookie)` : liste `fs.readdir(dir)` (`Arc<Listing>`, trié par ino) ; le cookie d'une entrée est son `ino`, `0` = début. La reprise se fait par `entries.partition_point(|e| e.attr.ino <= cookie)` : les inos sont attribués de façon monotone, donc un cookie dont l'entrée a disparu reprend au bon endroit et les nouvelles entrées arrivent en fin. Jamais de `NFS3ERR_BAD_COOKIE` (macOS le traite comme EOF, `nfs_vnops.c`). L'itérateur rend les `DirEntryPlus` suivants puis `NextResult::Eof` ; `nfs3_server` découpe lui-même en pages selon `maxcount`. `readdir` et `fsinfo` gardent leur implémentation par défaut.
 
 - [ ] **Step 4 : vérifier** — `cargo test -p engine --test nfs_adapter` → PASS, puis **Step 5 : commit** — `feat(engine): NFSv3 read-side adapter over RemoteFs`
 
