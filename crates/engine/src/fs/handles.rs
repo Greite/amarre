@@ -12,10 +12,12 @@ pub enum OpenMode {
     Write,
 }
 
-/// An SFTP handle and the data channel that opened it (handles are per `sftp-server` process).
+/// An SFTP handle, the data channel that opened it (handles are per `sftp-server` process)
+/// and the session generation of that channel.
 #[derive(Debug)]
 pub struct OpenHandle {
     pub chan: usize,
+    pub generation: u64,
     pub handle: SftpHandle,
 }
 
@@ -112,6 +114,7 @@ mod tests {
     fn h(chan: usize, b: &[u8]) -> Arc<OpenHandle> {
         Arc::new(OpenHandle {
             chan,
+            generation: 0,
             handle: SftpHandle::from(b),
         })
     }

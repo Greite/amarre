@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::pin::pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -149,6 +150,20 @@ impl ReadBuffers {
     pub(super) fn remove(&mut self, ino: Ino) {
         self.lru.retain(|(i, _)| *i != ino);
     }
+
+    /// Drops every buffer; the fetches in flight find theirs gone.
+    pub(super) fn clear(&mut self) {
+        self.lru.clear();
+    }
+}
+
+/// An inode's acknowledged writes, in the server's page cache only until an fsync: after a
+/// reconnection the server may have restarted and lost them (spec §3, continuity).
+pub(super) struct Unsynced {
+    /// Session generation of the oldest.
+    generation: u64,
+    /// `State::writes` at the latest.
+    write: u64,
 }
 
 /// Every `HANDLE_SWEEP`, closes the idle cached handles and the released ones nobody holds any
@@ -177,6 +192,15 @@ fn append(out: &mut Vec<u8>, parts: Vec<Vec<u8>>) {
 impl RemoteFs {
     /// Up to `len` bytes at `offset`; a short read comes with `eof = true`.
     pub async fn read(
+        self: &Arc<Self>,
+        ino: Ino,
+        offset: u64,
+        len: u32,
+    ) -> Result<(Vec<u8>, bool)> {
+        self.run(true, || self.read_once(ino, offset, len)).await
+    }
+
+    async fn read_once(
         self: &Arc<Self>,
         ino: Ino,
         offset: u64,
@@ -264,7 +288,7 @@ impl RemoteFs {
     }
 
     async fn read_at(&self, ino: Ino, r: Range<u64>) -> Result<(Vec<Vec<u8>>, bool)> {
-        let ch = self.session.channels().await?;
+        let ch = self.channels().await?;
         let h = self.handle(&ch, ino, OpenMode::Read).await?;
         self.read_range(&ch, &h, r).await
     }
@@ -322,11 +346,22 @@ impl RemoteFs {
     }
 
     /// Writes `data` at `offset` and returns once the server acknowledged every request.
-    /// A failure is also published on `on_write_error`.
+    /// A failure is also published on `on_write_error`, once the retry failed too: a write
+    /// replayed on a new session raises no false alarm.
     pub async fn write(&self, ino: Ino, offset: u64, data: &[u8]) -> Result<Attr> {
         let rel = self.path_of(ino)?;
+        // Generation of the session the first chunks went to: a replayed write keeps it, the
+        // cautious choice, since some may have been acknowledged there.
+        let generation = &AtomicU64::new(u64::MAX);
         let r = match offset.checked_add(data.len() as u64) {
-            Some(end) => self.write_acked(ino, offset, data).await.map(|()| end),
+            Some(end) => self
+                .run(true, move || async move {
+                    let ch = self.channels().await?;
+                    generation.fetch_min(ch.generation, Ordering::Relaxed);
+                    self.write_acked(&ch, ino, offset, data).await
+                })
+                .await
+                .map(|()| end),
             None => Err(Error::Io("write past the largest file offset".into())),
         };
         let end = match r {
@@ -348,6 +383,15 @@ impl RemoteFs {
         };
         let cached = {
             let mut st = self.state();
+            let generation = generation.load(Ordering::Relaxed);
+            st.writes += 1;
+            let write = st.writes;
+            let u = st
+                .unsynced
+                .entry(ino)
+                .or_insert(Unsynced { generation, write });
+            u.generation = u.generation.min(generation);
+            u.write = write;
             st.buffers.remove(ino);
             // The parent listing goes directly, without an epoch bump: a write adds or removes
             // no entry, and a bump per write would stop listings being cached during a copy.
@@ -375,9 +419,14 @@ impl RemoteFs {
     }
 
     /// `offset + data.len()` must not overflow (checked by `write`).
-    async fn write_acked(&self, ino: Ino, offset: u64, data: &[u8]) -> Result<()> {
-        let ch = self.session.channels().await?;
-        let h = self.handle(&ch, ino, OpenMode::Write).await?;
+    async fn write_acked(
+        &self,
+        ch: &SftpChannels,
+        ino: Ino,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<()> {
+        let h = self.handle(ch, ino, OpenMode::Write).await?;
         let sftp = &ch.data[h.chan];
         let handle: &[u8] = h.handle.as_ref();
         // russh-sftp refuses a packet over the server's limit, framing and handle included.
@@ -399,15 +448,46 @@ impl RemoteFs {
     }
 
     /// `fsync@openssh.com` on the inode's write handle; `Unsupported` without the extension,
-    /// never a success without a real fsync.
+    /// never a success without a real fsync. `Io`, once, when acknowledged writes are from an
+    /// older session: the server may have lost them (also published on `on_write_error`).
     pub async fn fsync(&self, ino: Ino) -> Result<()> {
-        if !self.session.extensions().fsync {
+        self.run(true, || self.fsync_once(ino)).await
+    }
+
+    async fn fsync_once(&self, ino: Ino) -> Result<()> {
+        let ch = self.channels().await?;
+        if !ch.ext.fsync {
             return Err(Error::Unsupported);
         }
-        let ch = self.session.channels().await?;
+        // ponytail: a reconnection without any real loss fails the fsync too. Keeping a copy
+        // of the unsynced writes (bounded memory) to replay them after a reconnection, then
+        // fsync, would avoid it; add it if these false alarms bother in practice.
+        let write = {
+            let mut st = self.state();
+            match st.unsynced.get(&ino) {
+                Some(u) if u.generation != ch.generation => {
+                    st.unsynced.remove(&ino);
+                    let rel = st.inodes.path(ino);
+                    drop(st);
+                    if let Some(rel) = rel {
+                        let _ = self.write_errors.send((rel.to_vec(), ErrorKind::Io));
+                    }
+                    return Err(Error::Io(
+                        "writes not made durable before a reconnection: content not guaranteed"
+                            .into(),
+                    ));
+                }
+                u => u.map(|u| u.write),
+            }
+        };
         let h = self.handle(&ch, ino, OpenMode::Write).await?;
         self.tick();
         ch.data[h.chan].fsync(h.handle.clone()).await?;
+        // Durable: the writes acknowledged before it was sent. A later one keeps the mark.
+        let mut st = self.state();
+        if write.is_some() && st.unsynced.get(&ino).map(|u| u.write) == write {
+            st.unsynced.remove(&ino);
+        }
         Ok(())
     }
 
@@ -417,8 +497,14 @@ impl RemoteFs {
     }
 
     /// Cached handle of `ino` in `mode`, else opened on the inode's data channel and cached.
+    /// Only one of `ch`'s session: handle ids are per server.
     async fn handle(&self, ch: &SftpChannels, ino: Ino, mode: OpenMode) -> Result<Arc<OpenHandle>> {
-        if let Some(h) = self.state().handles.get(ino, mode, Instant::now()) {
+        if let Some(h) = self
+            .state()
+            .handles
+            .get(ino, mode, Instant::now())
+            .filter(|h| h.generation == ch.generation)
+        {
             return Ok(h);
         }
         let rel = self.path_of(ino)?;
@@ -436,7 +522,11 @@ impl RemoteFs {
             ino,
             mode,
             &rel,
-            Arc::new(OpenHandle { chan, handle }),
+            Arc::new(OpenHandle {
+                chan,
+                generation: ch.generation,
+                handle,
+            }),
             false,
         )
     }
@@ -452,6 +542,11 @@ impl RemoteFs {
         stale: bool,
     ) -> Result<Arc<OpenHandle>> {
         let mut st = self.state();
+        // Opened on a session since replaced: dropped, never closed, since the new server may
+        // give its id to another file.
+        if h.generation != st.generation {
+            return Err(Error::SessionLost);
+        }
         // Renamed or removed while opening: `h` may be another file's, or none of `ino`'s.
         if st.inodes.path(ino).as_deref() != Some(rel) {
             st.released.push(h);
@@ -483,14 +578,19 @@ impl RemoteFs {
             return;
         }
         // Without a session the handles are gone with it.
-        let Ok(ch) = self.session.channels().await else {
+        let Ok(ch) = self.channels().await else {
             return;
         };
-        // Best effort: a failed close leaves nothing to retry.
-        join_all(idle.iter().map(|h| {
-            self.tick();
-            ch.data[h.chan].close(h.handle.clone())
-        }))
+        // Best effort: a failed close leaves nothing to retry. An older session's handles are
+        // dropped, never closed on this one, whose server may give their ids to other files.
+        join_all(
+            idle.iter()
+                .filter(|h| h.generation == ch.generation)
+                .map(|h| {
+                    self.tick();
+                    ch.data[h.chan].close(h.handle.clone())
+                }),
+        )
         .await;
     }
 }

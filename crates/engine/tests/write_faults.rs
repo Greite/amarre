@@ -90,7 +90,6 @@ async fn permission_revoked_after_handle_expiry() {
 }
 
 #[tokio::test]
-#[ignore = "Task 15"]
 async fn sshd_killed_beyond_window_fails() {
     let server = TestServer::start();
     let transport = TransportConfig {

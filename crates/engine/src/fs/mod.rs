@@ -7,6 +7,7 @@ pub mod inodes;
 mod io;
 pub mod readahead;
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -20,11 +21,11 @@ pub use attr::{Attr, DirEntry, FileKind, Listing, SetAttr, StatFs};
 use cache::TtlCache;
 use handles::{HandleCache, OpenHandle, OpenMode};
 use inodes::{Ino, InodeTable};
-use io::ReadBuffers;
+use io::{ReadBuffers, Unsynced};
 
 use crate::config::{CACHE_TTL, HANDLE_CACHE_CAP, HANDLE_IDLE, WRITE_ERROR_BACKLOG};
 use crate::error::{Error, ErrorKind, Result};
-use crate::ssh::{Extensions, Session};
+use crate::ssh::{Extensions, Session, SessionState, SftpChannels};
 
 struct State {
     inodes: InodeTable,
@@ -40,6 +41,12 @@ struct State {
     /// no caller holds them.
     released: Vec<Arc<OpenHandle>>,
     buffers: ReadBuffers,
+    /// Session generation of the cached handles and read-ahead buffers.
+    generation: u64,
+    /// Acknowledged writes not yet made durable by a successful fsync.
+    unsynced: HashMap<Ino, Unsynced>,
+    /// Acknowledged writes so far.
+    writes: u64,
 }
 
 pub struct RemoteFs {
@@ -102,6 +109,9 @@ impl RemoteFs {
                 handles: HandleCache::new(HANDLE_CACHE_CAP, HANDLE_IDLE),
                 released: Vec::new(),
                 buffers: ReadBuffers::default(),
+                generation: 0,
+                unsynced: HashMap::new(),
+                writes: 0,
             }),
         });
         tokio::spawn(io::sweep(Arc::downgrade(&fs)));
@@ -126,6 +136,46 @@ impl RemoteFs {
         self.state.lock().unwrap()
     }
 
+    /// The session's channels. A new session's make the previous one's handles go, dropped
+    /// and never closed (the new server may give their ids to other files), and the read-ahead
+    /// buffers with them.
+    async fn channels(&self) -> Result<Arc<SftpChannels>> {
+        let ch = self.session.channels().await?;
+        let mut st = self.state();
+        if ch.generation > st.generation {
+            st.generation = ch.generation;
+            st.handles.drain();
+            st.released.clear();
+            st.buffers.clear();
+        }
+        Ok(ch)
+    }
+
+    /// Runs `op`. A transport error reports the session lost; an idempotent `op` (`retry`) then
+    /// runs once more, whole, on the new session: its checks (fsync's continuity) see the new
+    /// generation. Not when `op` started during a reconnection, which it already waited for.
+    // ponytail: an op that finds the connection closed waits for the reconnection, then its
+    // retry waits again: up to twice `reconnect_window` when attempts hang. Pass the window
+    // left down to `channels` if that matters.
+    async fn run<T, F>(&self, retry: bool, op: impl Fn() -> F) -> Result<T>
+    where
+        F: Future<Output = Result<T>>,
+    {
+        let mut generation = self.session.generation();
+        let mut retry = retry && *self.session.state().borrow() == SessionState::Up;
+        loop {
+            let r = op().await;
+            if !matches!(r, Err(Error::SessionLost)) {
+                return r;
+            }
+            self.session.lost(generation);
+            if !std::mem::take(&mut retry) {
+                return r;
+            }
+            generation = self.channels().await?.generation;
+        }
+    }
+
     fn remote(&self, rel: &[u8]) -> Vec<u8> {
         match (rel.is_empty(), self.root.last()) {
             (true, _) => self.root.clone(),
@@ -145,7 +195,7 @@ impl RemoteFs {
     }
 
     async fn lstat_remote(&self, remote: &[u8]) -> Result<FileAttributes> {
-        let ch = self.session.channels().await?;
+        let ch = self.channels().await?;
         self.tick();
         Ok(ch.meta.lstat(remote.to_vec()).await?.attrs)
     }
@@ -158,7 +208,7 @@ impl RemoteFs {
         if !self.follow_symlinks || !l.is_symlink() {
             return Ok(l);
         }
-        let ch = self.session.channels().await?;
+        let ch = self.channels().await?;
         self.tick();
         match ch.meta.stat(remote).await.map_err(Error::from) {
             Ok(a) => Ok(a.attrs),
@@ -248,17 +298,24 @@ impl RemoteFs {
     }
 
     pub async fn lookup(&self, parent: Ino, name: &[u8]) -> Result<Attr> {
+        self.run(true, || self.lookup_once(parent, name)).await
+    }
+
+    async fn lookup_once(&self, parent: Ino, name: &[u8]) -> Result<Attr> {
         let rel = self.child(parent, name)?;
         self.lookup_rel(&rel).await
     }
 
     /// `path` is relative to the root, components separated by `/`.
     pub async fn lookup_path(&self, path: &[u8]) -> Result<Attr> {
-        let mut attr = self.getattr(inodes::ROOT).await?;
-        for name in path.split(|&b| b == b'/').filter(|c| !c.is_empty()) {
-            attr = self.lookup(attr.ino, name).await?;
-        }
-        Ok(attr)
+        self.run(true, || async move {
+            let mut attr = self.getattr_once(inodes::ROOT).await?;
+            for name in path.split(|&b| b == b'/').filter(|c| !c.is_empty()) {
+                attr = self.lookup_once(attr.ino, name).await?;
+            }
+            Ok(attr)
+        })
+        .await
     }
 
     /// Ino of `ino`'s parent directory; the root is its own parent.
@@ -269,6 +326,10 @@ impl RemoteFs {
     }
 
     pub async fn getattr(&self, ino: Ino) -> Result<Attr> {
+        self.run(true, || self.getattr_once(ino)).await
+    }
+
+    async fn getattr_once(&self, ino: Ino) -> Result<Attr> {
         if let Some(a) = self.state().attrs.get(&ino, Instant::now()) {
             return Ok(a);
         }
@@ -277,13 +338,17 @@ impl RemoteFs {
     }
 
     pub async fn readdir(&self, ino: Ino) -> Result<Arc<Listing>> {
+        self.run(true, || self.readdir_once(ino)).await
+    }
+
+    async fn readdir_once(&self, ino: Ino) -> Result<Arc<Listing>> {
         if let Some(l) = self.state().listings.get(&ino, Instant::now()) {
             return Ok(l);
         }
         let dir = self.path_of(ino)?;
         let remote = self.remote(&dir);
         let epoch = self.state().epoch;
-        let ch = self.session.channels().await?;
+        let ch = self.channels().await?;
         self.tick();
         let handle = ch.meta.opendir(remote).await?.handle;
         let mut files = Vec::new();
@@ -338,8 +403,12 @@ impl RemoteFs {
     }
 
     pub async fn readlink(&self, ino: Ino) -> Result<Vec<u8>> {
+        self.run(true, || self.readlink_once(ino)).await
+    }
+
+    async fn readlink_once(&self, ino: Ino) -> Result<Vec<u8>> {
         let remote = self.remote(&self.path_of(ino)?);
-        let ch = self.session.channels().await?;
+        let ch = self.channels().await?;
         self.tick();
         let name = ch.meta.readlink(remote).await?;
         let file = name.files.into_iter().next();
@@ -351,10 +420,14 @@ impl RemoteFs {
 
     /// `Unsupported` when the server does not announce `statvfs@openssh.com`.
     pub async fn statfs(&self) -> Result<StatFs> {
-        if !self.ext.statvfs {
+        self.run(true, || self.statfs_once()).await
+    }
+
+    async fn statfs_once(&self) -> Result<StatFs> {
+        let ch = self.channels().await?;
+        if !ch.ext.statvfs {
             return Err(Error::Unsupported);
         }
-        let ch = self.session.channels().await?;
         self.tick();
         let v = ch.meta.statvfs(self.root.clone()).await?;
         Ok(StatFs {
@@ -365,13 +438,17 @@ impl RemoteFs {
     }
 
     pub async fn setattr(&self, ino: Ino, set: SetAttr) -> Result<Attr> {
+        self.run(true, || self.setattr_once(ino, set)).await
+    }
+
+    async fn setattr_once(&self, ino: Ino, set: SetAttr) -> Result<Attr> {
         let rel = self.path_of(ino)?;
         // SFTP v3 sets atime and mtime together: the missing one keeps its current value.
         let (atime, mtime) = match (set.atime, set.mtime) {
             (None, None) => (None, None),
             (Some(a), Some(m)) => (Some(a), Some(m)),
             (a, m) => {
-                let cur = self.getattr(ino).await?;
+                let cur = self.getattr_once(ino).await?;
                 (Some(a.unwrap_or(cur.atime)), Some(m.unwrap_or(cur.mtime)))
             }
         };
@@ -382,7 +459,7 @@ impl RemoteFs {
             mtime: mtime.map(sftp_time),
             ..FileAttributes::empty()
         };
-        let ch = self.session.channels().await?;
+        let ch = self.channels().await?;
         self.tick();
         let r = ch.meta.setstat(self.remote(&rel), attrs).await;
         Self::invalidate(&mut self.state(), &rel);
@@ -391,6 +468,20 @@ impl RemoteFs {
     }
 
     pub async fn create(
+        &self,
+        parent: Ino,
+        name: &[u8],
+        perm: u16,
+        exclusive: bool,
+        truncate: bool,
+    ) -> Result<Attr> {
+        self.run(false, || {
+            self.create_once(parent, name, perm, exclusive, truncate)
+        })
+        .await
+    }
+
+    async fn create_once(
         &self,
         parent: Ino,
         name: &[u8],
@@ -411,7 +502,7 @@ impl RemoteFs {
             ..FileAttributes::empty()
         };
         let ino = self.state().inodes.ino(&rel);
-        let ch = self.session.channels().await?;
+        let ch = self.channels().await?;
         let chan = ch.chan_for(ino);
         self.tick();
         let opened = ch.data[chan]
@@ -436,19 +527,28 @@ impl RemoteFs {
             ino,
             OpenMode::Write,
             &rel,
-            Arc::new(OpenHandle { chan, handle }),
+            Arc::new(OpenHandle {
+                chan,
+                generation: ch.generation,
+                handle,
+            }),
             exclusive,
         );
         self.load(&rel).await
     }
 
     pub async fn mkdir(&self, parent: Ino, name: &[u8], perm: u16) -> Result<Attr> {
+        self.run(false, || self.mkdir_once(parent, name, perm))
+            .await
+    }
+
+    async fn mkdir_once(&self, parent: Ino, name: &[u8], perm: u16) -> Result<Attr> {
         let rel = self.child(parent, name)?;
         let attrs = FileAttributes {
             permissions: Some(perm.into()),
             ..FileAttributes::empty()
         };
-        let ch = self.session.channels().await?;
+        let ch = self.channels().await?;
         self.tick();
         let r = ch.meta.mkdir(self.remote(&rel), attrs).await;
         Self::invalidate(&mut self.state(), &rel);
@@ -459,8 +559,13 @@ impl RemoteFs {
     }
 
     pub async fn symlink(&self, parent: Ino, name: &[u8], target: &[u8]) -> Result<Attr> {
+        self.run(false, || self.symlink_once(parent, name, target))
+            .await
+    }
+
+    async fn symlink_once(&self, parent: Ino, name: &[u8], target: &[u8]) -> Result<Attr> {
         let rel = self.child(parent, name)?;
-        let ch = self.session.channels().await?;
+        let ch = self.channels().await?;
         self.tick();
         // OpenSSH's sftp-server reads SSH_FXP_SYMLINK's two paths in reverse order
         // (target first), contrary to the draft; russh-sftp sends them in draft order.
@@ -473,16 +578,24 @@ impl RemoteFs {
     }
 
     pub async fn remove(&self, parent: Ino, name: &[u8]) -> Result<()> {
+        self.run(false, || self.remove_once(parent, name)).await
+    }
+
+    async fn remove_once(&self, parent: Ino, name: &[u8]) -> Result<()> {
         let rel = self.child(parent, name)?;
-        let ch = self.session.channels().await?;
+        let ch = self.channels().await?;
         self.tick();
         let r = ch.meta.remove(self.remote(&rel)).await;
         self.removed(&rel, r.map(drop).map_err(Error::from))
     }
 
     pub async fn rmdir(&self, parent: Ino, name: &[u8]) -> Result<()> {
+        self.run(false, || self.rmdir_once(parent, name)).await
+    }
+
+    async fn rmdir_once(&self, parent: Ino, name: &[u8]) -> Result<()> {
         let rel = self.child(parent, name)?;
-        let ch = self.session.channels().await?;
+        let ch = self.channels().await?;
         self.tick();
         let r = ch.meta.rmdir(self.remote(&rel)).await;
         match self.removed(&rel, r.map(drop).map_err(Error::from)) {
@@ -494,8 +607,8 @@ impl RemoteFs {
         }
     }
 
-    /// Removal done (or already done: `NotFound`): `rel` and its subtree lose their inos.
-    /// Refused: the entry still exists, only its caches go.
+    /// Removal done (or already done: `NotFound`): `rel` and its subtree lose their inos, and
+    /// its unsynced writes are beyond reach. Refused: the entry still exists, only its caches go.
     fn removed(&self, rel: &[u8], r: Result<()>) -> Result<()> {
         let mut st = self.state();
         Self::invalidate(&mut st, rel);
@@ -503,6 +616,7 @@ impl RemoteFs {
             if let Some(ino) = st.inodes.get(rel) {
                 let gone = st.handles.take(ino);
                 st.released.extend(gone);
+                st.unsynced.remove(&ino);
             }
             st.inodes.forget(rel);
         }
@@ -516,11 +630,24 @@ impl RemoteFs {
         to_parent: Ino,
         to_name: &[u8],
     ) -> Result<()> {
+        self.run(false, || {
+            self.rename_once(from_parent, from_name, to_parent, to_name)
+        })
+        .await
+    }
+
+    async fn rename_once(
+        &self,
+        from_parent: Ino,
+        from_name: &[u8],
+        to_parent: Ino,
+        to_name: &[u8],
+    ) -> Result<()> {
         let from = self.child(from_parent, from_name)?;
         let to = self.child(to_parent, to_name)?;
         let (rfrom, rto) = (self.remote(&from), self.remote(&to));
-        let ch = self.session.channels().await?;
-        let r = if self.ext.posix_rename {
+        let ch = self.channels().await?;
+        let r = if ch.ext.posix_rename {
             self.tick();
             ch.meta
                 .posix_rename(rfrom, rto)
@@ -561,12 +688,14 @@ impl RemoteFs {
         Self::mutated(&mut st, &to, r.is_ok());
         Self::invalidate(&mut st, &from);
         if r.is_ok() {
-            // The overwritten target's handles: its ino goes with `InodeTable::rename`.
+            // The overwritten target's handles and unsynced writes: its ino goes with
+            // `InodeTable::rename`.
             if from != to
                 && let Some(target) = st.inodes.get(&to)
             {
                 let gone = st.handles.take(target);
                 st.released.extend(gone);
+                st.unsynced.remove(&target);
             }
             st.inodes.rename(&from, &to);
         }

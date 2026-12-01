@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use engine::error::Error;
 use engine::profile::{Auth, MountTarget, Profile, Secret};
 use engine::ssh::{
-    ConnectOptions, Prompter, SecretKind, Session, SessionConfig, TransportConfig, connect,
+    ConnectOptions, Prompter, Reconnector, SecretKind, Session, SessionConfig, TransportConfig,
+    connect, reconnect,
 };
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures");
@@ -215,28 +216,51 @@ pub async fn open_session_with(
     transport: TransportConfig,
     cfg: SessionConfig,
 ) -> Arc<Session> {
+    open(server, transport, cfg, false).await
+}
+
+/// `open_session_with`, with a reconnector that logs in to `server` again.
+pub async fn open_reconnecting(
+    server: &TestServer,
+    transport: TransportConfig,
+    cfg: SessionConfig,
+) -> Arc<Session> {
+    open(server, transport, cfg, true).await
+}
+
+async fn open(
+    server: &TestServer,
+    transport: TransportConfig,
+    cfg: SessionConfig,
+    reconnecting: bool,
+) -> Arc<Session> {
     let dir = tempfile::TempDir::new().unwrap();
     let opts = ConnectOptions {
         known_hosts: dir.path().join("known_hosts"),
         transport,
         ..ConnectOptions::default_paths()
     };
+    let profile = server.profile(Auth::Password);
     let prompter = AutoPrompter::new(true, None);
-    let (handle, _) = connect(
-        &server.profile(Auth::Password),
+    let (handle, creds) = connect(
+        &profile,
         Some(Secret::new(PASSWORD.into())),
         &opts,
         &prompter,
     )
     .await
     .unwrap();
-    Session::open(
-        handle,
-        cfg,
-        Box::new(|| Box::pin(async { Err(Error::SessionLost) })),
-    )
-    .await
-    .unwrap()
+    let reconnector: Reconnector = if reconnecting {
+        Box::new(move || {
+            // The known_hosts file lives as long as the reconnector.
+            let _ = &dir;
+            let (p, c, o) = (profile.clone(), creds.clone(), opts.clone());
+            Box::pin(async move { reconnect(&p, &c, &o).await })
+        })
+    } else {
+        Box::new(|| Box::pin(async { Err(Error::SessionLost) }))
+    };
+    Session::open(handle, cfg, reconnector).await.unwrap()
 }
 
 /// Answers prompts with fixed values and records every call.

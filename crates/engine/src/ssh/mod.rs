@@ -10,4 +10,4 @@ pub use prompt::{Prompter, SecretKind};
 mod session;
 
 pub use crate::config::SessionConfig;
-pub use session::{BoxFuture, Extensions, Reconnector, Session, SftpChannels};
+pub use session::{BoxFuture, Extensions, Reconnector, Session, SessionState, SftpChannels};
