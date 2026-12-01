@@ -1,11 +1,14 @@
+# Amarre : plan 1, moteur et montage sans UI (jalons 1 à 3)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Goal:** Livrer le binaire `amarre`, dont le mode worker (`--mount` / `--test`, piloté en JSON lines sur stdin/stdout) monte un dossier SFTP sur macOS (NFSv3 local) et sur Windows (WinFsp), avec caches, écritures acquittées et reconnexion.
 
 **Architecture:** Workspace Cargo avec `crates/engine` (lib : SSH, `RemoteFs`, adaptateurs NFS/WinFsp, worker) et `crates/app` (bin : pour l'instant, uniquement l'aiguillage vers le worker ; l'UI GPUI arrive au plan 2). Le serveur NFSv3 est la crate `nfs3_server`, utilisée telle quelle. Les tests d'intégration tournent contre un vrai OpenSSH en Docker (Linux), les tests E2E contre le sshd local des runners macOS et Windows.
 
 **Tech Stack:** Rust 1.97 (édition 2024), tokio, russh 0.65, russh-sftp 4.0 (feature `raw-string`), nfs3_server 0.11.1 (nfs3_client 0.9 pour les tests), winfsp 0.13.2, ssh2-config 0.9, serde/serde_json, thiserror 2, tracing.
 
+**Spec:** `docs/superpowers/specs/2026-12-01-amarre-design.md`
 
 **Suite :** le plan 2 (jalon 4, app GPUI) et le plan 3 (jalons 5 et 6, performance et distribution) seront écrits à la fin de ce plan, à partir des résultats des spikes et des interfaces réellement livrées.
 
@@ -52,6 +55,7 @@
 - Create: `ci/setup-sshd-macos.sh`, `ci/setup-sshd-windows.ps1`
 
 **Interfaces:**
+- Produces: variables d'environnement CI `AMARRE_TEST_SSH=user@127.0.0.1:22` et `AMARRE_TEST_SSH_KEY=<chemin de clé privée sans passphrase>`, exportées par les deux scripts. Elles sont consommées par la Task 21.
 
 - [ ] **Step 1 : créer la branche et le workspace**
 
@@ -59,6 +63,7 @@
 
 - [ ] **Step 2 : écrire `ci/setup-sshd-macos.sh`**
 
+Le script génère une clé ed25519 sans passphrase dans `$RUNNER_TEMP`, l'ajoute à `~/.ssh/authorized_keys`, active sshd (`sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist`), ajoute la clé d'hôte locale à `~/.ssh/known_hosts` (`ssh-keyscan`) et vérifie avec `ssh -o BatchMode=yes -i KEY $USER@127.0.0.1 'echo ok'` puis `echo 'ls' | sftp -b - -i KEY $USER@127.0.0.1`. Il exporte `AMARRE_TEST_SSH`/`AMARRE_TEST_SSH_KEY` dans `$GITHUB_ENV`.
 
 - [ ] **Step 3 : écrire `ci/setup-sshd-windows.ps1`**
 
@@ -73,6 +78,7 @@ Déclencheurs : `push` et `pull_request`. Trois jobs :
 
 - [ ] **Step 5 : pousser et lire le résultat**
 
+Le dépôt GitHub n'existe pas encore. **Demander à l'utilisateur** la visibilité du dépôt, puis lancer `gh repo create Greite/amarre --<visibilité> --source . --push`, puis `gh run watch`.
 Attendu : les 3 jobs sont verts et les étapes de sonde affichent `ok` et une ligne de listing sftp.
 
 - [ ] **Step 6 : consigner les sondes**
@@ -858,6 +864,7 @@ Le chemin de montage peut contenir des espaces (« Mounts/My Server ») : un cas
 #[test] fn ntstatus_mapping() { /* NotFound→STATUS_OBJECT_NAME_NOT_FOUND, PermissionDenied→STATUS_ACCESS_DENIED, Io/SessionLost→STATUS_UNEXPECTED_IO_ERROR, MountPointBusy→STATUS_SHARING_VIOLATION */ }
 ```
 
+`tests/winfsp_mount.rs` utilise `AMARRE_TEST_SSH` et monte sur une lettre libre :
 - `std::fs` : write, read, rename par-dessus un fichier existant, remove_dir_all ;
 - `FlushFileBuffers` (`File::sync_all`) renvoie `Ok` ;
 - un nom en casse différente reste un fichier distinct (`Foo` et `foo` coexistent) ;
@@ -879,6 +886,7 @@ Opérations :
 
 `VolumeParams` :
 - `file_info_timeout(5000)`, `case_sensitive_search(true)`, `case_preserved_names(true)`, `unicode_on_disk(true)`, `flush_and_purge_on_cleanup(true)` ;
+- `filesystem_name("amarre")`, `sector_size(4096)`, `sectors_per_allocation_unit(1)` ;
 - `read_only_volume(!fs.can_fsync())` : sans `fsync@openssh.com`, le volume est en lecture seule, comme sur macOS.
 
 `get_volume_info` : taille et espace libre depuis `statfs` (valeurs fixes 1 TiB / 1 TiB si `statvfs` n'est pas annoncé), libellé = `label`. `RemoteFs` est créé avec `follow_symlinks = true`.
@@ -886,6 +894,7 @@ Opérations :
 - [ ] **Step 4 : vérifier** — job CI `windows` : `cargo test -p engine --test winfsp_mount` → PASS.
 - [ ] **Step 5 : commit** — `feat(engine): WinFsp adapter over RemoteFs`
 
+### Task 20 : worker et binaire `amarre`
 
 **Files:**
 - Create: `crates/engine/src/worker/run.rs`
@@ -897,9 +906,11 @@ Opérations :
 - Produces :
   - `pub async fn engine::worker::run(mode: Mode) -> i32`, avec `pub enum Mode { Mount, Test }` ;
   - stdin : lignes `Command` ; stdout : lignes `Event`. La valeur de retour est le code de sortie : 0 après `Unmounted` ou `Tested`, 1 après `Failed`, 2 pour un protocole invalide ;
+  - le binaire `amarre` : `--mount <profile-id>` et `--test <profile-id>` lancent le worker sur un runtime tokio multi-thread. L'id passé en argument doit correspondre à `profile.id` dans `Start`, sinon code 2. Sans argument reconnu, il affiche l'usage sur stderr et sort en 2 (l'UI arrive au plan 2).
 
 - [ ] **Step 1 : tests** (`crates/app/tests/worker_protocol.rs`, contre `TestServer`)
 
+Ils lancent `env!("CARGO_BIN_EXE_amarre")` avec `HOME` (et `USERPROFILE`) pointés sur un dossier temporaire, ce qui isole `known_hosts`. Le support Docker vient d'engine : `#[path = "../../engine/tests/support/mod.rs"] mod support;`, avec `engine` en dev-dependency du crate `app`.
 
 ```rust
 #[test] fn test_mode_happy_path() {
@@ -916,6 +927,7 @@ Opérations :
 - [ ] **Step 3 : implémenter** `run`
 
 1. Lire la première ligne et exiger `Start`.
+2. Initialiser `tracing` vers `<data_dir>/amarre/logs/<profile-id>.log` (rotation quotidienne avec `tracing-appender`, 7 fichiers gardés) ; `warn` et `error` sont aussi émis en `Event::Log`.
 3. Émettre `Connecting`. Préparer la cible : `preflight` sur macOS, lettre libre ou dossier sur Windows.
 4. `connect`, avec un `Prompter` qui émet `Event::Prompt` (id croissant) et attend la `PromptReply` correspondante dans une `HashMap<u32, oneshot::Sender>`, alimentée par la tâche de lecture de stdin.
 5. `Session::open`, puis `resolve_root`. En mode `Test` : émettre `Tested` et sortir.
@@ -932,6 +944,8 @@ Opérations :
    Les erreurs d'écriture (`on_write_error`) sont relayées en `Log { level: Error }`.
 8. Émettre `Unmounted` et sortir.
 
+- [ ] **Step 4 : vérifier** — `cargo test -p amarre --test worker_protocol` → PASS.
+- [ ] **Step 5 : commit** — `feat: headless worker (--mount/--test) and amarre binary`
 
 ### Task 21 : E2E de montage (macOS et Windows)
 
@@ -941,10 +955,14 @@ Opérations :
 - Create: `docs/e2e-checklist.md`, seulement si un runner ne permet pas le sshd local (Task 1)
 
 **Interfaces:**
+- Consumes : le binaire (Task 20), `mount::cleanup_orphan` (Task 18), et `AMARRE_TEST_SSH`/`AMARRE_TEST_SSH_KEY` (Task 1).
 
 - [ ] **Step 1 : préparer un volume distant de 64 MiB pour la panne « disque plein »**
 
+- **macOS** : `hdiutil create -size 64m -fs APFS -volname amarre-small /tmp/amarre-small.dmg && hdiutil attach /tmp/amarre-small.dmg`. Chemin distant : `/Volumes/amarre-small`.
+- **Windows** : `diskpart` avec `create vdisk file=C:\amarre-small.vhd maximum=64`, puis `attach`, partition, `format quick fs=ntfs` et `assign letter=S`. Chemin distant : `/S:/`.
 
+- [ ] **Step 2 : tests** (`#[ignore]` si `AMARRE_TEST_SSH` est absente ; la CI les lance avec `--include-ignored`)
 
 ```rust
 #[test] fn mount_ops_unmount() {
@@ -962,6 +980,8 @@ Opérations :
 
 - [ ] **Step 3 : vérifier**
 
+Localement sur macOS, avec `AMARRE_TEST_SSH=$USER@127.0.0.1:22` et la session à distance activée :
+`cargo test -p amarre --test e2e_mount -- --include-ignored` → PASS.
 
 - [ ] **Step 4 : brancher la CI**
 
