@@ -338,9 +338,17 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
 
 ## 10. Distribution
 
-- **Nom : Amarre** (vérifié le 2026-12-01).
-  - Marques (TMview : INPI, EUIPO, USPTO et autres offices) : aucune marque « AMARRE » identique pour des logiciels (classes 9 et 42). Deux marques voisines en classe 9 : `AMARRESOLUTIONS` (UE 018153851, logiciel de calcul d'arrimage de chargements ; « AMARRE SOLUTIONS » déposée en classe 42 en Espagne le 2026-09-11) et `AMARREE` (FR 4678917, « équipements de traitement de données », secteur maritime). `Amarré` (FR 4744310) couvre des étuis de téléphone en classe 9, sans rapport. Pas de dépôt de marque prévu en v1. Un dépôt futur en classe 9 dans l'UE pourrait rencontrer une opposition du titulaire d'`AMARRESOLUTIONS`.
-  - Domaines : `amarre.dev` et `amarre.io` libres ; `amarre.app` et `amarre.com` pris ; `amarre.fr` en vente.
+- **Nom : Amarre.** Pré-vérification du 2026-12-01 : une recherche, pas un avis juridique.
+  - Marques : recherche TMview « contient amarre », qui interroge l'INPI, l'EUIPO, l'USPTO et d'autres offices. Les 276 résultats ont été relus. Couverture limitée : offices absents de TMview (WIPO Madrid non désigné, Canada hors CIPO, etc.), marques figuratives, et noms phonétiquement proches sans la chaîne « amarre ». Résultats :
+    - aucune marque verbale « AMARRE » active en classe 42 ; en classe 9, la seule est `Amarré` (FR 4744310), qui ne couvre que des étuis de téléphone et de tablette ;
+    - deux marques voisines en classe 9 :
+      - `AMARRESOLUTIONS` (UE 018153851 et UK00918153851, logiciel de calcul d'arrimage de chargements) ; la même société a déposé `AMARRE SOLUTIONS` en classe 42 en Espagne (M4402295, 2026-09-11) ;
+      - `AMARREE` (FR 4678917, « équipements de traitement de données », secteur maritime).
+    - Aucun dépôt de marque n'est prévu en v1. Avant tout dépôt en classe 9 dans l'UE, faire faire une recherche d'antériorité par un conseil en propriété industrielle : `AMARRESOLUTIONS` est le risque d'opposition identifié.
+  - Domaines, interrogés par RDAP auprès des registres :
+    - `amarre.dev` et `amarre.io` : aucun enregistrement. Cela ne garantit pas qu'ils soient enregistrables (nom réservé, premium, ou supprimé en attente de libération) : confirmer la disponibilité et le prix chez un registrar avant de compter dessus ;
+    - `amarre.app` et `amarre.com` : enregistrés ;
+    - `amarre.fr` : la page d'accueil annonce qu'il est en vente.
   - Dépôt `Greite/amarre`, binaire `amarre`, dossier de configuration `amarre`.
 - **Licence : `MIT OR Apache-2.0`.**
   - Compatible avec GPUI (Apache-2.0).
