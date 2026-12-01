@@ -6,3 +6,6 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
+russh-sftp = { version = "4.0", features = ["raw-string"] }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
