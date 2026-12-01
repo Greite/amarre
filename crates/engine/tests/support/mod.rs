@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use engine::error::Error;
 use engine::profile::{Auth, MountTarget, Profile, Secret};
-use engine::ssh::{ConnectOptions, Prompter, SecretKind, Session, SessionConfig, connect};
+use engine::ssh::{
+    ConnectOptions, Prompter, SecretKind, Session, SessionConfig, TransportConfig, connect,
+};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures");
 const IMAGE: &str = "amarre-test-sshd";
@@ -147,10 +149,19 @@ impl TestServer {
 
     /// Runs `cmd` as `test` in `/home/test`; returns stdout.
     pub fn exec(&self, cmd: &str) -> String {
+        self.exec_as("test", cmd)
+    }
+
+    /// As root: OpenSSH makes its processes non-dumpable, so only root reads their `/proc/<pid>/fd`.
+    pub fn exec_root(&self, cmd: &str) -> String {
+        self.exec_as("root", cmd)
+    }
+
+    fn exec_as(&self, user: &str, cmd: &str) -> String {
         docker(&[
             "exec",
             "-u",
-            "test",
+            user,
             "-w",
             "/home/test",
             &self.container,
@@ -167,6 +178,15 @@ impl TestServer {
 
     pub fn unpause(&self) {
         docker(&["unpause", &self.container]).unwrap();
+    }
+
+    /// Unpauses the container from another thread after `delay`, without blocking the runtime.
+    pub fn unpause_after(&self, delay: Duration) -> std::thread::JoinHandle<()> {
+        let id = self.container.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            docker(&["unpause", &id]).unwrap();
+        })
     }
 
     pub fn restart(&self) {
@@ -187,9 +207,18 @@ impl Drop for TestServer {
 
 /// Password-authenticated `Session` on `server`, with a reconnector that always fails.
 pub async fn open_session(server: &TestServer) -> Arc<Session> {
+    open_session_with(server, TransportConfig::default(), SessionConfig::default()).await
+}
+
+pub async fn open_session_with(
+    server: &TestServer,
+    transport: TransportConfig,
+    cfg: SessionConfig,
+) -> Arc<Session> {
     let dir = tempfile::TempDir::new().unwrap();
     let opts = ConnectOptions {
         known_hosts: dir.path().join("known_hosts"),
+        transport,
         ..ConnectOptions::default_paths()
     };
     let prompter = AutoPrompter::new(true, None);
@@ -203,7 +232,7 @@ pub async fn open_session(server: &TestServer) -> Arc<Session> {
     .unwrap();
     Session::open(
         handle,
-        SessionConfig::default(),
+        cfg,
         Box::new(|| Box::pin(async { Err(Error::SessionLost) })),
     )
     .await

@@ -23,6 +23,8 @@ pub struct Extensions {
     pub statvfs: bool,
     pub read_len: u32,
     pub write_len: u32,
+    /// `limits@openssh.com` max packet length, framing included.
+    pub packet_len: Option<u64>,
 }
 
 pub struct SftpChannels {
@@ -32,9 +34,13 @@ pub struct SftpChannels {
 }
 
 impl SftpChannels {
-    /// Data channel for an inode, so one file's I/O stays ordered on one channel.
+    /// Index of the data channel for an inode, so one file's I/O stays ordered on one channel.
+    pub fn chan_for(&self, ino: u64) -> usize {
+        (ino % self.data.len() as u64) as usize
+    }
+
     pub fn data_for(&self, ino: u64) -> &RawSftpSession {
-        &self.data[(ino % self.data.len() as u64) as usize]
+        &self.data[self.chan_for(ino)]
     }
 
     async fn open(handle: &SshHandle, cfg: &SessionConfig) -> Result<Self> {
@@ -44,7 +50,8 @@ impl SftpChannels {
             data.push(open_channel(handle, cfg).await?.0);
         }
         let has = |name| version.extensions.contains_key(name);
-        let (mut read_len, mut write_len) = (DEFAULT_IO_CHUNK, DEFAULT_IO_CHUNK);
+        let (mut read_len, mut write_len, mut packet_len) =
+            (DEFAULT_IO_CHUNK, DEFAULT_IO_CHUNK, None);
         if has(extensions::LIMITS) {
             let l = meta.limits().await?;
             let clamp = |v: u64| {
@@ -57,6 +64,7 @@ impl SftpChannels {
             read_len = clamp(l.max_read_len).min(MAX_READ_LEN);
             write_len = clamp(l.max_write_len);
             let limits = Limits::from(l);
+            packet_len = limits.packet_len;
             for s in std::iter::once(&mut meta).chain(data.iter_mut()) {
                 s.set_limits(limits);
             }
@@ -67,6 +75,7 @@ impl SftpChannels {
             statvfs: has(extensions::STATVFS),
             read_len,
             write_len,
+            packet_len,
         };
         Ok(Self { meta, data, ext })
     }

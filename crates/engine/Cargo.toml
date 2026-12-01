@@ -15,6 +15,8 @@ ssh2-config = "0.9"
 # ring instead of the default aws-lc-rs: no cmake/nasm needed on the Windows runner.
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa", "flate2"] }
 tokio = { version = "1", features = ["full"] }
+futures = { version = "0.3", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile = "3"
+sha2 = "0.11"

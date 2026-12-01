@@ -514,10 +514,12 @@ dependencies = [
 name = "engine"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "russh",
  "russh-sftp",
  "serde",
  "serde_json",
+ "sha2",
  "ssh2-config",
  "tempfile",
  "thiserror",

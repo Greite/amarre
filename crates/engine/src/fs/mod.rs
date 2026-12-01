@@ -4,6 +4,7 @@ pub mod attr;
 pub mod cache;
 pub mod handles;
 pub mod inodes;
+mod io;
 pub mod readahead;
 
 use std::collections::HashMap;
@@ -13,14 +14,17 @@ use std::time::Instant;
 
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
+use tokio::sync::broadcast;
 
 use attr::sftp_time;
 pub use attr::{Attr, DirEntry, FileKind, Listing, SetAttr, StatFs};
 use cache::TtlCache;
+use handles::{HandleCache, OpenHandle};
 use inodes::{Ino, InodeTable};
+use io::ReadBuffers;
 
-use crate::config::CACHE_TTL;
-use crate::error::{Error, Result};
+use crate::config::{CACHE_TTL, HANDLE_CACHE_CAP, HANDLE_IDLE, WRITE_ERROR_BACKLOG};
+use crate::error::{Error, ErrorKind, Result};
 use crate::ssh::{Extensions, Session};
 
 struct State {
@@ -32,6 +36,11 @@ struct State {
     /// Bumped by every invalidation: a fetch that started before a bump does not cache
     /// its result, which a concurrent mutation may have made stale.
     epoch: u64,
+    handles: HandleCache,
+    /// Out of the cache (evicted, replaced, or of a removed file): closed by the sweeper once
+    /// no caller holds them.
+    released: Vec<Arc<OpenHandle>>,
+    buffers: ReadBuffers,
 }
 
 pub struct RemoteFs {
@@ -41,6 +50,7 @@ pub struct RemoteFs {
     follow_symlinks: bool,
     ext: Extensions,
     requests: AtomicU64,
+    write_errors: broadcast::Sender<(Vec<u8>, ErrorKind)>,
     // Sync lock: never held across an `.await`.
     state: Mutex<State>,
 }
@@ -74,22 +84,29 @@ fn is_eof(e: &SftpError) -> bool {
 }
 
 impl RemoteFs {
+    /// Spawns the handle sweeper: call inside a Tokio runtime.
     pub fn new(session: Arc<Session>, root: Vec<u8>, follow_symlinks: bool) -> Arc<RemoteFs> {
         let ext = session.extensions();
-        Arc::new(RemoteFs {
+        let fs = Arc::new(RemoteFs {
             session,
             root,
             follow_symlinks,
             ext,
             requests: AtomicU64::new(0),
+            write_errors: broadcast::channel(WRITE_ERROR_BACKLOG).0,
             state: Mutex::new(State {
                 inodes: InodeTable::new(),
                 attrs: TtlCache::new(CACHE_TTL),
                 listings: TtlCache::new(CACHE_TTL),
                 negative: TtlCache::new(CACHE_TTL),
                 epoch: 0,
+                handles: HandleCache::new(HANDLE_CACHE_CAP, HANDLE_IDLE),
+                released: Vec::new(),
+                buffers: ReadBuffers::default(),
             }),
-        })
+        });
+        tokio::spawn(io::sweep(Arc::downgrade(&fs)));
+        fs
     }
 
     /// SFTP requests sent so far.
@@ -200,6 +217,7 @@ impl RemoteFs {
         if let Some(ino) = st.inodes.get(rel) {
             st.attrs.remove(&ino);
             st.listings.remove(&ino);
+            st.buffers.remove(ino);
         }
         if let Some(parent) = st.inodes.get(parent_of(rel)) {
             st.listings.remove(&parent);
@@ -461,6 +479,10 @@ impl RemoteFs {
         let mut st = self.state();
         Self::invalidate(&mut st, rel);
         if matches!(r, Ok(()) | Err(Error::NotFound)) {
+            if let Some(ino) = st.inodes.get(rel) {
+                let gone = st.handles.take(ino);
+                st.released.extend(gone);
+            }
             st.inodes.forget(rel);
         }
         r
@@ -518,6 +540,13 @@ impl RemoteFs {
         Self::mutated(&mut st, &to, r.is_ok());
         Self::invalidate(&mut st, &from);
         if r.is_ok() {
+            // The overwritten target's handles: its ino goes with `InodeTable::rename`.
+            if from != to
+                && let Some(target) = st.inodes.get(&to)
+            {
+                let gone = st.handles.take(target);
+                st.released.extend(gone);
+            }
             st.inodes.rename(&from, &to);
         }
         drop(st);

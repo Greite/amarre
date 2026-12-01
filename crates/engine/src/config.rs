@@ -15,9 +15,15 @@ pub const CACHE_TTL: Duration = Duration::from_secs(5);
 pub const HANDLE_CACHE_CAP: usize = 256;
 /// Idle time after which a cached handle is closed.
 pub const HANDLE_IDLE: Duration = Duration::from_secs(5);
+/// Period of the task closing idle and released handles.
+pub const HANDLE_SWEEP: Duration = Duration::from_secs(1);
 /// Read-ahead window bounds.
 pub const READAHEAD_MIN: u32 = 128 * 1024;
 pub const READAHEAD_MAX: u32 = 8 * 1024 * 1024;
+/// Inodes keeping a read-ahead buffer (LRU).
+pub const READAHEAD_BUFFERS: usize = 16;
+/// Write errors kept for a slow `RemoteFs::on_write_error` subscriber.
+pub const WRITE_ERROR_BACKLOG: usize = 64;
 /// SFTP request size when the server does not announce `limits@openssh.com`.
 pub const DEFAULT_IO_CHUNK: u32 = 32 * 1024;
 

@@ -1,0 +1,415 @@
+//! File I/O: cached handles, parallel reads with read-ahead, acknowledged writes, fsync.
+
+use std::collections::VecDeque;
+use std::ops::Range;
+use std::sync::{Arc, Weak};
+use std::time::{Instant, SystemTime};
+
+use futures::FutureExt;
+use futures::future::{Shared, join_all, try_join_all};
+use russh_sftp::protocol::{FileAttributes, OpenFlags};
+use tokio::sync::{broadcast, oneshot};
+
+use super::handles::{OpenHandle, OpenMode};
+use super::inodes::Ino;
+use super::readahead::ReadAhead;
+use super::{Attr, RemoteFs, is_eof, parent_of};
+use crate::config::{HANDLE_SWEEP, READAHEAD_BUFFERS};
+use crate::error::{Error, ErrorKind, Result};
+use crate::ssh::SftpChannels;
+
+/// SSH_FXP_WRITE bytes around the data and the handle: length 4 + type 1 + id 4
+/// + handle length 4 + offset 8 + data length 4.
+const WRITE_FRAMING: u64 = 25;
+
+/// One inode's read-ahead: its sequential-read detector, then one contiguous buffer
+/// (`chunks` cover `start..end`) followed by at most one fetch in flight (`end..stop`).
+#[derive(Default)]
+pub(super) struct Prefetch {
+    ra: ReadAhead,
+    start: u64,
+    end: u64,
+    chunks: VecDeque<Vec<u8>>,
+    /// The file ended at `end` when it was fetched.
+    eof: bool,
+    inflight: Option<InFlight>,
+}
+
+struct InFlight {
+    id: u64,
+    stop: u64,
+    /// Resolves when the fetch is over, whatever its outcome.
+    done: Shared<oneshot::Receiver<()>>,
+}
+
+impl Prefetch {
+    /// Appends the buffered bytes of `pos..end` to `out`; returns the position reached.
+    fn copy(&self, mut pos: u64, end: u64, out: &mut Vec<u8>) -> u64 {
+        let mut at = self.start;
+        for c in &self.chunks {
+            let next = at + c.len() as u64;
+            if at <= pos && pos < next && pos < end {
+                let stop = end.min(next);
+                out.extend_from_slice(&c[(pos - at) as usize..(stop - at) as usize]);
+                pos = stop;
+            }
+            at = next;
+        }
+        pos
+    }
+
+    /// The fetch in flight that will hold byte `pos`.
+    fn pending(&self, pos: u64) -> Option<Shared<oneshot::Receiver<()>>> {
+        let f = self.inflight.as_ref()?;
+        (self.end <= pos && pos < f.stop).then(|| f.done.clone())
+    }
+
+    /// Empties the buffer, now starting at `at`; a fetch in flight is forgotten.
+    fn reset(&mut self, at: u64) {
+        (self.start, self.end, self.eof, self.inflight) = (at, at, false, None);
+        self.chunks.clear();
+    }
+
+    /// After a sequential read at `offset`, ReadAhead `want`s a range starting at the read's
+    /// end. Keeps the buffer if it reaches that start, drops the chunks before `offset`, and
+    /// returns the part to fetch beyond what is buffered or in flight: one fetch at a time, in
+    /// whole `step`s (SFTP reads) unless it ends the file. At the cap each sequential read adds
+    /// only its length to the tail: small reads are batched until the tail is worth a `step`.
+    fn plan(&mut self, offset: u64, want: Range<u64>, step: u64, size: u64) -> Option<Range<u64>> {
+        let covered = self.inflight.as_ref().map_or(self.end, |f| f.stop);
+        if want.start < self.start || want.start > covered {
+            self.reset(want.start);
+        }
+        while let Some(c) = self.chunks.front()
+            && self.start + c.len() as u64 <= offset
+        {
+            self.start += c.len() as u64;
+            self.chunks.pop_front();
+        }
+        if self.eof || self.inflight.is_some() || want.end <= self.end {
+            return None;
+        }
+        let stop = if want.end >= size {
+            want.end
+        } else {
+            self.end + (want.end - self.end) / step * step
+        };
+        (stop > self.end).then_some(self.end..stop)
+    }
+}
+
+/// Read-ahead state of the inodes read last, most recent last.
+// ponytail: bounded by buffer count, not bytes (READAHEAD_BUFFERS × about READAHEAD_MAX, 128 MiB
+// at worst); bound it by bytes if the worker's memory matters.
+#[derive(Default)]
+pub(super) struct ReadBuffers {
+    lru: Vec<(Ino, Prefetch)>,
+    fetches: u64,
+}
+
+impl ReadBuffers {
+    fn touch(&mut self, ino: Ino) -> &mut Prefetch {
+        let entry = match self.lru.iter().position(|(i, _)| *i == ino) {
+            Some(k) => self.lru.remove(k),
+            None => {
+                if self.lru.len() >= READAHEAD_BUFFERS {
+                    self.lru.remove(0);
+                }
+                (ino, Prefetch::default())
+            }
+        };
+        self.lru.push(entry);
+        &mut self.lru.last_mut().unwrap().1
+    }
+
+    fn get(&mut self, ino: Ino) -> Option<&mut Prefetch> {
+        self.lru.iter_mut().find(|(i, _)| *i == ino).map(|(_, b)| b)
+    }
+
+    pub(super) fn remove(&mut self, ino: Ino) {
+        self.lru.retain(|(i, _)| *i != ino);
+    }
+}
+
+/// Every `HANDLE_SWEEP`, closes the idle cached handles and the released ones nobody holds any
+/// more. Ends with the `RemoteFs`.
+pub(super) async fn sweep(fs: Weak<RemoteFs>) {
+    let mut tick = tokio::time::interval(HANDLE_SWEEP);
+    loop {
+        tick.tick().await;
+        let Some(fs) = fs.upgrade() else { return };
+        fs.close_idle().await;
+    }
+}
+
+impl RemoteFs {
+    /// Up to `len` bytes at `offset`; a short read comes with `eof = true`.
+    pub async fn read(
+        self: &Arc<Self>,
+        ino: Ino,
+        offset: u64,
+        len: u32,
+    ) -> Result<(Vec<u8>, bool)> {
+        let end = offset.saturating_add(len.into());
+        let mut out = Vec::new();
+        let mut pos = offset;
+        // Buffered bytes first, waiting (once) for the fetch in flight that holds the next one.
+        let mut waited = false;
+        loop {
+            let pending = {
+                let mut st = self.state();
+                let b = st.buffers.touch(ino);
+                pos = b.copy(pos, end, &mut out);
+                if pos == end || waited {
+                    None
+                } else {
+                    b.pending(pos)
+                }
+            };
+            let Some(done) = pending else { break };
+            let _ = done.await;
+            waited = true;
+        }
+        let mut eof = false;
+        if pos < end {
+            let (data, e) = self.read_at(ino, pos..end).await?;
+            if out.is_empty() {
+                out = data;
+            } else {
+                out.extend_from_slice(&data);
+            }
+            eof = e;
+        }
+        self.read_ahead(ino, offset, len, eof);
+        Ok((out, eof))
+    }
+
+    /// Feeds the read to the inode's ReadAhead and starts the fetch it calls for.
+    fn read_ahead(self: &Arc<Self>, ino: Ino, offset: u64, len: u32, eof: bool) {
+        let step = u64::from(self.session.extensions().read_len);
+        let mut st = self.state();
+        let size = st
+            .attrs
+            .get(&ino, Instant::now())
+            .map_or(u64::MAX, |a| a.size);
+        st.buffers.fetches += 1;
+        let id = st.buffers.fetches;
+        let b = st.buffers.touch(ino);
+        let range = match b.ra.on_read(offset, len, size) {
+            Some(want) if !eof => b.plan(offset, want, step, size),
+            // A random read or the end of the file: nothing worth keeping.
+            _ => {
+                b.reset(0);
+                None
+            }
+        };
+        let Some(range) = range else { return };
+        let (tx, rx) = oneshot::channel();
+        b.inflight = Some(InFlight {
+            id,
+            stop: range.end,
+            done: rx.shared(),
+        });
+        drop(st);
+        let fs = self.clone();
+        tokio::spawn(async move {
+            let r = fs.read_at(ino, range).await;
+            let mut st = fs.state();
+            if let Some(b) = st.buffers.get(ino)
+                && b.inflight.as_ref().is_some_and(|f| f.id == id)
+            {
+                b.inflight = None;
+                // A failed fetch leaves the bytes to the reads, which report the error.
+                if let Ok((data, eof)) = r {
+                    b.end += data.len() as u64;
+                    b.chunks.push_back(data);
+                    b.eof = eof;
+                }
+            }
+            drop(st);
+            drop(tx);
+        });
+    }
+
+    async fn read_at(&self, ino: Ino, r: Range<u64>) -> Result<(Vec<u8>, bool)> {
+        let ch = self.session.channels().await?;
+        let h = self.handle(&ch, ino, OpenMode::Read).await?;
+        self.read_range(&ch, &h, r).await
+    }
+
+    /// Reads `r` with `read_len` requests sent together; `true` when the file ends first.
+    async fn read_range(
+        &self,
+        ch: &SftpChannels,
+        h: &OpenHandle,
+        r: Range<u64>,
+    ) -> Result<(Vec<u8>, bool)> {
+        let sftp = &ch.data[h.chan];
+        let step = u64::from(ch.ext.read_len);
+        let mut out = Vec::new();
+        let mut pos = r.start;
+        while pos < r.end {
+            let reads = (pos..r.end).step_by(step as usize).map(|o| {
+                let len = step.min(r.end - o) as u32;
+                self.tick();
+                async move {
+                    match sftp.read(h.handle.clone(), o, len).await {
+                        Ok(d) => Ok((!d.data.is_empty()).then_some(d.data)),
+                        Err(e) if is_eof(&e) => Ok(None),
+                        Err(e) => Err(Error::from(e)),
+                    }
+                }
+            });
+            let parts = try_join_all(reads).await?;
+            out.reserve(parts.iter().flatten().map(Vec::len).sum());
+            let mut parts = parts.into_iter().peekable();
+            while let Some(part) = parts.next() {
+                let Some(data) = part else {
+                    return Ok((out, true));
+                };
+                let short = (data.len() as u64) < step.min(r.end - pos);
+                pos += data.len() as u64;
+                out.extend_from_slice(&data);
+                if short {
+                    // The file ends here if the next request says so; else ask again from `pos`.
+                    if matches!(parts.peek(), Some(None)) {
+                        return Ok((out, true));
+                    }
+                    break;
+                }
+            }
+        }
+        Ok((out, false))
+    }
+
+    /// Writes `data` at `offset` and returns once the server acknowledged every request.
+    /// A failure is also published on `on_write_error`.
+    pub async fn write(&self, ino: Ino, offset: u64, data: &[u8]) -> Result<Attr> {
+        let rel = self.path_of(ino)?;
+        if let Err(e) = self.write_acked(ino, offset, data).await {
+            // Without a subscriber there is nobody to tell.
+            let _ = self.write_errors.send((rel.to_vec(), e.kind()));
+            return Err(e);
+        }
+        let end = offset.saturating_add(data.len() as u64);
+        let cached = {
+            let mut st = self.state();
+            st.buffers.remove(ino);
+            // The parent listing goes directly, without an epoch bump: a write adds or removes
+            // no entry, and a bump per write would stop listings being cached during a copy.
+            // A fetch racing the write may re-cache the old size: the next write's `max`
+            // corrects it, the TTL bounds it.
+            if let Some(parent) = st.inodes.get(parent_of(&rel)) {
+                st.listings.remove(&parent);
+            }
+            let now = Instant::now();
+            let attr = st.attrs.get(&ino, now).map(|mut a| {
+                a.size = a.size.max(end);
+                a.mtime = SystemTime::now();
+                a
+            });
+            if let Some(a) = attr {
+                st.attrs.insert(ino, a, now);
+            }
+            attr
+        };
+        match cached {
+            Some(a) => Ok(a),
+            None => self.getattr(ino).await,
+        }
+    }
+
+    async fn write_acked(&self, ino: Ino, offset: u64, data: &[u8]) -> Result<()> {
+        let ch = self.session.channels().await?;
+        let h = self.handle(&ch, ino, OpenMode::Write).await?;
+        let sftp = &ch.data[h.chan];
+        let handle: &[u8] = h.handle.as_ref();
+        // russh-sftp refuses a packet over the server's limit, framing and handle included.
+        let room = ch.ext.packet_len.map_or(u64::MAX, |p| {
+            p.saturating_sub(WRITE_FRAMING + handle.len() as u64)
+        });
+        let step = u64::from(ch.ext.write_len).min(room).max(1) as usize;
+        let acks = data
+            .chunks(step)
+            .enumerate()
+            .map(|(i, c)| {
+                self.tick();
+                sftp.write_nowait(handle, offset + (i * step) as u64, c)
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        try_join_all(acks).await?;
+        Ok(())
+    }
+
+    /// `fsync@openssh.com` on the inode's write handle; `Unsupported` without the extension,
+    /// never a success without a real fsync.
+    pub async fn fsync(&self, ino: Ino) -> Result<()> {
+        if !self.session.extensions().fsync {
+            return Err(Error::Unsupported);
+        }
+        let ch = self.session.channels().await?;
+        let h = self.handle(&ch, ino, OpenMode::Write).await?;
+        self.tick();
+        ch.data[h.chan].fsync(h.handle.clone()).await?;
+        Ok(())
+    }
+
+    /// Failed writes: path relative to the root, and why.
+    pub fn on_write_error(&self) -> broadcast::Receiver<(Vec<u8>, ErrorKind)> {
+        self.write_errors.subscribe()
+    }
+
+    /// Cached handle of `ino` in `mode`, else opened on the inode's data channel and cached.
+    async fn handle(&self, ch: &SftpChannels, ino: Ino, mode: OpenMode) -> Result<Arc<OpenHandle>> {
+        if let Some(h) = self.state().handles.get(ino, mode, Instant::now()) {
+            return Ok(h);
+        }
+        let remote = self.remote(&self.path_of(ino)?);
+        let chan = ch.chan_for(ino);
+        let flags = match mode {
+            OpenMode::Read => OpenFlags::READ,
+            OpenMode::Write => OpenFlags::WRITE,
+        };
+        self.tick();
+        let handle = ch.data[chan]
+            .open(remote, flags, FileAttributes::empty())
+            .await?
+            .handle;
+        let h = Arc::new(OpenHandle { chan, handle });
+        let mut st = self.state();
+        let now = Instant::now();
+        // A concurrent caller cached one meanwhile: use it and release ours. Replacing it
+        // would close a handle that caller may be using.
+        if let Some(cached) = st.handles.get(ino, mode, now) {
+            st.released.push(h);
+            return Ok(cached);
+        }
+        let evicted = st.handles.insert(ino, mode, h.clone(), now);
+        st.released.extend(evicted);
+        Ok(h)
+    }
+
+    async fn close_idle(&self) {
+        let idle: Vec<_> = {
+            let mut st = self.state();
+            let expired = st.handles.expire(Instant::now());
+            st.released.extend(expired);
+            st.released
+                .extract_if(.., |h| Arc::strong_count(h) == 1)
+                .collect()
+        };
+        if idle.is_empty() {
+            return;
+        }
+        // Without a session the handles are gone with it.
+        let Ok(ch) = self.session.channels().await else {
+            return;
+        };
+        // Best effort: a failed close leaves nothing to retry.
+        join_all(idle.iter().map(|h| {
+            self.tick();
+            ch.data[h.chan].close(h.handle.clone())
+        }))
+        .await;
+    }
+}
