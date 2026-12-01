@@ -8,3 +8,39 @@ pub const KEEPALIVE: Duration = Duration::from_secs(15);
 pub const KEEPALIVE_MAX: usize = 3;
 /// SSH channel window.
 pub const WINDOW_SIZE: u32 = 16 * 1024 * 1024;
+
+/// TTL of the attribute, listing and negative caches.
+pub const CACHE_TTL: Duration = Duration::from_secs(5);
+/// Open handle cache size.
+pub const HANDLE_CACHE_CAP: usize = 256;
+/// Idle time after which a cached handle is closed.
+pub const HANDLE_IDLE: Duration = Duration::from_secs(5);
+/// Read-ahead window bounds.
+pub const READAHEAD_MIN: u32 = 128 * 1024;
+pub const READAHEAD_MAX: u32 = 8 * 1024 * 1024;
+/// SFTP request size when the server does not announce `limits@openssh.com`.
+pub const DEFAULT_IO_CHUNK: u32 = 32 * 1024;
+
+/// SFTP session settings.
+#[derive(Clone, Copy, Debug)]
+pub struct SessionConfig {
+    pub data_channels: usize,
+    pub request_timeout: Duration,
+    pub reconnect_window: Duration,
+    pub max_attempts: u32,
+    pub backoff_base: Duration,
+    pub backoff_max: Duration,
+}
+
+impl Default for SessionConfig {
+    fn default() -> Self {
+        Self {
+            data_channels: 3,
+            request_timeout: Duration::from_secs(30),
+            reconnect_window: Duration::from_secs(30),
+            max_attempts: 5,
+            backoff_base: Duration::from_secs(1),
+            backoff_max: Duration::from_secs(16),
+        }
+    }
+}

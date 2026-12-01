@@ -7,3 +7,7 @@ pub use connect::{
     ClientHandler, ConnectOptions, Credentials, SshHandle, TransportConfig, connect, reconnect,
 };
 pub use prompt::{Prompter, SecretKind};
+mod session;
+
+pub use crate::config::SessionConfig;
+pub use session::{BoxFuture, Extensions, Reconnector, Session, SftpChannels};
