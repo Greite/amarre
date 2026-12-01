@@ -17,6 +17,10 @@ russh = { version = "0.65", default-features = false, features = ["ring", "rsa",
 tokio = { version = "1", features = ["full"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
 
+[target.'cfg(unix)'.dependencies]
+nfs3_server = "0.11.1"
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3"
 sha2 = "0.11"

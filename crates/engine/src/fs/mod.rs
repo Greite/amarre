@@ -262,6 +262,12 @@ impl RemoteFs {
         Ok(attr)
     }
 
+    /// Ino of `ino`'s parent directory; the root is its own parent.
+    pub fn parent(&self, ino: Ino) -> Result<Ino> {
+        let rel = self.path_of(ino)?;
+        Ok(self.state().inodes.ino(parent_of(&rel)))
+    }
+
     pub async fn getattr(&self, ino: Ino) -> Result<Attr> {
         if let Some(a) = self.state().attrs.get(&ino, Instant::now()) {
             return Ok(a);
