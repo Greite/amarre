@@ -168,12 +168,12 @@ Règle : **aucune écriture n'est déclarée réussie avant que le serveur l'ait
 - Le client NFS de macOS rapporte les erreurs d'écritures asynchrones à `close()`/`fsync()` [INFERENCE : vérifié par le test de panne du §9].
 - Le serveur écoute sur `127.0.0.1:0` : un port aléatoire par worker.
 - Montage :
-  `mount_nfs -o vers=3,tcp,port=P,mountport=P,nolocks,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/<export> <point>`, où `<export>` = les 8 premiers caractères de l'id du profil. Les options de verrou (`nolocks,locallocks` ou `locallocks` seul) sont celles qui permettent un `flock` exclusif au spike du jalon 1 ; cette ligne suit son résultat.
+  `mount_nfs -o vers=3,tcp,port=P,mountport=P,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/<export> <point>`, où `<export>` = les 8 premiers caractères de l'id du profil.
   - `timeo=400,retrans=2` (40 s par tentative) : le timeout noyau doit rester au-dessus de la fenêtre d'attente de reconnexion de `RemoteFs` (30 s), sinon le noyau renvoie une erreur avant la fin de la reconnexion.
-  - `locallocks` : verrous locaux, suffisants pour un client unique (SQLite, IDE).
+  - `locallocks` : verrous locaux, suffisants pour un client unique (SQLite, IDE). Utilisé seul : le spike du jalon 1 a montré que toute autre option de verrou ajoutée fait échouer `flock`/`lockf` en `ENOTSUP`.
   - `soft` : une opération échoue après le timeout au lieu de bloquer le Finder.
   - TTL noyau alignés sur ceux de `RemoteFs`.
-- Point de montage par défaut : `~/Mounts/<profil>`, modifiable.
+- Point de montage par défaut : `~/Mounts/<profil>`, modifiable. Il est créé s'il manque (`mount_nfs` exige un dossier existant) ; la table des montages porte le chemin canonicalisé, et les vérifications comparent des chemins canonicalisés.
 - Démontage : `umount <point>`. Si des fichiers sont ouverts, l'UI propose de forcer (`diskutil unmount force`).
 - **Risque principal** : monter sans root. Validé au jalon 1. Plan B : `NetFS.framework` (`NetFSMountURLSync`, via `objc2`), la voie suivie par FUSE-T.
 
@@ -394,3 +394,4 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
 - Adaptateur FSKit natif sur macOS 26+, branché sur le même `RemoteFs`.
 - Linux (FUSE via `fuser`), quand GPUI Linux sera ciblé.
 - Fonctionnalités écartées de la v1 (§1, hors périmètre), à reprendre selon les retours.
+- Fichiers AppleDouble `._*` et `.DS_Store` écrits par macOS sur le distant via NFS : option de masquage (à la `noappledouble` de macFUSE) à trancher au plan 2 ; le plan 1 les laisse passer.

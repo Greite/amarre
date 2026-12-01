@@ -25,7 +25,7 @@
   - keepalive **15 s**, coupure après **3** réponses manquées (`TransportConfig`, Task 8) ;
   - reconnexion : attente des opérations jusqu'à **30 s**, **5** tentatives au maximum.
 - Valeurs propres au plan, dans `engine::config` (Task 9) : délai d'une requête SFTP `request_timeout = 30 s`, backoff de reconnexion `backoff_base = 1 s` doublé à chaque tentative, plafonné à `backoff_max = 16 s`.
-- macOS : `mount_nfs -o vers=3,tcp,port=P,mountport=P,nolocks,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/<export> <point>`, avec `<export>` = les 8 premiers caractères de l'id du profil. Les options de verrou sont celles retenues par le spike de la Task 2 (`nolocks,locallocks` ou `locallocks` seul) ; la chaîne ci-dessus est la candidate de départ. Point de montage par défaut `~/Mounts/<nom du profil>`.
+- macOS : `mount_nfs -o vers=3,tcp,port=P,mountport=P,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/<export> <point>`, avec `<export>` = les 8 premiers caractères de l'id du profil. Options de verrou décidées par le spike de la Task 2 (`docs/spikes.md`, « Montage NFS macOS ») : `locallocks` seul, la seule variante où `flock`/`lockf` ne finit pas en `ENOTSUP`. Point de montage par défaut `~/Mounts/<nom du profil>`.
 - Windows : `file_info_timeout = 5000` ms, `case_sensitive_search = true`, `flush_and_purge_on_cleanup = true`. Lettre par défaut : la première libre en descendant depuis `Z:`.
 - Écritures (spec §3 et §4) : un appel d'écriture ne répond qu'après **tous** les acquittements SFTP. Un `WRITE` NFS demandé en `DATA_SYNC`/`FILE_SYNC`, `COMMIT` et le `flush` WinFsp passent par `fsync@openssh.com`. On ne répond jamais un niveau de stabilité inférieur à celui demandé (RFC 1813 §3.3.7) : si le `fsync` échoue, l'opération échoue. Serveur qui n'annonce pas `fsync@openssh.com` → **montage en lecture seule**.
 - Les secrets ne passent que par stdin. Tout type qui en porte un a un `Debug` qui affiche `***`.
@@ -35,6 +35,7 @@
 - Les listes **Files** omettent les retouches de routine : `lib.rs`, `Cargo.toml`, `ci.yml`, `tests/support/mod.rs`, `docs/spikes.md` ; les implémenteurs peuvent les modifier.
 - Vérifier = `cargo test -p engine --lib <module>` pour les tests unitaires, `cargo test -p engine --test <fichier>` pour les fichiers d'intégration. `-- --include-ignored` seulement pour les tests qui demandent `AMARRE_TEST_SSH` (Tasks 19 et 21), jamais pour un `#[ignore = "Task 15"]`.
 - Étapes qu'un agent ne peut pas observer (fenêtre et tray de la Task 4, échec visible seulement sur le runner Windows à la Task 19) : l'implémenteur les rapporte « non vérifié par l'implémenteur », et le contrôleur vérifie (capture d'écran, log CI).
+- Dans le shell des agents, `perl` est un builtin dont `flock` et `alarm` sont factices : appeler `/usr/bin/perl` explicitement.
 
 ## Review Focus
 
@@ -130,7 +131,7 @@ Attendu, pour chaque jeu d'options : `hello`, puis `b.txt` présent dans `/tmp/n
 
 - [ ] **Step 4 : consigner**
 
-Dans `docs/spikes.md`, noter la commande ou l'API qui marche, le message d'erreur exact de chaque échec, la version de macOS, et le jeu d'options de verrou retenu : celui dont le `flock` exclusif réussit (si les deux réussissent, garder `nolocks,locallocks`).
+Dans `docs/spikes.md`, noter la commande ou l'API qui marche, le message d'erreur exact de chaque échec, la version de macOS, et le jeu d'options de verrou retenu : celui dont le `flock` exclusif réussit (si les deux réussissent, garder `nolocks,locallocks`). Résultat : `locallocks` seul (`nolocks` fait échouer tout verrou en `ENOTSUP`).
 **Porte :** si ni `mount_nfs` ni NetFS ne montent sans root, s'arrêter et revenir à la spec avec l'utilisateur. Sinon, la Task 18 utilise la voie et les options de verrou retenues, et la chaîne d'options de la spec (§4) est alignée dessus.
 
 - [ ] **Step 5 : commit**
@@ -863,23 +864,24 @@ Un helper `wire(&TestServer) -> Nfs3Connection` enchaîne `RemoteFs`, `NfsAdapte
 
 **Files:**
 - Create: `crates/engine/src/mount/mod.rs`, `crates/engine/src/mount/macos.rs` (`#[cfg(target_os = "macos")]` pour les fonctions qui lancent des commandes ; parseurs purs testés partout)
+- Create: `crates/engine/tests/macos_mount.rs` (`#![cfg(target_os = "macos")]` ; `nfs3_server` en dev-dependency avec la feature `memfs`)
 
 **Interfaces:**
-- Consumes : la voie de montage et les options de verrou retenues à la Task 2. Si c'est NetFS, `mount_nfs_args` devient `netfs_url(port, export) -> String` et les tests changent en conséquence.
+- Consumes : la voie de montage et les options de verrou retenues à la Task 2 (`mount_nfs`, `locallocks` seul).
 - Produces :
   - `pub fn mount_nfs_args(port: u16, export: &str, target: &Path, read_only: bool) -> Vec<OsString>` : `read_only` ajoute `,rdonly` à la fin des options ;
   - `pub fn parse_mount_table(out: &str) -> Vec<MountEntry>`, avec `pub struct MountEntry { pub source: String, pub target: PathBuf, pub fstype: String }` ;
   - `pub fn read_mount_table() -> Result<Vec<MountEntry>>` : lance `/sbin/mount` et passe sa sortie à `parse_mount_table` (utilisé par `cleanup_orphan` et le worker, Task 20) ;
-  - `pub fn preflight(target: &Path, table: &[MountEntry]) -> Result<()>` : crée le dossier s'il manque ; `MountPointBusy` s'il est déjà monté ou non vide ;
+  - `pub fn preflight(target: &Path, table: &[MountEntry]) -> Result<()>` : crée le dossier avec `create_dir_all` s'il manque (sinon `mount_nfs` échoue en `realpath …: No such file or directory`, code 2), puis le canonicalise ; `MountPointBusy` s'il est déjà monté (comparaison avec les cibles de la table, qui sont des chemins canonicalisés) ou non vide ;
   - `pub async fn mount(port, export, target, read_only: bool) -> Result<()>` ;
   - `pub async fn unmount(target, force: bool) -> Result<()>` : `umount`, ou `diskutil unmount force` si `force` ;
-  - `pub async fn cleanup_orphan(target: &Path) -> Result<bool>` : force le démontage si `target` apparaît dans la table avec une source `localhost:/…` en `nfs`.
+  - `pub async fn cleanup_orphan(target: &Path) -> Result<bool>` : force le démontage si `target` canonicalisé apparaît dans la table avec une source `localhost:/…` en `nfs`.
 
 - [ ] **Step 1 : tests**
 
 ```rust
 #[test] fn mount_args_are_exact() {
-    let opts = "vers=3,tcp,port=4242,mountport=4242,nolocks,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5";
+    let opts = "vers=3,tcp,port=4242,mountport=4242,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5";
     assert_eq!(mount_nfs_args(4242, "abc", Path::new("/Users/u/Mounts/web"), false),
       ["-o", opts, "localhost:/abc", "/Users/u/Mounts/web"].map(OsString::from));
     assert_eq!(mount_nfs_args(4242, "abc", Path::new("/Users/u/Mounts/web"), true)[1], OsString::from(format!("{opts},rdonly")));
@@ -893,10 +895,23 @@ Un helper `wire(&TestServer) -> Nfs3Connection` enchaîne `RemoteFs`, `NfsAdapte
 #[test] fn preflight_rejects_non_empty_and_mounted() { /* dossier temporaire avec un fichier → MountPointBusy ; cible présente dans la table → MountPointBusy ; dossier absent → créé, Ok */ }
 ```
 
-Le chemin de montage peut contenir des espaces (« Mounts/My Server ») : le second cas de `parses_macos_mount_output` le couvre ; la ligne se découpe sur le premier ` on ` et le dernier ` (`. Dans `mount_args_are_exact`, `opts` reprend les options de verrou retenues à la Task 2 (`nolocks,locallocks` tant que le spike ne dit pas autre chose).
+`tests/macos_mount.rs`, contre un `nfs3_server::memfs::MemFs` servi sur `127.0.0.1:0` (pas de SSH, lancé par le job CI `macos`) :
 
-- [ ] **Step 2 : vérifier l'échec** (`cargo test -p engine --lib mount`), puis **Step 3 : implémenter** : `mount`, `unmount` et `cleanup_orphan` avec `tokio::process::Command` ; `read_mount_table`, synchrone, avec `std::process::Command`. Un code de sortie non nul donne `Error::Io(stderr)` ; `EBUSY` au démontage donne `MountPointBusy`.
-- [ ] **Step 4 : vérifier** — `cargo test -p engine --lib mount` → PASS.
+```rust
+#[tokio::test] async fn mount_table_holds_canonical_target() {
+    /* cible = dossier absent sous un chemin non canonique (TMPDIR, lien vers /private/var) ;
+       preflight la crée ; mount → Ok ; read_mount_table() contient target.canonicalize() ;
+       cleanup_orphan(chemin non canonique) == Ok(true) ; la table ne la contient plus */ }
+#[tokio::test] async fn open_file_makes_unmount_busy() {
+    /* mount ; ouvrir un fichier du montage et garder le File ; unmount(force=false) → Err(MountPointBusy) ;
+       drop(File) ; unmount(force=false) → Ok. Un cwd du processus dans le montage ne bloque pas umount
+       (spike de la Task 2) : le test n'utilise que le fichier ouvert */ }
+```
+
+Le chemin de montage peut contenir des espaces (« Mounts/My Server ») : le second cas de `parses_macos_mount_output` le couvre ; la ligne se découpe sur le premier ` on ` et le dernier ` (`.
+
+- [ ] **Step 2 : vérifier l'échec** (`cargo test -p engine --lib mount` et `cargo test -p engine --test macos_mount`), puis **Step 3 : implémenter** : `mount`, `unmount` et `cleanup_orphan` avec `tokio::process::Command` ; `read_mount_table`, synchrone, avec `std::process::Command`. Un code de sortie non nul donne `Error::Io(stderr)` ; `EBUSY` au démontage donne `MountPointBusy` (déclenché par un fichier ouvert, pas par un cwd ; non vérifié avant `open_file_makes_unmount_busy` : si `umount` ne renvoie pas `EBUSY`, le signaler au contrôleur).
+- [ ] **Step 4 : vérifier** — `cargo test -p engine --lib mount` et `cargo test -p engine --test macos_mount` (sur macOS) → PASS.
 - [ ] **Step 5 : commit** — `feat(engine): macOS NFS mount, unmount, orphan cleanup`
 
 ### Task 19 : adaptateur WinFsp
