@@ -7,7 +7,6 @@ pub mod inodes;
 mod io;
 pub mod readahead;
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -264,8 +263,9 @@ impl RemoteFs {
 
     /// Ino of `ino`'s parent directory; the root is its own parent.
     pub fn parent(&self, ino: Ino) -> Result<Ino> {
-        let rel = self.path_of(ino)?;
-        Ok(self.state().inodes.ino(parent_of(&rel)))
+        let mut st = self.state();
+        let rel = st.inodes.path(ino).ok_or(Error::NotFound)?;
+        Ok(st.inodes.ino(parent_of(&rel)))
     }
 
     pub async fn getattr(&self, ino: Ino) -> Result<Attr> {
@@ -317,7 +317,6 @@ impl RemoteFs {
         let mut st = self.state();
         let fresh = st.epoch == epoch;
         let mut entries = Vec::with_capacity(files.len());
-        let mut index = HashMap::with_capacity(files.len());
         for f in files {
             let rel = join(&dir, f.filename.as_bytes());
             let attr = Attr::from_sftp(st.inodes.ino(&rel), &f.attrs);
@@ -325,13 +324,13 @@ impl RemoteFs {
                 st.attrs.insert(attr.ino, attr, now);
             }
             st.negative.remove(&rel);
-            index.insert(attr.ino, entries.len());
             entries.push(DirEntry {
                 name: f.filename.into_bytes(),
                 attr,
             });
         }
-        let listing = Arc::new(Listing { entries, index });
+        entries.sort_unstable_by_key(|e| e.attr.ino);
+        let listing = Arc::new(Listing { entries });
         if fresh {
             st.listings.insert(ino, listing.clone(), now);
         }

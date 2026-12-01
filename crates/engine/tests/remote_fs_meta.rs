@@ -30,7 +30,9 @@ async fn readdir_fills_attr_cache() {
     let before = fs.request_count();
     for e in &listing.entries {
         assert_eq!(fs.getattr(e.attr.ino).await.unwrap(), e.attr);
-        assert_eq!(listing.entries[listing.index[&e.attr.ino]].name, e.name);
+    }
+    for w in listing.entries.windows(2) {
+        assert!(w[0].attr.ino < w[1].attr.ino, "entries sorted by ino");
     }
     assert_eq!(fs.lookup(ROOT, b"f").await.unwrap().size, 3);
     assert_eq!(fs.request_count(), before);

@@ -94,14 +94,28 @@ async fn readdirplus_resumes_after_cookie() {
 }
 
 #[tokio::test]
-async fn readdirplus_unknown_cookie_is_bad_cookie() {
+async fn readdirplus_resumes_after_removed_cookie() {
     let server = TestServer::start();
-    server.exec("touch f");
-    let a = adapter(&server).await;
-    assert_eq!(
-        list(&a, ROOT, 999_999).await.unwrap_err(),
-        nfsstat3::NFS3ERR_BAD_COOKIE
-    );
+    server.exec("mkdir d && touch d/a d/b d/c d/e d/f");
+    let session = open_session(&server).await;
+    let root = session.resolve_root("/home/test").await.unwrap();
+    let fs = RemoteFs::new(session, root, false);
+    let a = NfsAdapter::new(fs.clone());
+    let d = a.lookup(&ROOT.into(), &b"d"[..].into()).await.unwrap();
+    let all = list(&a, d.as_u64(), 0).await.unwrap();
+    assert_eq!(all.len(), 5);
+    // Page 1 ended on all[1]; that entry goes before page 2 and a new one appears.
+    fs.remove(d.as_u64(), all[1].name.as_ref()).await.unwrap();
+    server.exec("touch d/z");
+    let rest = list(&a, d.as_u64(), all[1].cookie).await.unwrap();
+    let names = |v: &[DirEntryPlus<FileHandleU64>]| {
+        v.iter()
+            .map(|e| e.name.as_ref().to_vec())
+            .collect::<Vec<_>>()
+    };
+    let mut want = names(&all[2..]);
+    want.push(b"z".to_vec());
+    assert_eq!(names(&rest), want);
 }
 
 #[tokio::test]
@@ -114,7 +128,7 @@ async fn getattr_reports_local_owner() {
     assert_eq!(attr.uid, unsafe { libc::getuid() });
     assert_eq!(attr.gid, unsafe { libc::getgid() });
     assert!(matches!(attr.type_, ftype3::NF3REG));
-    assert_eq!(attr.mode & 0o7777, 0o640);
+    assert_eq!(attr.mode, 0o640);
     assert_eq!((attr.size, attr.nlink, attr.fileid), (3, 1, f.as_u64()));
     let d = a.lookup(&ROOT.into(), &b"d"[..].into()).await.unwrap();
     let dattr = a.getattr(&d).await.unwrap();
@@ -163,7 +177,7 @@ async fn read_only_strips_write_bits() {
     let a = adapter(&server).await;
     let f = a.lookup(&ROOT.into(), &b"f"[..].into()).await.unwrap();
     let attr = a.getattr(&f).await.unwrap();
-    assert_eq!((write_bits(&attr), attr.mode & 0o777), (0, 0o444));
+    assert_eq!((write_bits(&attr), attr.mode), (0, 0o444));
     let entries = list(&a, ROOT, 0).await.unwrap();
     assert!(!entries.is_empty());
     for e in entries {

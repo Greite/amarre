@@ -53,11 +53,12 @@ struct Owner {
 
 impl Owner {
     fn fattr(self, a: &Attr) -> fattr3 {
-        let (type_, type_bits, nlink) = match a.kind {
-            FileKind::File => (ftype3::NF3REG, 0o100_000, 1),
-            FileKind::Dir => (ftype3::NF3DIR, 0o040_000, 2),
-            FileKind::Symlink => (ftype3::NF3LNK, 0o120_000, 1),
+        let (type_, nlink) = match a.kind {
+            FileKind::File => (ftype3::NF3REG, 1),
+            FileKind::Dir => (ftype3::NF3DIR, 2),
+            FileKind::Symlink => (ftype3::NF3LNK, 1),
         };
+        // RFC 1813 mode3: permission bits only, the type travels in `type_`.
         let mut perm = u32::from(a.perm);
         if self.read_only {
             perm &= !0o222;
@@ -65,7 +66,7 @@ impl Owner {
         let time = |t: SystemTime| nfstime3::try_from(t).unwrap_or_default();
         fattr3 {
             type_,
-            mode: perm | type_bits,
+            mode: perm,
             nlink,
             uid: self.uid,
             gid: self.gid,
@@ -158,7 +159,9 @@ impl NfsReadFileSystem for NfsAdapter {
             .map_err(nfs_err)
     }
 
-    /// Cookie = the ino of the last entry returned, 0 = start. The cookie verifier is set by
+    /// Cookie = the ino of the last entry returned, 0 = start. Entries are sorted by ino, so
+    /// a cookie whose entry has gone still resumes in place: never NFS3ERR_BAD_COOKIE, which
+    /// the macOS client takes for a silent end of listing. The cookie verifier is set by
     /// nfs3_server from the directory's attributes and never checked.
     async fn readdirplus(
         &self,
@@ -166,15 +169,7 @@ impl NfsReadFileSystem for NfsAdapter {
         cookie: u64,
     ) -> Result<impl ReadDirPlusIterator<FileHandleU64>, nfsstat3> {
         let listing = self.fs.readdir(dirid.as_u64()).await.map_err(nfs_err)?;
-        let next = if cookie == 0 {
-            0
-        } else {
-            *listing
-                .index
-                .get(&cookie)
-                .ok_or(nfsstat3::NFS3ERR_BAD_COOKIE)?
-                + 1
-        };
+        let next = listing.entries.partition_point(|e| e.attr.ino <= cookie);
         Ok(DirIter {
             listing,
             next,

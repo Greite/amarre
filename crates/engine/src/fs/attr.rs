@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use russh_sftp::protocol::{FileAttributes, FileType};
@@ -43,11 +42,11 @@ pub struct StatFs {
     pub block_size: u32,
 }
 
-/// A directory's entries, plus the position of each entry by ino (READDIRPLUS cookies).
+/// A directory's entries sorted by ino. Inos are assigned in increasing order and never
+/// reused, so an ino is a READDIRPLUS cookie that stays meaningful when its entry goes.
 #[derive(Debug)]
 pub struct Listing {
     pub entries: Vec<DirEntry>,
-    pub index: HashMap<Ino, usize>,
 }
 
 impl Attr {
