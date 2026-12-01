@@ -13,10 +13,11 @@ use engine::ssh::{Session, TransportConfig};
 use nfs3_client::tokio::{TokioConnector, TokioIo};
 use nfs3_client::{Nfs3Connection, Nfs3ConnectionBuilder};
 use nfs3_server::nfs3_types::nfs3::{
-    COMMIT3args, CREATE3args, FSINFO3args, GETATTR3args, LOOKUP3args, Nfs3Option, Nfs3Result,
-    READ3args, READDIRPLUS3args, REMOVE3args, RMDIR3args, SETATTR3args, WRITE3args, WRITE3resok,
-    cookieverf3, createhow3, diropargs3, filename3, nfs_fh3, nfsstat3, sattr3, stable_how,
-    writeverf3,
+    ACCESS3_DELETE, ACCESS3_EXECUTE, ACCESS3_EXTEND, ACCESS3_LOOKUP, ACCESS3_MODIFY, ACCESS3_READ,
+    ACCESS3args, COMMIT3args, CREATE3args, FSINFO3args, GETATTR3args, LOOKUP3args, Nfs3Option,
+    Nfs3Result, READ3args, READDIRPLUS3args, REMOVE3args, RMDIR3args, SETATTR3args, WRITE3args,
+    WRITE3resok, cookieverf3, createhow3, createverf3, diropargs3, filename3, nfs_fh3, nfsstat3,
+    sattr3, stable_how, writeverf3,
 };
 use nfs3_server::nfs3_types::xdr_codec::Opaque;
 use support::{TestServer, open_reconnecting, open_session, open_session_with};
@@ -24,6 +25,8 @@ use support::{TestServer, open_reconnecting, open_session, open_session_with};
 type Conn = Nfs3Connection<TokioIo<tokio::net::TcpStream>>;
 
 const EXPORT: &str = "amarre";
+/// Passed to `serve`: the write verifier.
+const GENERATION: u64 = 0x0123_4567_89ab_cdef;
 const LEVELS: [stable_how; 3] = [
     stable_how::UNSTABLE,
     stable_how::DATA_SYNC,
@@ -40,7 +43,7 @@ fn ok<T, E>(r: Nfs3Result<T, E>) -> Result<T, nfsstat3> {
 async fn serve_session(session: Arc<Session>) -> Conn {
     let root = session.resolve_root("/home/test").await.unwrap();
     let adapter = NfsAdapter::new(RemoteFs::new(session, root, false));
-    let (port, _task) = serve(adapter, EXPORT, 1).await.unwrap();
+    let (port, _task) = serve(adapter, EXPORT, GENERATION).await.unwrap();
     Nfs3ConnectionBuilder::new(TokioConnector, "127.0.0.1", format!("/{EXPORT}"))
         .mount_port(port)
         .nfs3_port(port)
@@ -163,8 +166,11 @@ async fn commit_keeps_verifier() {
     let w = write(&mut c, &fh, b"data", stable_how::UNSTABLE)
         .await
         .unwrap();
-    assert_eq!(commit(&mut c, &fh).await.unwrap(), w.verf);
-    assert_eq!(commit(&mut c, &fh).await.unwrap(), w.verf);
+    // nfs3_server's verifier: the generation, little-endian.
+    let generation = writeverf3(GENERATION.to_le_bytes());
+    assert_eq!(w.verf, generation);
+    assert_eq!(commit(&mut c, &fh).await.unwrap(), generation);
+    assert_eq!(commit(&mut c, &fh).await.unwrap(), generation);
 }
 
 #[tokio::test]
@@ -222,6 +228,25 @@ async fn no_fsync_ext_means_read_only() {
         Err(NFS3ERR_ROFS)
     );
     assert_eq!(commit(&mut c, &fh).await, Err(NFS3ERR_ROFS));
+    // ACCESS masks the write rights: set by `capabilities()`, nfs3_server filters by it.
+    let all = ACCESS3_READ
+        | ACCESS3_LOOKUP
+        | ACCESS3_MODIFY
+        | ACCESS3_EXTEND
+        | ACCESS3_DELETE
+        | ACCESS3_EXECUTE;
+    for object in [fh.clone(), c.root_nfs_fh3()] {
+        let args = ACCESS3args {
+            object,
+            access: all,
+        };
+        let granted = ok(c.access(&args).await.unwrap()).unwrap().access;
+        assert_eq!(
+            granted & (ACCESS3_MODIFY | ACCESS3_EXTEND | ACCESS3_DELETE),
+            0
+        );
+        assert_ne!(granted & ACCESS3_READ, 0);
+    }
     let a = ok(c.getattr(&GETATTR3args { object: fh }).await.unwrap()).unwrap();
     assert_eq!(a.obj_attributes.mode & 0o222, 0);
     assert_eq!(server.exec("cat f"), "hello");
@@ -291,6 +316,8 @@ async fn commit_refused_after_reconnect_with_lost_cache() {
         .await
         .unwrap_err();
     assert_eq!(e, nfsstat3::NFS3ERR_IO);
+    // The write landed: the IO comes from the refused fsync.
+    assert_eq!(server.exec("cat g"), "CCCC");
 }
 
 #[tokio::test]
@@ -306,6 +333,27 @@ async fn commit_refused_is_nfs3err_io() {
         let e = write(&mut c, &fh, b"x", stable).await.unwrap_err();
         assert_eq!(e, nfsstat3::NFS3ERR_IO, "{stable}");
     }
+}
+
+/// SETATTR size and mode reach the server; an EXCLUSIVE CREATE, without attributes, is private.
+#[tokio::test]
+async fn setattr_and_exclusive_create_reach_the_server() {
+    let server = TestServer::start();
+    server.exec("printf hello > f");
+    let mut c = wire(&server).await;
+    let fh = lookup(&mut c, b"f").await;
+    let attrs = sattr3 {
+        size: Nfs3Option::Some(2),
+        ..mode(0o640)
+    };
+    setattr(&mut c, &fh, attrs).await.unwrap();
+    assert_eq!(server.exec("stat -c '%s %a' f").trim(), "2 640");
+    let args = CREATE3args {
+        where_: at(&c, b"x"),
+        how: createhow3::EXCLUSIVE(createverf3([7; 8])),
+    };
+    ok(c.create(&args).await.unwrap()).unwrap();
+    assert_eq!(server.exec("stat -c %a x").trim(), "600");
 }
 
 /// A READ of u32::MAX bytes is served as one of rtmax bytes, not fanned out to the server.

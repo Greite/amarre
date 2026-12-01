@@ -33,10 +33,14 @@ pub const DEFAULT_IO_CHUNK: u32 = 32 * 1024;
 /// Largest NFS READ served: the `rtmax` nfs3_server's default FSINFO advertises (1 MiB,
 /// also the `rsize`/`wsize` of the macOS mount). A larger `count` is clamped to it.
 pub const NFS_IO_MAX: u32 = 1024 * 1024;
-/// Permissions of an NFS-created file whose CREATE carries no mode (EXCLUSIVE create), and of
-/// an NFS-created directory: nfs3_server drops MKDIR's attributes.
+/// Permissions of an NFS-created file whose CREATE carries no mode, and of an NFS-created
+/// directory: nfs3_server drops MKDIR's attributes.
 pub const DEFAULT_FILE_PERM: u16 = 0o644;
 pub const DEFAULT_DIR_PERM: u16 = 0o755;
+/// Permissions of an EXCLUSIVE CREATE, which carries no attributes: the client sets the mode
+/// with a SETATTR right after (XNU does), and a mkstemp file must not be readable by others
+/// meanwhile.
+pub const EXCLUSIVE_CREATE_PERM: u16 = 0o600;
 
 /// `mount_nfs` options after `vers=3,tcp,port=P,mountport=P`. `locallocks` alone: the only
 /// variant where `flock`/`lockf` do not end in `ENOTSUP` (docs/spikes.md). Never `nordirplus`.

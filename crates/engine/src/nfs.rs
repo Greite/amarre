@@ -14,7 +14,7 @@ use nfs3_server::vfs::{
 };
 use tokio::task::JoinHandle;
 
-use crate::config::{DEFAULT_DIR_PERM, DEFAULT_FILE_PERM, NFS_IO_MAX};
+use crate::config::{DEFAULT_DIR_PERM, DEFAULT_FILE_PERM, EXCLUSIVE_CREATE_PERM, NFS_IO_MAX};
 use crate::error::{Error, ErrorKind};
 use crate::fs::inodes::ROOT;
 use crate::fs::{Attr, FileKind, Listing, RemoteFs, SetAttr};
@@ -326,7 +326,7 @@ impl NfsFileSystem for NfsAdapter {
             .create(
                 dirid.as_u64(),
                 filename.as_ref(),
-                DEFAULT_FILE_PERM,
+                EXCLUSIVE_CREATE_PERM,
                 true,
                 false,
             )
