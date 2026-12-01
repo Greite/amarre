@@ -1,0 +1,364 @@
+# Connect Manager — design
+
+Date : 2026-12-01
+Statut : validé en brainstorming, en attente de relecture de la spec écrite
+
+## 1. Objectif
+
+Application desktop en Rust (UI GPUI) qui monte des dossiers distants SSH/SFTP comme des volumes locaux. Elle remplace à la fois le client `sshfs` (libfuse/sshfs, SSHFS-Win) et un gestionnaire graphique type sshfs-win-manager, sans dépendre d'un binaire `sshfs`.
+
+- Plateformes v1 : **macOS** (arm64, x86_64) et **Windows** (x64).
+- Public : distribution publique dès la v1 (installeurs signés, auto-update).
+- Usages prioritaires : éditer du code dans un IDE (petits fichiers, `stat`/`readdir` intensifs), naviguer et copier dans le Finder ou l'Explorateur, transferts massifs.
+- Langues de l'UI : français et anglais dès la v1.
+
+### Critères de succès mesurables
+
+Mesurés par le banc (§9), OpenSSH en Docker avec `tc netem` 20 ms de latence :
+
+| Mesure | Objectif |
+|---|---|
+| `git status` à chaud, dépôt de 10 000 fichiers | < 2 s |
+| Lecture séquentielle d'un gros fichier | ≥ 80 % du débit de `scp` sur le même lien |
+| `stat` pendant une copie massive | < 1,5 × RTT |
+
+### Fonctionnalités v1
+
+- Profils de connexion : hôte, port, utilisateur, chemin distant, point de montage (chemin sur macOS ; lettre de lecteur ou dossier sur Windows).
+- Authentification : mot de passe, clé privée (avec passphrase), ssh-agent (agent macOS, agent OpenSSH Windows, Pageant).
+- Secrets dans le coffre de l'OS (Trousseau macOS, Gestionnaire d'identification Windows), seulement si l'utilisateur coche « Mémoriser ».
+- Vérification des clés d'hôte via `~/.ssh/known_hosts`, avec confirmation dans l'UI.
+- Import d'hôtes depuis `~/.ssh/config`.
+- Icône dans la barre des menus ou la zone de notification : montage et démontage rapides.
+- Montage automatique au lancement de l'app, lancement à l'ouverture de session.
+- Reconnexion automatique après une perte réseau ou une mise en veille.
+
+### Hors périmètre v1
+
+Statistiques en direct, visionneuse de logs, ProxyJump, options de cache par montage, keyboard-interactive/2FA, import de la config sshfs-win-manager, groupes/tags, cache disque, notifications de changements distants, Linux, Windows arm64, filtrage de `.DS_Store`/`._*`.
+
+## 2. Architecture
+
+```mermaid
+flowchart LR
+  subgraph App["connect-manager (process UI, GPUI)"]
+    UI[Fenêtre GPUI + tray]
+    Sup[Supervisor]
+    Store[(config.toml + coffre OS)]
+  end
+  subgraph W1["connect-manager --mount A"]
+    S1[Session SSH russh] --> F1[RemoteFs] --> A1[Adaptateur NFS / WinFsp]
+  end
+  UI <--> Sup
+  Sup <-->|JSON lines stdin/stdout| W1
+  Sup --- Store
+```
+
+**Un sous-processus par montage.** C'est le même exécutable, lancé en `connect-manager --mount <profile-id>`. Le mode worker n'initialise jamais GPUI. Un montage qui plante n'entraîne ni l'UI ni les autres montages.
+
+### Workspace Cargo (2 crates)
+
+- `engine` (lib, sans UI)
+  - `ssh` : connexion `russh`, authentification (mot de passe, clé, agent), known_hosts, import `ssh2-config`.
+  - `fs` : `RemoteFs`, système de fichiers SFTP (§3).
+  - `nfs` (`cfg(target_os = "macos")`) : adaptateur `nfsserve`.
+  - `winfsp` (`cfg(windows)`) : adaptateur `winfsp`.
+  - `worker` : boucle du sous-processus et types du protocole.
+- `app` (bin) : UI GPUI (`gpui`, `gpui-component`), supervisor, profils, coffre (`keyring`), tray (`tray-icon`), lancement au login (`auto-launch`), i18n (`rust-i18n`, `sys-locale`). Le point d'entrée dirige `--mount`/`--test` vers `engine::worker`.
+
+Pas de trait `Vfs` : `RemoteFs` est la seule implémentation et les adaptateurs l'appellent directement. Un futur adaptateur FSKit l'appellera de la même façon.
+
+### Protocole worker (JSON lines)
+
+Les deux sens sont typés par des `enum` serde dans `engine::worker`.
+
+UI → worker :
+- `Start { profile, secret: Option<Secret> }`
+- `PromptReply { id, answer }`
+- `Unmount`
+
+Worker → UI :
+- `State(Connecting | Mounted { path } | Reconnecting { attempt } | Failed { error })`
+- `Prompt { id, kind: HostKey { fingerprint, changed } | Passphrase | Password }`
+- `Log { level, msg }`
+
+Le mode `--test` fait le même parcours (connexion, authentification, `stat` du chemin distant) sans monter, puis émet `State(Tested)` ou `Failed`.
+
+Règles :
+- Les secrets passent **uniquement par stdin**, jamais par argv ni par l'environnement.
+- Le worker ne lit jamais le coffre. C'est l'UI qui le lit et qui répond aux `Prompt`.
+
+### Cycle de vie
+
+- **Fermeture du stdin du worker** (UI quittée ou plantée) → démontage propre, puis sortie.
+- **Mort brutale d'un worker** → au relancement, le supervisor force le démontage des points de montage déclarés mais non servis : `umount -f`/`diskutil unmount force` sur macOS. Sous Windows, le lecteur WinFsp disparaît avec le processus.
+- **Reconnexion** dans le worker : le montage reste en place pendant que la session SSH est rétablie (§3).
+- **Mise à jour** : l'installation exige que tout soit démonté, ce que l'updater demande. Sous Windows, l'exécutable en cours est verrouillé.
+
+### Concurrence dans le worker
+
+Runtime tokio multi-thread. `nfsserve` est async et tourne directement dessus. Les callbacks WinFsp, synchrones, arrivent sur les threads de WinFsp et appellent `Handle::block_on` ; ce ne sont pas des threads tokio, donc sans risque.
+
+## 3. Moteur de fichiers : `RemoteFs`
+
+Opérations async : `lookup`, `getattr`, `setattr`, `readdir`, `read`, `write`, `create`, `mkdir`, `remove`, `rmdir`, `rename`, `symlink`, `readlink`, `fsync`.
+
+### Canaux SFTP
+
+`sftp-server` d'OpenSSH traite les requêtes d'une session en série. Une connexion SSH porte donc plusieurs sous-systèmes SFTP :
+- **1 canal métadonnées** (stat, readdir, open, rename, etc.) ;
+- **3 canaux données** (read, write), répartis par fichier. Chacun est un processus `sftp-server` distinct sur le serveur.
+
+La fenêtre SSH est élargie (~16 MiB) pour les liens à forte latence. Les requêtes sont pipelinées : plusieurs requêtes en vol par canal.
+
+### Inodes
+
+Table bidirectionnelle `chemin ↔ u64`, stable pendant toute la durée du montage : les file handles NFS doivent rester valides. Un `rename` met à jour les entrées concernées, sous-arbre compris.
+
+### Cache de métadonnées
+
+- **Attributs** et **listings de dossiers** : TTL de 5 s.
+- `readdir` remplit le cache d'attributs à partir des attributs renvoyés par SFTP ; NFS READDIRPLUS en profite.
+- **Cache négatif** (ENOENT), TTL de 5 s, pour les sondages répétés des IDE et de git.
+- Nos propres mutations invalident immédiatement les entrées touchées (le fichier et son dossier parent). Les changements faits côté serveur sont visibles après le TTL.
+
+### Lecture
+
+- **Cache LRU de handles SFTP ouverts** (~256 entrées, fermeture après 5 s d'inactivité). NFS n'ayant ni open ni close, il évite de rouvrir le fichier à chaque READ.
+- **Read-ahead** dès qu'une lecture séquentielle est détectée. La fenêtre grandit de 128 KiB à 8 MiB, en requêtes de la taille annoncée par `limits@openssh.com` (32 KiB sinon). Les lectures aléatoires partent directement.
+- Pas de cache disque : on s'appuie sur le cache de pages du noyau (client NFS macOS, Cache Manager Windows via WinFsp).
+
+### Écriture
+
+- Écritures pipelinées, sans attente individuelle des acquittements. Ils sont collectés au `COMMIT` NFS (écritures UNSTABLE) ou au `Flush`/`Cleanup` WinFsp, et les erreurs remontent à ce moment-là.
+- `rename` utilise `posix-rename@openssh.com` (écrasement atomique) quand le serveur l'annonce. Sinon : `remove` de la cible, puis `rename`.
+
+### Sémantique
+
+- Propriétaire distant présenté comme l'utilisateur local (équivalent de `idmap=user`). Les permissions réelles restent appliquées par le serveur.
+- Liens symboliques exposés tels quels sur macOS, suivis côté serveur sur Windows.
+- `.DS_Store` et `._*` passent tels quels au serveur, comme avec sshfs.
+
+### Reconnexion
+
+- Keepalive SSH toutes les 15 s ; 3 absences de réponse → `Reconnecting`. Le réveil après une mise en veille est couvert sans hook OS.
+- Les opérations en cours attendent jusqu'à 30 s une session rétablie (backoff exponentiel), puis échouent en `EIO`.
+- Après une reconnexion, le cache de handles est vidé ; les fichiers sont rouverts à la demande.
+- Après 5 tentatives infructueuses → `Failed`. Le montage est démonté proprement.
+
+## 4. Adaptateurs et montage
+
+### macOS : NFSv3 embarqué
+
+- `nfsserve::vfs::NFSFileSystem` implémenté sur `RemoteFs`. Les `fileid3` correspondent aux inodes de `RemoteFs`.
+- Le serveur écoute sur `127.0.0.1:0` : un port aléatoire par worker.
+- Montage :
+  `mount_nfs -o vers=3,tcp,port=P,mountport=P,nolocks,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/<profil> <point>`
+  - `timeo=400,retrans=2` (40 s par tentative) : le timeout noyau doit rester au-dessus de la fenêtre d'attente de reconnexion de `RemoteFs` (30 s), sinon le noyau renvoie une erreur avant la fin de la reconnexion.
+  - `locallocks` : verrous locaux, suffisants pour un client unique (SQLite, IDE).
+  - `soft` : une opération échoue après le timeout au lieu de bloquer le Finder.
+  - TTL noyau alignés sur ceux de `RemoteFs`.
+- Point de montage par défaut : `~/Mounts/<profil>`, modifiable.
+- Démontage : `umount <point>`. Si des fichiers sont ouverts, l'UI propose de forcer (`diskutil unmount force`).
+- **Risque principal** : monter sans root. Validé au jalon 1. Plan B : `NetFS.framework` (`NetFSMountURLSync`, via `objc2`), la voie suivie par FUSE-T.
+
+### Windows : WinFsp
+
+- `winfsp::FileSystemContext` implémenté sur `RemoteFs`.
+- Montage sur une lettre de lecteur (par défaut la première libre en partant de `Z:`) ou sur un dossier vide. Libellé du volume = nom du profil.
+- `FileInfoTimeout` aligné sur le TTL : cache de métadonnées WinFsp et Cache Manager actifs.
+- Volume déclaré sensible à la casse, conformément au serveur.
+- Erreurs SFTP traduites en `NTSTATUS`.
+- WinFsp absent au démarrage : message dans l'UI avec un lien d'installation. L'installeur de l'app enchaîne normalement le MSI WinFsp (§10).
+
+### États d'un montage
+
+```mermaid
+stateDiagram-v2
+  [*] --> Connecting
+  Connecting --> Prompting: clé d'hôte inconnue / secret manquant
+  Prompting --> Connecting: réponse UI
+  Connecting --> Mounted
+  Connecting --> Failed
+  Mounted --> Reconnecting: session perdue / réveil de veille
+  Reconnecting --> Mounted
+  Reconnecting --> Failed: après 5 tentatives
+  Mounted --> Unmounting: Unmount ou fermeture de stdin
+  Unmounting --> [*]
+  Failed --> [*]
+```
+
+Vérifications avant `Connecting` : lettre de lecteur déjà prise, dossier non vide ou déjà monté. Elles échouent immédiatement avec un message explicite.
+
+## 5. Données et sécurité
+
+### Profils
+
+Fichier `config.toml`, dans `~/Library/Application Support/connect-manager/` (macOS) ou `%APPDATA%\connect-manager\` (Windows).
+
+Champs : `id` (uuid), `name`, `host`, `port`, `user`, `remote_path`, `mount_point`, `auth = agent | key { path } | password`, `auto_mount`.
+
+Réglages globaux dans le même fichier : `launch_at_login`, `language = auto | fr | en`, `theme = system | light | dark`.
+
+Aucun secret dans le TOML.
+
+### Secrets
+
+`keyring`, service `connect-manager`, compte `<profile-id>/<password|passphrase>`. Écriture seulement si « Mémoriser » est coché dans le prompt. Suppression quand le profil est supprimé.
+
+Les types qui portent un secret ont un `Debug` masqué et ne sont jamais journalisés.
+
+### Clés d'hôte
+
+- Lues et écrites dans `~/.ssh/known_hosts`, le fichier d'OpenSSH.
+- Hôte inconnu : empreinte SHA256 affichée, choix « Faire confiance » ou « Annuler ».
+- Clé changée : dialogue d'alerte avec l'ancienne et la nouvelle empreinte. Le bouton par défaut est Annuler ; le remplacement demande une action explicite.
+
+### Agent
+
+- macOS : `SSH_AUTH_SOCK`.
+- Windows : `\\.\pipe\openssh-ssh-agent`, puis Pageant en repli.
+
+### Import de `~/.ssh/config`
+
+Liste des `Host` (hors motifs à caractères génériques) avec cases à cocher. Chaque hôte coché devient un profil reprenant `HostName`, `Port`, `User` et `IdentityFile`. C'est une copie, pas un lien vivant vers le fichier.
+
+## 6. Interface
+
+### Direction
+
+Utilitaire natif et sobre, construit sur les conventions de la plateforme. Une seule audace : la lisibilité de l'état.
+
+- **Police système** (San Francisco, Segoe UI Variable). Monospace réservé aux valeurs techniques : hôte, chemins, port.
+- **Thème clair/sombre suivant l'OS** (réglable). Palette neutre et **un seul accent**, réservé aux actions principales et à la sélection. Couleurs d'état = tokens sémantiques de `gpui-component`, jamais de hex en dur dans les vues.
+- **Fenêtre** : barre de titre transparente, barre latérale sous les boutons de fenêtre et translucide (`WindowBackgroundAppearance::Blurred` sur macOS ; Mica sur Windows 11 si GPUI le permet, opaque sinon).
+- **Icônes Lucide** fournies par `gpui-component`, jamais d'emoji.
+
+### Fenêtre principale
+
+- **Barre latérale** :
+  - champ de filtre (`⌘F`) en haut ;
+  - liste des profils : nom, forme d'état, ligne d'état textuelle ;
+  - « Nouvelle connexion » en bas ;
+  - réglages accessibles depuis la barre latérale.
+- **Détail** :
+  - nom, puis `user@host:path` en monospace ;
+  - **carte d'état** : point de montage, durée, actions Ouvrir et Démonter (ou Monter) ;
+  - formulaire du profil ;
+  - « Tester » et « Enregistrer » en bas.
+
+### Représentation de l'état (jamais par la seule couleur)
+
+| État | Forme | Texte |
+|---|---|---|
+| Monté | ● plein, couleur succès | « Monté » |
+| Connexion / reconnexion | ◯ anneau qui tourne, couleur avertissement | « Connexion… », « Reconnexion 2/5 » |
+| Échec | ▲, couleur erreur | « Échec · <cause courte> » |
+| Démonté | ○ contour, couleur atténuée | « Démonté » |
+
+L'anneau qui tourne est la **seule animation** de l'app ; il est statique quand l'OS demande de réduire les animations. Rien d'autre n'est animé : ni la navigation dans la liste, ni les actions clavier.
+
+### Barre des menus (surface principale au quotidien)
+
+- Une entrée par profil (forme d'état + nom) : un clic monte ou démonte. `⌘1…⌘9` quand le menu est ouvert.
+- « Tout démonter », « Ouvrir Connect Manager… », « Quitter » (démonte tout).
+- Badge sur l'icône dès qu'un montage est en `Reconnecting` ou `Failed`.
+- Fermer la fenêtre garde l'app dans la barre des menus. Sur macOS, l'icône du Dock n'est visible que quand la fenêtre est ouverte.
+
+### Clavier
+
+| Raccourci (Windows : Ctrl) | Action |
+|---|---|
+| `⌘F` | Filtrer |
+| `↑` / `↓` | Naviguer dans la liste |
+| `↩` | Monter / démonter le profil sélectionné |
+| `⌘O` | Ouvrir dans le Finder ou l'Explorateur |
+| `⌘S` | Enregistrer |
+| `⌘N` | Nouvelle connexion |
+
+### Comportements
+
+- **Écran vide** : « Aucune connexion », avec « Importer N hôtes depuis ~/.ssh/config » (N détecté ; action masquée si N = 0) et « Nouvelle connexion ».
+- **Tester** : lance un worker `--test` ; résultat affiché en ligne sous le formulaire.
+- **Validation en ligne**, à côté du champ concerné : port hors plage, point de montage occupé, fichier de clé introuvable. Chaque message dit ce qui s'est passé et quoi faire.
+- **Enregistrement explicite** : `Enregistrer` reste désactivé tant que rien n'a changé. Si le profil est monté : « Appliqué au prochain montage ».
+- **Confirmations, uniquement pour** :
+  - supprimer un profil (qui est démonté d'abord) ;
+  - forcer un démontage avec des fichiers ouverts ;
+  - remplacer une clé d'hôte changée.
+- **Prompts du worker** (clé d'hôte, passphrase, mot de passe) : dialogues modaux. Une case « Mémoriser » est proposée pour les secrets.
+- **À propos** : version, licences, mention WinFsp obligatoire (§10).
+
+### Accessibilité
+
+Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans les deux thèmes, état jamais signalé par la seule couleur. **Limite connue** : GPUI n'expose pas d'API d'accessibilité aux lecteurs d'écran à la date de cette spec.
+
+## 7. Supervisor (app)
+
+- `HashMap<ProfileId, Worker>`. Un `Worker` contient le processus enfant, son stdin et l'état courant.
+- Lancement : `std::env::current_exe()` avec `--mount <id>`, stdin/stdout pipés, puis envoi de `Start`.
+- Le stdout est lu sur l'exécuteur d'arrière-plan de GPUI. Chaque événement met à jour une entité GPUI (`cx.notify()`) ; chaque `Prompt` ouvre un dialogue modal, et la réponse part en `PromptReply`.
+- Au lancement de l'app : nettoyage des montages orphelins (§2), puis montage des profils `auto_mount`.
+- « Quitter » : envoi de `Unmount` à tous les workers, attente bornée (10 s), puis kill.
+
+## 8. Erreurs et journalisation
+
+- `engine::Error` (`thiserror`) recense les causes : `AuthRejected`, `HostKeyUnknown`, `HostKeyChanged`, `Unreachable`, `RemotePathMissing`, `PermissionDenied`, `SessionLost`, `MountPointBusy`, `WinFspMissing`, `Io`.
+- Chaque variante fournit une traduction NFS3 (`nfsstat3`), une traduction `NTSTATUS` et une clé i18n pour le message utilisateur. L'UI n'affiche jamais de chaîne d'erreur brute.
+- `tracing` : un fichier tournant par profil (`tracing-appender`) dans le dossier de données de l'app ; journal de l'app à part. Les réglages ont un bouton « Ouvrir le dossier des logs ».
+
+## 9. Tests
+
+| Niveau | Contenu | Exécution |
+|---|---|---|
+| Unitaires | Table d'inodes (dont rename de sous-arbre), TTL et invalidation des caches, heuristique de read-ahead, sérialisation du protocole worker, import de ssh_config, traductions d'erreurs | `cargo test`, CI macOS/Windows/Linux |
+| Intégration `RemoteFs` | Toutes les opérations contre un vrai OpenSSH (Docker), y compris coupure réseau et reconnexion | CI Linux |
+| E2E montage | Monter ; create/rename/remove ; `git clone` + `git status` ; copie de 1 GiB ; démontage ; kill du worker puis nettoyage au relancement | Runners macOS et Windows contre le sshd local. Si les runners ne le permettent pas (jalon 1) : checklist manuelle par release dans `docs/` |
+| UI | Machine d'états du supervisor, validation du formulaire de profil | `gpui::TestAppContext` |
+| Bench | Les 3 objectifs du §1 | `bench/` en local : Docker OpenSSH + `tc netem` 20 ms |
+
+## 10. Distribution
+
+- **Licence : `MIT OR Apache-2.0`.**
+  - Compatible avec GPUI (Apache-2.0).
+  - Conforme à l'Open Source Definition, donc l'exception FLOSS de WinFsp s'applique : on peut lier WinFsp et redistribuer son installeur non modifié.
+  - Obligations : afficher « WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos » avec un lien vers le dépôt WinFsp dans l'UI (À propos) et dans la documentation ; ne jamais distribuer l'app avec du logiciel propriétaire.
+- **macOS** :
+  - `.app` et DMG via `cargo-packager`, pour arm64 et x86_64 ;
+  - signature Developer ID avec hardened runtime, puis notarisation ;
+  - pas de sandbox, donc pas de Mac App Store.
+- **Windows** :
+  - installeur NSIS via `cargo-packager` (x64), qui enchaîne le MSI officiel de WinFsp si WinFsp est absent ;
+  - signature Authenticode.
+- **Auto-update** :
+  - `cargo-packager-updater`, avec un manifeste signé publié sur les GitHub Releases ;
+  - vérification quotidienne, puis notification dans la barre des menus ;
+  - l'installation démonte tout après confirmation.
+  - Risque : `cargo-packager` n'a pas été publié depuis 2025-11 ; à réévaluer au jalon 6.
+- **CI GitHub Actions** :
+  - tests sur macOS, Windows et Linux ;
+  - sur un tag : build, signature, notarisation, publication de la release ;
+  - certificats stockés dans les secrets du dépôt.
+- **Git** :
+  - branche permanente unique `main`, historique linéaire (branches `feature/*` rebasées puis fast-forward) ;
+  - commits conventionnels ;
+  - tags CalVer annotés.
+
+## 11. Jalons
+
+1. **Spikes de risque** :
+   - `mount_nfs` sans root (sinon plan B NetFS) ;
+   - cohabitation de `tray-icon` et GPUI sur macOS et Windows ;
+   - « hello » WinFsp avec la crate `winfsp` ;
+   - sshd local utilisable sur les runners de CI.
+2. **`engine`** : SSH (authentification, agent, known_hosts), `RemoteFs`, tests d'intégration contre OpenSSH en Docker.
+3. **Adaptateurs NFS et WinFsp + worker `--mount`/`--test`** : premier montage réel sur les deux OS, sans UI.
+4. **App GPUI** : supervisor, profils, secrets, known_hosts, import de ssh_config, tray, auto-mount, lancement au login, i18n.
+5. **Performance** : banc et réglages jusqu'aux objectifs du §1.
+6. **Distribution** : packaging, signature, notarisation, updater, CI de release.
+
+## 12. Évolutions envisagées (hors v1)
+
+- Adaptateur FSKit natif sur macOS 26+, branché sur le même `RemoteFs`.
+- Linux (FUSE via `fuser`), quand GPUI Linux sera ciblé.
+- Fonctionnalités écartées de la v1 (§1, hors périmètre), à reprendre selon les retours.
