@@ -1,0 +1,13 @@
+[package]
+name = "winfsp-hello"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+winfsp = { version = "=0.13.2", default-features = false, features = ["async-io"] }
+
+[build-dependencies]
+winfsp = { version = "=0.13.2", default-features = false, features = ["delayload"] }

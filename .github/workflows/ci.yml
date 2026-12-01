@@ -39,3 +39,56 @@ jobs:
         run: ci/setup-sshd-windows.ps1
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+
+  spike-winfsp:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: spikes/winfsp-hello
+    steps:
+      - uses: actions/checkout@v5
+      - run: choco install winfsp -y
+      - run: cargo build --release
+      - name: Mount X:, read hello.txt, probe the Cache Manager
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path target\release\winfsp-hello.exe).Path
+          function Reads($log) { @(Select-String -Path $log -Pattern '^read_async #').Count }
+          function ReadAll($fs) {
+            $buf = [byte[]]::new(64); $s = ''
+            while (($n = $fs.Read($buf, 0, 64)) -gt 0) { $s += [Text.Encoding]::ASCII.GetString($buf, 0, $n) }
+            $s
+          }
+          foreach ($t in 5000, 4294967295) {
+            Write-Host "=== FileInfoTimeout=$t ==="
+            $log = "$env:RUNNER_TEMP\winfsp-$t.log"
+            $p = Start-Process $exe -ArgumentList $t -PassThru -NoNewWindow `
+              -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+            $null = $p.Handle # keep the handle so ExitCode is available later
+            Start-Sleep 5
+            $hello = Get-Content X:\hello.txt
+            Write-Host "Get-Content X:\hello.txt -> '$hello'"
+            if ($hello -ne 'hello') { throw "unexpected content '$hello'" }
+            cmd /c dir X:\
+            if ($LASTEXITCODE -ne 0) { throw "dir X:\ failed ($LASTEXITCODE)" }
+
+            # One unbuffered .NET handle (bufferSize 1): read, seek 0, read again.
+            $r0 = Reads $log
+            $fs = [IO.FileStream]::new('X:\hello.txt', 'Open', 'Read', 'ReadWrite', 1)
+            $first = ReadAll $fs
+            $r1 = Reads $log
+            $null = $fs.Seek(0, 'Begin')
+            $second = ReadAll $fs
+            $r2 = Reads $log
+            $fs.Close()
+            if ($first -ne 'hello' -or $second -ne 'hello') { throw "unexpected re-read '$first'/'$second'" }
+            Write-Host "first pass: read_async +$($r1 - $r0); re-read: read_async +$($r2 - $r1)"
+            $verdict = if ($r2 -eq $r1) { 'ACTIVE' } else { 'INACTIVE' }
+            Write-Host "T=${t}: Cache Manager $verdict"
+
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'spike did not exit' }
+            Write-Host "--- stdout (exit $($p.ExitCode)) ---"
+            Get-Content $log
+            Get-Content "$log.err"
+            if ($p.ExitCode -ne 0) { throw "spike exited with $($p.ExitCode)" }
+          }
