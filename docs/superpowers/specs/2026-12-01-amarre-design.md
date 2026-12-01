@@ -75,11 +75,11 @@ Les deux sens sont typés par des `enum` serde dans `engine::worker`.
 UI → worker :
 - `Start { profile, secret: Option<Secret> }`
 - `PromptReply { id, answer }`
-- `Unmount`
+- `Unmount { force }`
 
 Worker → UI :
-- `State(Connecting | Mounted { path, read_only } | Reconnecting { attempt } | Failed { error })`
-- `Prompt { id, kind: HostKey { fingerprint, changed } | Passphrase | Password }`
+- `State(Connecting | Mounted { path, read_only } | Reconnecting { attempt } | Tested | Unmounted | Failed { error, detail })`
+- `Prompt { id, kind: HostKey { host, fingerprint, previous: Option<fingerprint> } | Passphrase { key_path } | Password }`
 - `Log { level, msg }`
 
 Le mode `--test` fait le même parcours (connexion, authentification, `stat` du chemin distant) sans monter, puis émet `State(Tested)` ou `Failed`.
@@ -106,8 +106,8 @@ Opérations async : `lookup`, `getattr`, `setattr`, `readdir`, `read`, `write`, 
 ### Canaux SFTP
 
 `sftp-server` d'OpenSSH traite les requêtes d'une session en série. Une connexion SSH porte donc plusieurs sous-systèmes SFTP :
-- **1 canal métadonnées** (stat, readdir, open, rename, etc.) ;
-- **3 canaux données** (read, write), répartis par fichier. Chacun est un processus `sftp-server` distinct sur le serveur.
+- **1 canal métadonnées** (stat, readdir, rename, etc.) ;
+- **3 canaux données**, répartis par fichier. Chacun est un processus `sftp-server` distinct sur le serveur. Un handle SFTP n'existe que dans le processus qui l'a ouvert : `open`, `read`, `write`, `fsync` et `close` d'un fichier passent tous par son canal de données.
 
 La fenêtre SSH est élargie (~16 MiB) pour les liens à forte latence. Les requêtes sont pipelinées : plusieurs requêtes en vol par canal.
 
@@ -124,7 +124,7 @@ Table bidirectionnelle `chemin ↔ u64`, stable pendant toute la durée du monta
 
 ### Lecture
 
-- **Cache LRU de handles SFTP ouverts** (~256 entrées, fermeture après 5 s d'inactivité). NFS n'ayant ni open ni close, il évite de rouvrir le fichier à chaque READ.
+- **Cache LRU de handles SFTP ouverts** (~256 entrées, fermeture après 5 s d'inactivité). NFS n'ayant ni open ni close, il évite de rouvrir le fichier à chaque READ. Chaque entrée retient son canal de données ; un handle en cours d'utilisation n'est ni expiré ni évincé.
 - **Read-ahead** dès qu'une lecture séquentielle est détectée. La fenêtre grandit de 128 KiB à 8 MiB, en requêtes de la taille annoncée par `limits@openssh.com` (32 KiB sinon). Les lectures aléatoires partent directement.
 - Pas de cache disque : on s'appuie sur le cache de pages du noyau (client NFS macOS, Cache Manager Windows via WinFsp).
 
@@ -164,11 +164,11 @@ Règle : **aucune écriture n'est déclarée réussie avant que le serveur l'ait
   - `DATA_SYNC` ou `FILE_SYNC` : écriture acquittée, puis `fsync@openssh.com`, réponse `committed = FILE_SYNC`. Si le `fsync` échoue, `WRITE` échoue (`NFS3ERR_IO`) : on ne répond jamais un niveau inférieur à celui demandé.
 - `COMMIT` → `fsync@openssh.com` ; une erreur renvoie `NFS3ERR_IO`.
 - Verifier d'écriture : `bind_with_generation(addr, fs, generation)`, avec un `generation` aléatoire tiré au démarrage du worker. Dans `nfs3_server`, ce nombre sert à la fois de verifier et de préfixe des file handles : le changer à une reconnexion rendrait tous les handles `STALE`. Il reste donc constant. La perte possible de données non stabilisées pendant une reconnexion est traitée en refusant le `COMMIT` (règle de continuité, §3) et non en changeant de verifier.
-- Lecture seule (serveur sans `fsync@openssh.com`) : `NFSTcpListener::bind_ro`, et montage avec l'option `rdonly` en plus.
+- Lecture seule (serveur sans `fsync@openssh.com`) : `capabilities()` renvoie `ReadOnly` sur le listener de `bind_with_generation` (pour garder le verifier constant), une seule garde partagée refuse chaque procédure d'écriture, `COMMIT` compris (`NFS3ERR_ROFS`), et `getattr`/READDIRPLUS retirent les bits d'écriture (`mode & !0o222`). Montage avec l'option `rdonly` en plus.
 - Le client NFS de macOS rapporte les erreurs d'écritures asynchrones à `close()`/`fsync()` [INFERENCE : vérifié par le test de panne du §9].
 - Le serveur écoute sur `127.0.0.1:0` : un port aléatoire par worker.
 - Montage :
-  `mount_nfs -o vers=3,tcp,port=P,mountport=P,nolocks,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/<profil> <point>`
+  `mount_nfs -o vers=3,tcp,port=P,mountport=P,nolocks,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/<export> <point>`, où `<export>` = les 8 premiers caractères de l'id du profil. Les options de verrou (`nolocks,locallocks` ou `locallocks` seul) sont celles qui permettent un `flock` exclusif au spike du jalon 1 ; cette ligne suit son résultat.
   - `timeo=400,retrans=2` (40 s par tentative) : le timeout noyau doit rester au-dessus de la fenêtre d'attente de reconnexion de `RemoteFs` (30 s), sinon le noyau renvoie une erreur avant la fin de la reconnexion.
   - `locallocks` : verrous locaux, suffisants pour un client unique (SQLite, IDE).
   - `soft` : une opération échoue après le timeout au lieu de bloquer le Finder.
@@ -181,10 +181,10 @@ Règle : **aucune écriture n'est déclarée réussie avant que le serveur l'ait
 
 - `winfsp::FileSystemContext` implémenté sur `RemoteFs`.
 - Montage sur une lettre de lecteur (par défaut la première libre en partant de `Z:`) ou sur un dossier vide. Libellé du volume = nom du profil.
-- `FileInfoTimeout` aligné sur le TTL : cache de métadonnées WinFsp et Cache Manager actifs.
+- `FileInfoTimeout` aligné sur le TTL : cache de métadonnées WinFsp actif. Cache Manager : [EN ATTENTE du spike WinFsp du jalon 1 : la crate `winfsp` ne le documente actif qu'avec `FileInfoTimeout = u32::MAX` ; le spike mesure s'il l'est à 5000 ms, et cette section et la limite ci-dessous suivent son résultat].
 - `write` répond après les acquittements (§3) ; `flush` fait `fsync@openssh.com` et renvoie son erreur à `FlushFileBuffers`. `cleanup` ne renvoie rien, donc aucune erreur n'y est différée. Pour la lecture seule (serveur sans `fsync@openssh.com`), `VolumeParams::read_only_volume(true)`.
 - `flush_and_purge_on_cleanup = true` : les données en cache sont poussées au serveur à la fermeture du dernier handle, au lieu d'attendre le lazy writer.
-- **Limite** : une écriture faite par le lazy writer après le retour de `WriteFile` n'a plus d'appelant. Une application qui n'appelle pas `FlushFileBuffers` ne voit pas l'échec : il apparaît seulement dans le message système « Échec de l'écriture différée » et dans la notification de l'app (§3), comme sur un partage SMB. Si le test de panne du §9 rend ce comportement inacceptable, on coupe le cache de données (`FileInfoTimeout = 0`) et on mesure le coût au banc [INFERENCE : effet exact de `FileInfoTimeout = 0` sur le Cache Manager à confirmer au jalon 3].
+- **Limite** (si le Cache Manager est actif, voir ci-dessus) : une écriture faite par le lazy writer après le retour de `WriteFile` n'a plus d'appelant. Une application qui n'appelle pas `FlushFileBuffers` ne voit pas l'échec : il apparaît seulement dans le message système « Échec de l'écriture différée » et dans la notification de l'app (§3), comme sur un partage SMB. Le remède éventuel (réglage de `FileInfoTimeout`) est choisi d'après le spike du jalon 1 et le test de panne du §9.
 - Volume déclaré sensible à la casse, conformément au serveur.
 - Erreurs SFTP traduites en `NTSTATUS`.
 - WinFsp absent au démarrage : message dans l'UI avec un lien d'installation. L'installeur de l'app enchaîne normalement le MSI WinFsp (§10).
@@ -321,7 +321,7 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
 
 ## 8. Erreurs et journalisation
 
-- `engine::Error` (`thiserror`) recense les causes : `AuthRejected`, `HostKeyUnknown`, `HostKeyChanged`, `Unreachable`, `RemotePathMissing`, `PermissionDenied`, `SessionLost`, `MountPointBusy`, `WinFspMissing`, `Io`.
+- `engine::Error` (`thiserror`) recense les causes : `AuthRejected`, `HostKeyUnknown`, `HostKeyChanged`, `Unreachable`, `RemotePathMissing`, `NotFound`, `PermissionDenied`, `AlreadyExists`, `NotEmpty`, `Unsupported`, `SessionLost`, `MountPointBusy`, `WinFspMissing`, `Io`. SFTP v3 renvoie `SSH_FX_FAILURE` pour « existe déjà » et « non vide » : `RemoteFs` les distingue par un `lstat` après l'échec.
 - Chaque variante fournit une traduction NFS3 (`nfsstat3`), une traduction `NTSTATUS` et une clé i18n pour le message utilisateur. L'UI n'affiche jamais de chaîne d'erreur brute.
 - `tracing` : un fichier tournant par profil (`tracing-appender`) dans le dossier de données de l'app ; journal de l'app à part. Les réglages ont un bouton « Ouvrir le dossier des logs ».
 

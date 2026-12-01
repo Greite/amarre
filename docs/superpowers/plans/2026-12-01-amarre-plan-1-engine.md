@@ -15,22 +15,26 @@
 ## Global Constraints
 
 - Toolchain `1.97` fixée par `rust-toolchain.toml`, `edition = "2024"`, licence `MIT OR Apache-2.0` sur chaque crate.
-- Dépendances : `russh = "0.65"`, `russh-sftp = { version = "4.0", features = ["raw-string"] }`, `nfs3_server = "0.11.1"` (BSD-3-Clause, cible Unix), `nfs3_client = "0.9"` (dev-dependency), `winfsp = "=0.13.2"` (cible Windows uniquement), `ssh2-config = "0.9"`, `tokio = { version = "1", features = ["full"] }`. Aucune autre dépendance sans justification dans le message de commit.
-- Valeurs fixées par la spec, à reprendre telles quelles dans `engine::config` (Task 9) :
+- Dépendances : `russh = "0.65"`, `russh-sftp = { version = "4.0", features = ["raw-string"] }`, `nfs3_server = "0.11.1"` (BSD-3-Clause, cible Unix), `nfs3_client = { version = "0.9", features = ["tokio"] }` (dev-dependency), `winfsp = "=0.13.2"` (cible Windows uniquement ; aussi en `[target.'cfg(windows)'.build-dependencies]` avec la feature `delayload` d'`engine` et d'`app`, Tasks 19 et 20), `ssh2-config = "0.9"`, `tokio = { version = "1", features = ["full"] }`, `serde`/`serde_json`, `thiserror = "2"`, `tracing`. Autorisées en plus : `uuid` (Task 6), `dirs` (Task 7), `futures` et `bytes` (Task 14), `libc` (`getuid`, Task 16), `tracing-appender` (Task 20) ; en dev-dependencies `sha2` et `tempfile` ; `objc2-net-fs` seulement si le plan B de la Task 2 est retenu. Pas de crate d'aléa : le `generation` NFS est `SystemTime::now()` en nanosecondes, tronqué en `u64`. Aucune autre dépendance sans justification dans le message de commit.
+- Valeurs fixées par la spec, à reprendre telles quelles dans `engine::config` (Tasks 8 et 9), et nulle part ailleurs en littéral :
   - TTL du cache d'attributs, du cache de listings et du cache négatif : **5 s** ;
   - cache de handles : **256 entrées**, fermeture après **5 s** d'inactivité ;
   - read-ahead : de **128 KiB** à **8 MiB** ;
   - taille d'une requête SFTP : `limits@openssh.com` si disponible, sinon **32 KiB** ;
-  - canaux : **1** métadonnées + **3** données ; fenêtre SSH **16 MiB** ;
-  - keepalive **15 s**, coupure après **3** réponses manquées ;
+  - canaux : **1** métadonnées + **3** données ; fenêtre SSH **16 MiB** (`TransportConfig`, Task 8) ;
+  - keepalive **15 s**, coupure après **3** réponses manquées (`TransportConfig`, Task 8) ;
   - reconnexion : attente des opérations jusqu'à **30 s**, **5** tentatives au maximum.
-- macOS : `mount_nfs -o vers=3,tcp,port=P,mountport=P,nolocks,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/<export> <point>`. Point de montage par défaut `~/Mounts/<nom du profil>`.
+- Valeurs propres au plan, dans `engine::config` (Task 9) : délai d'une requête SFTP `request_timeout = 30 s`, backoff de reconnexion `backoff_base = 1 s` doublé à chaque tentative.
+- macOS : `mount_nfs -o vers=3,tcp,port=P,mountport=P,nolocks,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/<export> <point>`, avec `<export>` = les 8 premiers caractères de l'id du profil. Les options de verrou sont celles retenues par le spike de la Task 2 (`nolocks,locallocks` ou `locallocks` seul) ; la chaîne ci-dessus est la candidate de départ. Point de montage par défaut `~/Mounts/<nom du profil>`.
 - Windows : `file_info_timeout = 5000` ms, `case_sensitive_search = true`, `flush_and_purge_on_cleanup = true`. Lettre par défaut : la première libre en descendant depuis `Z:`.
 - Écritures (spec §3 et §4) : un appel d'écriture ne répond qu'après **tous** les acquittements SFTP. Un `WRITE` NFS demandé en `DATA_SYNC`/`FILE_SYNC`, `COMMIT` et le `flush` WinFsp passent par `fsync@openssh.com`. On ne répond jamais un niveau de stabilité inférieur à celui demandé (RFC 1813 §3.3.7) : si le `fsync` échoue, l'opération échoue. Serveur qui n'annonce pas `fsync@openssh.com` → **montage en lecture seule**.
 - Les secrets ne passent que par stdin. Tout type qui en porte un a un `Debug` qui affiche `***`.
 - Noms de fichiers : octets bruts (`Vec<u8>`) de bout en bout, sans normalisation Unicode.
 - Git : travail sur `feature/engine-headless-mount`, commits conventionnels, intégration en fast-forward sur `main`. **Ne jamais forcer `user.name`/`user.email`.**
 - Les tâches Windows se vérifient sur le runner `windows-latest` (WinFsp installé par `choco install winfsp -y`). Le spike UI (Task 4) demande une machine Windows 11 x64 avec écran.
+- Les listes **Files** omettent les retouches de routine : `lib.rs`, `Cargo.toml`, `ci.yml`, `tests/support/mod.rs`, `docs/spikes.md` ; les implémenteurs peuvent les modifier.
+- Vérifier = `cargo test -p engine --lib <module>` pour les tests unitaires, `cargo test -p engine --test <fichier>` pour les fichiers d'intégration (`-- --include-ignored` quand ils demandent Docker).
+- Étapes qu'un agent ne peut pas observer (fenêtre et tray de la Task 4, échec visible seulement sur le runner Windows à la Task 19) : l'implémenteur les rapporte « non vérifié par l'implémenteur », et le contrôleur vérifie (capture d'écran, log CI).
 
 ## Review Focus
 
@@ -40,7 +44,7 @@
 4. **Fichier de plus de 4 GiB** : une écriture à l'offset 5 GiB, puis la relecture et la taille, sont exactes (pas de troncature 32 bits). Test : Task 14 `write_and_read_beyond_4gib`.
 5. **`remote_path` relatif ou commençant par `~`** : il est résolu par `realpath` côté serveur, la racine du montage est le dossier attendu, et un chemin inexistant donne `RemotePathMissing`. Test : Task 9 `remote_path_resolution`.
 6. **Niveau de stabilité NFS** : `committed` n'est jamais plus faible que `stable` ; `COMMIT` et les `WRITE` stables échouent si le `fsync` échoue ; sans `fsync@openssh.com`, tout `WRITE` donne `NFS3ERR_ROFS`. Tests : Task 17, sur le fil avec `nfs3_client`.
-7. **Reconnexion entre une écriture `UNSTABLE` et son `COMMIT`** : le serveur a pu perdre son cache. Le `COMMIT` (ou le `fsync`/`flush`) doit échouer, et pas réussir sur l'ancien contenu avec le même verifier. Tests : Task 15 `fsync_refuses_after_reconnect_with_lost_cache`, Task 17 `commit_refused_after_reconnect_with_lost_cache`.
+7. **Reconnexion entre une écriture `UNSTABLE` et son `COMMIT`** : le serveur a pu perdre son cache. Le `COMMIT` (ou le `fsync`/`flush`) doit échouer, et pas réussir sur l'ancien contenu avec le même verifier. Le retry unique de la Task 15 refait toute l'opération `RemoteFs` (génération relue, contrôle de continuité refait), jamais le seul appel SFTP. Tests : Task 15 `fsync_refuses_after_reconnect_with_lost_cache`, Task 17 `commit_refused_after_reconnect_with_lost_cache`.
 
 ---
 
@@ -55,19 +59,19 @@
 - Create: `ci/setup-sshd-macos.sh`, `ci/setup-sshd-windows.ps1`
 
 **Interfaces:**
-- Produces: variables d'environnement CI `AMARRE_TEST_SSH=user@127.0.0.1:22` et `AMARRE_TEST_SSH_KEY=<chemin de clé privée sans passphrase>`, exportées par les deux scripts. Elles sont consommées par la Task 21.
+- Produces: variables d'environnement CI `AMARRE_TEST_SSH=user@127.0.0.1:22` et `AMARRE_TEST_SSH_KEY=<chemin de clé privée sans passphrase>`, exportées par les deux scripts. Elles sont consommées par les Tasks 19 et 21. Les tests qui en dépendent sont `#[ignore]` sans condition, lisent les deux variables et font `panic!` avec un message clair si l'une manque (jamais de saut silencieux) ; la CI les lance avec `--include-ignored`.
 
 - [ ] **Step 1 : créer la branche et le workspace**
 
-`git switch -c feature/engine-headless-mount`. Le workspace a `members = ["crates/*"]` et `resolver = "3"`. `crates/engine/src/lib.rs` est vide pour l'instant. `.gitignore` contient `target/`.
+`git switch -c feature/engine-headless-mount`. Le workspace a `members = ["crates/*"]`, `exclude = ["spikes"]` et `resolver = "3"`. `crates/engine/src/lib.rs` est vide pour l'instant. `.gitignore` contient `target/`.
 
 - [ ] **Step 2 : écrire `ci/setup-sshd-macos.sh`**
 
-Le script génère une clé ed25519 sans passphrase dans `$RUNNER_TEMP`, l'ajoute à `~/.ssh/authorized_keys`, active sshd (`sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist`), ajoute la clé d'hôte locale à `~/.ssh/known_hosts` (`ssh-keyscan`) et vérifie avec `ssh -o BatchMode=yes -i KEY $USER@127.0.0.1 'echo ok'` puis `echo 'ls' | sftp -b - -i KEY $USER@127.0.0.1`. Il exporte `AMARRE_TEST_SSH`/`AMARRE_TEST_SSH_KEY` dans `$GITHUB_ENV`.
+Le script génère une clé ed25519 sans passphrase dans `$RUNNER_TEMP`, l'ajoute à `~/.ssh/authorized_keys`, active sshd (`sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist`), ajoute la clé d'hôte locale à `~/.ssh/known_hosts` (`ssh-keyscan`) et vérifie avec `ssh -o BatchMode=yes -i KEY $USER@127.0.0.1 'echo ok'`, puis `echo 'ls' | sftp -b - -i KEY $USER@127.0.0.1`, puis `echo bye | sftp -vvv -b - -i KEY $USER@127.0.0.1 2>&1 | grep -c 'fsync@openssh.com'` (extension annoncée par le `sftp-server` du runner). Il exporte `AMARRE_TEST_SSH`/`AMARRE_TEST_SSH_KEY` dans `$GITHUB_ENV`.
 
 - [ ] **Step 3 : écrire `ci/setup-sshd-windows.ps1`**
 
-`Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0`, `Start-Service sshd`, clé dans `C:\ProgramData\ssh\administrators_authorized_keys` (ACL : Administrators et SYSTEM uniquement), puis les mêmes vérifications `ssh`/`sftp` et le même export.
+`Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0`, `Start-Service sshd`, clé dans `C:\ProgramData\ssh\administrators_authorized_keys` (ACL : Administrators et SYSTEM uniquement), puis les mêmes vérifications `ssh`/`sftp` (comptage `fsync@openssh.com` compris) et le même export.
 
 - [ ] **Step 4 : écrire `.github/workflows/ci.yml`**
 
@@ -83,7 +87,7 @@ Attendu : les 3 jobs sont verts et les étapes de sonde affichent `ok` et une li
 
 - [ ] **Step 6 : consigner les sondes**
 
-Créer `docs/spikes.md`, section « Runners CI » : ce qui a marché sur chaque OS ; en cas d'échec, l'erreur exacte et la décision prise. Si sshd est impossible sur un runner, les E2E de cet OS passent en checklist manuelle (Task 21, Step 6).
+Créer `docs/spikes.md`, section « Runners CI » : ce qui a marché sur chaque OS, et le comptage `fsync@openssh.com` de chaque OS ; en cas d'échec, l'erreur exacte et la décision prise. Si sshd est impossible sur un runner, les E2E de cet OS passent en checklist manuelle (Task 21, Step 6). Si le comptage vaut 0 sous Windows, tout montage Windows sera en lecture seule : le signaler au contrôleur, qui tranche le sort des scénarios d'écriture Windows de la Task 21.
 
 - [ ] **Step 7 : commit**
 
@@ -103,17 +107,22 @@ mkdir -p /tmp/nfs-src && echo hello > /tmp/nfs-src/a.txt
 cargo run --release -p nfs3_server --example mirrorfs --features fs_util -- /tmp/nfs-src 127.0.0.1 11111
 ```
 
-Le serveur écoute sur le port `P = 11111`.
+Le serveur écoute sur le port `11111`. Les arguments de `mirrorfs` sont ceux de l'exemple réel du dépôt cloné (lire son source) : adapter la commande ci-dessus si elle diffère.
 
 - [ ] **Step 2 : monter en utilisateur normal**
 
 ```bash
 mkdir -p ~/Mounts/spike
-mount_nfs -o vers=3,tcp,port=P,mountport=P,nolocks,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/ ~/Mounts/spike
-cat ~/Mounts/spike/a.txt && echo x > ~/Mounts/spike/b.txt && umount ~/Mounts/spike
+lock() { perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or die "open: $!\n"; flock($f, LOCK_EX | LOCK_NB) or die "flock: $!\n"; print "flock ok\n"' "$1"; }
+for locks in nolocks,locallocks locallocks; do
+  echo "== $locks"
+  mount_nfs -o vers=3,tcp,port=11111,mountport=11111,$locks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/ ~/Mounts/spike
+  cat ~/Mounts/spike/a.txt && echo x > ~/Mounts/spike/b.txt && lock ~/Mounts/spike/a.txt
+  umount ~/Mounts/spike
+done
 ```
 
-Attendu : `hello`, puis `b.txt` présent dans `/tmp/nfs-src`, puis un démontage sans erreur, **le tout sans `sudo`**.
+Attendu, pour chaque jeu d'options : `hello`, puis `b.txt` présent dans `/tmp/nfs-src`, puis un démontage sans erreur, **le tout sans `sudo`**. Noter pour chacun si le `flock` exclusif affiche `flock ok` ou son erreur.
 
 - [ ] **Step 3 : si le Step 2 échoue, essayer le plan B NetFS**
 
@@ -121,8 +130,8 @@ Attendu : `hello`, puis `b.txt` présent dans `/tmp/nfs-src`, puis un démontage
 
 - [ ] **Step 4 : consigner**
 
-Dans `docs/spikes.md`, noter la commande ou l'API qui marche, le message d'erreur exact de chaque échec, et la version de macOS.
-**Porte :** si ni `mount_nfs` ni NetFS ne montent sans root, s'arrêter et revenir à la spec avec l'utilisateur. Sinon, la Task 18 utilise la voie retenue.
+Dans `docs/spikes.md`, noter la commande ou l'API qui marche, le message d'erreur exact de chaque échec, la version de macOS, et le jeu d'options de verrou retenu : celui dont le `flock` exclusif réussit (si les deux réussissent, garder `nolocks,locallocks`).
+**Porte :** si ni `mount_nfs` ni NetFS ne montent sans root, s'arrêter et revenir à la spec avec l'utilisateur. Sinon, la Task 18 utilise la voie et les options de verrou retenues, et la chaîne d'options de la spec (§4) est alignée dessus.
 
 - [ ] **Step 5 : commit**
 
@@ -131,21 +140,21 @@ Dans `docs/spikes.md`, noter la commande ou l'API qui marche, le message d'erreu
 ### Task 3 : spike, WinFsp « hello »
 
 **Files:**
-- Create: `spikes/winfsp-hello/` (crate hors workspace, supprimée à la fin du jalon 3)
+- Create: `spikes/winfsp-hello/` (package autonome avec sa propre table `[workspace]`, hors du workspace racine par `exclude = ["spikes"]` ; supprimé à la fin du jalon 3)
 - Modify: `.github/workflows/ci.yml` (job `spike-winfsp`, retiré avec la crate)
 - Modify: `docs/spikes.md`
 
 - [ ] **Step 1 : écrire le système de fichiers minimal**
 
-`spikes/winfsp-hello` implémente `FileSystemContext` pour un FS en lecture seule à un seul fichier, `hello.txt` contenant `hello`. Il utilise `winfsp = "=0.13.2"`, avec un `build.rs` qui appelle `winfsp::build::winfsp_link_delayload()`. `main` appelle `winfsp_init()`, construit `VolumeParams` (`case_sensitive_search(true)`, `file_info_timeout(5000)`, `flush_and_purge_on_cleanup(true)`), puis `FileSystemHost::new`, `mount("X:")` et `start()`, et dort 30 s.
+`spikes/winfsp-hello` implémente `FileSystemContext` et `AsyncFileSystemContext` pour un FS en lecture seule à un seul fichier, `hello.txt` contenant `hello`. La lecture passe par `read_async`, qui compte ses appels (`AtomicU64`). Il utilise `winfsp = "=0.13.2"`, en dépendance et en `[build-dependencies]` (feature `delayload`), avec un `build.rs` qui appelle `winfsp::build::winfsp_link_delayload()`. `main` lit `T` en argument, appelle `winfsp_init()`, construit `VolumeParams` (`case_sensitive_search(true)`, `file_info_timeout(T)`, `flush_and_purge_on_cleanup(true)`), puis `FileSystemHost::new_async`, `mount("X:")` et `start()`, dort 30 s, et affiche le compteur de `read_async` en sortant.
 
 - [ ] **Step 2 : job CI**
 
-Le job `spike-winfsp` installe WinFsp, lance le binaire en arrière-plan, attend 5 s, puis vérifie avec `Get-Content X:\hello.txt` (attendu : `hello`) et `cmd /c dir X:\`.
+Le job `spike-winfsp` installe WinFsp et lance le binaire deux fois, avec `T = 5000` puis `T = 4294967295` (`u32::MAX`). Chaque fois : binaire en arrière-plan, attente 5 s, `Get-Content X:\hello.txt` (attendu : `hello`) et `cmd /c dir X:\`, puis une ouverture unique de `X:\hello.txt` sans tampon .NET (`FileStream` avec `bufferSize = 1`) : lire, revenir à 0, relire, fermer ; enfin lecture du compteur affiché. Si la relecture n'a pas atteint `read_async`, le Cache Manager est actif pour ce `T`.
 
 - [ ] **Step 3 : consigner**
 
-Noter dans `docs/spikes.md` les points de friction de la crate : build, `delayload`, signatures réellement nécessaires.
+Noter dans `docs/spikes.md` les points de friction de la crate : build, `delayload`, signatures réellement nécessaires ; et, pour chaque `T`, si le Cache Manager est actif. La section WinFsp de la spec (§4, marquée en attente) et la Task 21 Step 5 suivent ce résultat.
 **Porte :** un échec bloquant ici → revenir à l'utilisateur avant la Task 19.
 
 - [ ] **Step 4 : commit**
@@ -168,7 +177,7 @@ Une fenêtre avec un `Button` et un `Input` de `gpui-component`, thème clair/so
 
 - [ ] **Step 3 : vérifier sur macOS (cette machine)**
 
-`cargo run` : le menu du tray répond, le compteur change dans la fenêtre, et l'app survit à la fermeture de la fenêtre.
+`cargo run` : le menu du tray répond, le compteur change dans la fenêtre, et l'app survit à la fermeture de la fenêtre. Non observable par un agent : rapporter « non vérifié par l'implémenteur » ; le contrôleur vérifie sur capture d'écran.
 
 - [ ] **Step 4 : vérifier sur Windows 11**
 
@@ -193,12 +202,27 @@ Noter dans `docs/spikes.md` les crates et features retenues, la façon de faire 
 
 **Interfaces:**
 - Produces :
-  - `pub enum Error` (`thiserror`), variantes : `AuthRejected`, `HostKeyUnknown { fingerprint: String }`, `HostKeyChanged { fingerprint: String, previous: String }`, `Unreachable(String)`, `RemotePathMissing(String)`, `NotFound`, `PermissionDenied`, `Unsupported`, `SessionLost`, `MountPointBusy(String)`, `WinFspMissing`, `Io(String)` ;
+  - `pub enum Error` (`thiserror`), variantes : `AuthRejected`, `HostKeyUnknown { fingerprint: String }`, `HostKeyChanged { fingerprint: String, previous: String }`, `Unreachable(String)`, `RemotePathMissing(String)`, `NotFound`, `PermissionDenied`, `AlreadyExists`, `NotEmpty`, `Unsupported`, `SessionLost`, `MountPointBusy(String)`, `WinFspMissing`, `Io(String)` ;
   - `pub type Result<T> = std::result::Result<T, Error>` ;
   - `#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)] pub enum ErrorKind`, une variante par variante d'`Error`, en `snake_case` ;
   - `Error::kind(&self) -> ErrorKind` ;
   - `ErrorKind::i18n_key(self) -> &'static str`, au format `"error.<snake_case>"` ;
   - `impl From<russh_sftp::client::error::Error> for Error`.
+
+Correspondance de chaque variante, reprise telle quelle par `to_nfsstat` (Task 16) et `to_ntstatus` (Task 19), en `match` exhaustif sur `ErrorKind` (sans `_`), et testée variante par variante :
+
+| `ErrorKind` | `nfsstat3` | `NTSTATUS` |
+|---|---|---|
+| `NotFound` | `NFS3ERR_NOENT` | `STATUS_OBJECT_NAME_NOT_FOUND` |
+| `PermissionDenied` | `NFS3ERR_ACCES` | `STATUS_ACCESS_DENIED` |
+| `AlreadyExists` | `NFS3ERR_EXIST` | `STATUS_OBJECT_NAME_COLLISION` |
+| `NotEmpty` | `NFS3ERR_NOTEMPTY` | `STATUS_DIRECTORY_NOT_EMPTY` |
+| `Unsupported` | `NFS3ERR_NOTSUPP` | `STATUS_NOT_SUPPORTED` |
+| `MountPointBusy` | `NFS3ERR_IO` | `STATUS_SHARING_VIOLATION` |
+| `Io`, `SessionLost` | `NFS3ERR_IO` | `STATUS_UNEXPECTED_IO_ERROR` |
+| `AuthRejected`, `HostKeyUnknown`, `HostKeyChanged`, `Unreachable`, `RemotePathMissing`, `WinFspMissing` (avant montage seulement) | `NFS3ERR_IO` | `STATUS_UNEXPECTED_IO_ERROR` |
+
+Les chemins d'écriture (`WRITE`/`COMMIT` NFS, `write`/`flush` WinFsp) ont leur propre correspondance, plus étroite (spec §3 ; Tasks 17 et 19).
 
 - [ ] **Step 1 : tests**
 
@@ -220,15 +244,15 @@ Noter dans `docs/spikes.md` les crates et features retenues, la façon de faire 
 
 - [ ] **Step 2 : vérifier l'échec**
 
-`cargo test -p engine error` → erreurs de compilation (symboles absents).
+`cargo test -p engine --lib error` → erreurs de compilation (symboles absents).
 
 - [ ] **Step 3 : implémenter**
 
-Correspondance : `Status(NoSuchFile)` → `NotFound`, `Status(PermissionDenied)` → `PermissionDenied`, `Status(OpUnsupported)` → `Unsupported`, tout autre `Status` → `Io(message)`, `IO`/`Timeout`/`UnexpectedBehavior` → `SessionLost`, `Limited`/`UnexpectedPacket` → `Io`.
+Correspondance : `Status(NoSuchFile)` → `NotFound`, `Status(PermissionDenied)` → `PermissionDenied`, `Status(OpUnsupported)` → `Unsupported`, tout autre `Status` → `Io(message)`, `IO`/`Timeout`/`UnexpectedBehavior` → `SessionLost`, `Limited`/`UnexpectedPacket` → `Io`. `Status(Failure)` reste `Io` ici : `RemoteFs` en tire `AlreadyExists`/`NotEmpty` (Task 13).
 
 - [ ] **Step 4 : vérifier**
 
-`cargo test -p engine error` → PASS.
+`cargo test -p engine --lib error` → PASS.
 
 - [ ] **Step 5 : commit**
 
@@ -240,19 +264,19 @@ Correspondance : `Status(NoSuchFile)` → `NotFound`, `Status(PermissionDenied)`
 - Create: `crates/engine/src/profile.rs`, `crates/engine/src/worker/mod.rs` (déclare `pub mod protocol;`), `crates/engine/src/worker/protocol.rs`
 
 **Interfaces:**
-- Produces (`engine::profile`), tout en `#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]` :
+- Produces (`engine::profile`), tout en `#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]`, sauf `Secret`, qui n'a pas de `derive(Debug)` :
   - `pub struct Profile { pub id: Uuid, pub name: String, pub host: String, pub port: u16, pub user: String, pub remote_path: String, pub mount_point: MountTarget, pub auth: Auth, pub auto_mount: bool }`
   - `#[serde(tag = "kind", rename_all = "snake_case")] pub enum Auth { Agent, Key { path: PathBuf }, Password }`
   - `#[serde(tag = "kind", content = "value", rename_all = "snake_case")] pub enum MountTarget { Path(PathBuf), Drive(char) }`
   - `#[serde(transparent)] pub struct Secret(String)`, avec `Secret::new(String)`, `Secret::expose(&self) -> &str`, et un `Debug` manuel qui écrit `Secret(***)`.
-- Produces (`engine::worker::protocol`). `Command` et `Event` sont en `#[serde(tag = "type", rename_all = "snake_case")]`. Les autres enums gardent le tag externe par défaut de serde, avec `#[serde(rename_all = "snake_case")]` : une variante unitaire devient une chaîne (`"connecting"`), une variante à champs devient un objet (`{"reconnecting":{"attempt":2}}`).
+- Produces (`engine::worker::protocol`). Tous les types du protocole dérivent `Debug, Clone, PartialEq, Serialize, Deserialize`. `Command` et `Event` sont en `#[serde(tag = "type", rename_all = "snake_case")]`. Les autres enums gardent le tag externe par défaut de serde, avec `#[serde(rename_all = "snake_case")]` : une variante unitaire devient une chaîne (`"connecting"`), une variante à champs devient un objet (`{"reconnecting":{"attempt":2}}`).
   - `pub enum Command { Start { profile: Profile, secret: Option<Secret> }, PromptReply { id: u32, answer: PromptAnswer }, Unmount { force: bool } }`
   - `pub enum PromptAnswer { Accept, Reject, Secret { value: Secret } }`
   - `pub enum Event { State { state: MountState }, Prompt { id: u32, kind: PromptKind }, Log { level: LogLevel, msg: String } }`
   - `pub enum MountState { Connecting, Mounted { path: String, read_only: bool }, Reconnecting { attempt: u32 }, Tested, Unmounted, Failed { error: ErrorKind, detail: String } }`
   - `pub enum PromptKind { HostKey { host: String, fingerprint: String, previous: Option<String> }, Passphrase { key_path: PathBuf }, Password }`
   - `pub enum LogLevel { Info, Warn, Error }`
-  - `pub fn encode(e: &Event) -> String` (une ligne JSON, sans `\n` final) et `pub fn decode_command(line: &str) -> Result<Command, serde_json::Error>`.
+  - `pub fn encode<T: Serialize>(v: &T) -> String` (une ligne JSON, sans `\n` final), `pub fn decode_command(line: &str) -> Result<Command, serde_json::Error>` et `pub fn decode_event(line: &str) -> Result<Event, serde_json::Error>` (utilisé par les tests de `crates/app`).
 
 - [ ] **Step 1 : tests**
 
@@ -269,14 +293,14 @@ Correspondance : `Status(NoSuchFile)` → `NotFound`, `Status(PermissionDenied)`
     assert_eq!(line, r#"{"type":"state","state":{"reconnecting":{"attempt":2}}}"#);
     assert!(!line.contains('\n'));
 }
-#[test] fn start_round_trips() { /* encode puis decode de Command::Start == original */ }
+#[test] fn start_round_trips() { /* decode_command(&encode(&start)) == start, pour un Command::Start complet */ }
 ```
 
 `MountState` garde le format externe par défaut de serde : la chaîne attendue ci-dessus fait foi.
 
-- [ ] **Step 2 : vérifier l'échec** — `cargo test -p engine protocol` → échec de compilation.
+- [ ] **Step 2 : vérifier l'échec** — `cargo test -p engine --lib protocol` → échec de compilation.
 - [ ] **Step 3 : implémenter** les types. `uuid = { version = "1", features = ["serde", "v4"] }`.
-- [ ] **Step 4 : vérifier** — `cargo test -p engine protocol` → PASS.
+- [ ] **Step 4 : vérifier** — `cargo test -p engine --lib protocol` → PASS.
 - [ ] **Step 5 : commit** — `feat(engine): profile types and worker JSON-lines protocol`
 
 ### Task 7 : import de `~/.ssh/config`
@@ -303,61 +327,65 @@ const CFG: &str = "Host web\n  HostName web1.example.com\n  User deploy\n  Port 
 ```
 
 - [ ] **Step 2 : vérifier l'échec**, puis **Step 3 : implémenter** avec `ssh2_config::SshConfig::default().parse(&mut text.as_bytes(), ParseRule::ALLOW_UNKNOWN_FIELDS)`. Ignorer les `Host` qui contiennent `*`, `?` ou `!`. `HostName` vaut l'alias par défaut, `Port` vaut 22 par défaut, `~` est développé avec `dirs::home_dir()`. Une erreur de parsing renvoie une liste vide.
-- [ ] **Step 4 : vérifier** — `cargo test -p engine config_import` → PASS.
+- [ ] **Step 4 : vérifier** — `cargo test -p engine --lib config_import` → PASS.
 - [ ] **Step 5 : commit** — `feat(engine): import hosts from ssh_config`
 
 ### Task 8 : banc OpenSSH Docker et connexion SSH
 
 **Files:**
 - Create: `crates/engine/tests/fixtures/sshd/Dockerfile`, `sshd_config`, `ssh_host_ed25519_key[.pub]`, `ssh_host_ed25519_key_alt[.pub]`, `id_ed25519[.pub]` (sans passphrase), `id_ed25519_enc[.pub]` (passphrase `passphrase`). Ce sont des clés de test, à générer par `ssh-keygen` ; ne jamais les réutiliser ailleurs.
-- Create: `crates/engine/tests/support/mod.rs`, `crates/engine/tests/ssh_connect.rs`
+- Create: `crates/engine/tests/support/mod.rs` (commence par `#![allow(dead_code)]` : chaque binaire de test n'en utilise qu'une partie), `crates/engine/tests/ssh_connect.rs`
 - Create: `crates/engine/src/ssh/connect.rs`, `crates/engine/src/ssh/known_hosts.rs`, `crates/engine/src/ssh/prompt.rs`
+- Create: `crates/engine/src/config.rs` (constantes de transport `KEEPALIVE = 15 s`, `KEEPALIVE_MAX = 3`, `WINDOW_SIZE = 16 MiB` ; complété à la Task 9)
 
 **Interfaces:**
 - Produces (`engine::ssh`) :
   - `pub trait Prompter: Send + Sync { fn confirm_host_key(&self, host: &str, fingerprint: &str, previous: Option<&str>) -> impl Future<Output = bool> + Send; fn ask_secret(&self, kind: SecretKind) -> impl Future<Output = Option<Secret>> + Send; }`
   - `pub enum SecretKind { Password, Passphrase { key_path: PathBuf } }`
-  - `pub struct ConnectOptions { pub known_hosts: PathBuf, pub agent_socket: Option<PathBuf> }` ; `ConnectOptions::default_paths()` donne `~/.ssh/known_hosts` et `None` (`SSH_AUTH_SOCK`, ou les pipes Windows).
-  - `pub struct Credentials` (opaque, `Debug` masqué), conservé pour les reconnexions.
+  - `#[derive(Clone, Copy, Debug)] pub struct TransportConfig { pub keepalive: Duration, pub keepalive_max: usize, pub window: u32 }`, dont `Default` reprend `config::{KEEPALIVE, KEEPALIVE_MAX, WINDOW_SIZE}`. Les tests qui veulent un keepalive de 1 s le règlent ici ;
+  - `#[derive(Clone)] pub struct ConnectOptions { pub known_hosts: PathBuf, pub agent_socket: Option<PathBuf>, pub transport: TransportConfig }` ; `ConnectOptions::default_paths()` donne `~/.ssh/known_hosts`, `None` (`SSH_AUTH_SOCK`, ou les pipes Windows) et `TransportConfig::default()`.
+  - `#[derive(Clone)] pub struct Credentials` (opaque, `Debug` masqué), conservé pour les reconnexions. `Clone`, comme `ConnectOptions`, parce que le `Reconnector` (Tasks 9 et 20) est `'static`.
   - `pub async fn connect(p: &Profile, secret: Option<Secret>, opts: &ConnectOptions, prompter: &impl Prompter) -> Result<(SshHandle, Credentials)>`
   - `pub async fn reconnect(p: &Profile, creds: &Credentials, opts: &ConnectOptions) -> Result<SshHandle>`, qui ne prompte jamais : une clé d'hôte inconnue ou changée donne directement l'erreur.
   - `pub type SshHandle = russh::client::Handle<ClientHandler>`.
 - Produces (tests, `tests/support`) :
-  - `TestServer::start() -> TestServer` ;
+  - `TestServer::start() -> TestServer` : réserve un port libre fixe (bind `127.0.0.1:0`, lecture du port, fermeture), puis `docker run -p 127.0.0.1:<port>:22`, si bien que `restart()` garde le port. Si `docker run` échoue sur ce port (course rare), `start` réessaie une fois avec un nouveau port. Même règle pour toutes les variantes `start_*` ;
   - `TestServer::start_with_alt_host_key() -> TestServer` ;
   - `TestServer::profile(&self, auth: Auth) -> Profile`, avec `remote_path = "/home/test"` ;
-  - `TestServer::exec(&self, cmd: &str) -> String` (`docker exec`) ;
-  - `TestServer::pause(&self)`, `unpause(&self)`, `restart(&self)` ;
-  - `fixture_key(name) -> PathBuf` ;
+  - `TestServer::exec(&self, cmd: &str) -> String` : `docker exec -u test -w /home/test <conteneur> sh -c <cmd>` (chemins relatifs à `/home/test`) ;
+  - `TestServer::pause(&self)`, `unpause(&self)`, `restart(&self)`, `stop(&self)` ;
+  - `fixture_key(name) -> PathBuf`, résolu sous `concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures")`, valable depuis `engine` comme depuis `app` (Task 20) ; le `Dockerfile` est trouvé sous la même racine ;
+  - `private_key_copy(name) -> tempfile::TempPath` : copie de la clé en mode 0600, exigé par `ssh-add` ;
   - `AutoPrompter { accept_host: bool, secret: Option<&'static str> }`, qui implémente `Prompter` et compte ses appels.
   - `Drop` fait `docker rm -f`.
 
-Banc : image `alpine:3.22` avec `openssh-server` et `openssh-sftp-server`. Utilisateur `test` (uid 1000), mot de passe `test`. `Subsystem sftp /usr/lib/ssh/sftp-server`, avec un vrai processus par canal. `PasswordAuthentication yes`. Lancement : `docker run -d -p 127.0.0.1::22 --tmpfs /home/test/small:size=64m,uid=1000,gid=1000,mode=0755`. Le port se lit avec `docker port`, et on attend la bannière `SSH-2.0`.
+Banc : image `alpine:3.22` (épinglée : OpenSSH ≥ 9.8, d'où le titre de processus `sshd-session: test@…`) avec `openssh-server` et `openssh-sftp-server`. Utilisateur `test` (uid 1000), mot de passe `amarre-bench-7f3kq9` (distinctif, cherché tel quel par `secret_never_on_argv_or_stdout`, Task 20). Le `Dockerfile` fait `chmod 600` sur les clés d'hôte et crée `ln -s /dev/null /home/test/nullf` (un `fsync` sur un périphérique caractère échoue en `EINVAL`, donc `SSH_FX_FAILURE` : Tasks 14 et 17). `Subsystem sftp /usr/lib/ssh/sftp-server`, avec un vrai processus par canal. `PasswordAuthentication yes`. Lancement : `docker run -d -p 127.0.0.1:<port>:22 --tmpfs /home/test/small:size=64m,uid=1000,gid=1000,mode=0755`, `<port>` étant le port réservé par `start`, puis on attend la bannière `SSH-2.0`. Une session se coupe côté serveur avec `exec("pkill -f 'sshd-session: test@'")` (Tasks 15 et 17).
 
 - [ ] **Step 1 : tests d'intégration** (`tests/ssh_connect.rs`, avec un `known_hosts` temporaire par test)
 
 ```rust
-#[tokio::test] async fn password_auth() { /* Auth::Password + secret "test" → Ok ; ask_secret jamais appelé */ }
+#[tokio::test] async fn password_auth() { /* Auth::Password + secret "amarre-bench-7f3kq9" → Ok ; ask_secret jamais appelé */ }
 #[tokio::test] async fn password_prompted_when_missing() { /* secret None → ask_secret appelé 1 fois, Ok */ }
 #[tokio::test] async fn key_auth_plain() { /* Auth::Key{id_ed25519} → Ok */ }
 #[tokio::test] async fn key_auth_encrypted_prompts_passphrase() { /* id_ed25519_enc, secret None → SecretKind::Passphrase demandé, Ok */ }
 #[tokio::test] async fn wrong_password_is_auth_rejected() { /* kind == ErrorKind::AuthRejected */ }
-#[tokio::test] async fn agent_auth() { /* ssh-agent -a <tmp>/s.sock -D ; ssh-add id_ed25519 ; agent_socket = Some(sock) → Ok */ }
+#[tokio::test] async fn agent_auth() { /* ssh-agent -a <tmp>/s.sock -D ; ssh-add <private_key_copy("id_ed25519")> ; agent_socket = Some(sock) → Ok */ }
 #[tokio::test] async fn unknown_host_accepted_is_learned() { /* confirm_host_key appelé 1 fois ; ensuite known_hosts contient l'hôte ; un 2e connect ne prompte plus */ }
 #[tokio::test] async fn unknown_host_rejected() { /* accept_host=false → HostKeyUnknown, known_hosts inchangé */ }
 #[tokio::test] async fn changed_host_key_shows_previous() {
-    /* learn de la clé principale, puis start_with_alt_host_key → confirm_host_key reçoit previous == Some(empreinte principale) ;
-       refus → HostKeyChanged ; acceptation → known_hosts contient la clé alt et plus la principale */ }
-#[tokio::test] async fn reconnect_never_prompts() { /* reconnect avec une clé d'hôte changée → HostKeyChanged, aucun appel au prompter */ }
+    /* start_with_alt_host_key ; known_hosts amorcé avec une ligne `[127.0.0.1]:<port du serveur alt>` portant la clé d'hôte PRINCIPALE (fixture ssh_host_ed25519_key.pub) ;
+       connect → confirm_host_key reçoit previous == Some(empreinte principale) ;
+       refus → HostKeyChanged dont previous == empreinte principale ; acceptation → known_hosts contient la clé alt et plus la principale */ }
+#[tokio::test] async fn reconnect_never_prompts() { /* même amorçage ; reconnect → HostKeyChanged dont previous == empreinte principale, aucun appel au prompter */ }
 ```
 
 - [ ] **Step 2 : vérifier l'échec** — `cargo test -p engine --test ssh_connect` → échec de compilation.
 
 - [ ] **Step 3 : implémenter**
 
-Config russh :
-- `window_size = 16 * 1024 * 1024`, `maximum_packet_size = 65535` (russh refuse au-delà) ;
-- `keepalive_interval = 15 s`, `keepalive_max = 3`, `nodelay = true`.
+Config russh, construite par `connect` et `reconnect` depuis `opts.transport` (aucun littéral 15 s / 3 / 16 MiB ici) :
+- `window_size = transport.window`, `maximum_packet_size = 65535` (russh refuse au-delà) ;
+- `keepalive_interval = transport.keepalive`, `keepalive_max = transport.keepalive_max`, `nodelay = true`.
 
 Clé d'hôte :
 - `ClientHandler::check_server_key` compare avec `known_hosts` (`russh::keys::check_known_hosts_path`), mémorise la clé reçue dans un `Arc<Mutex<Option<PublicKey>>>`, et refuse la connexion si la clé est inconnue ou changée.
@@ -371,26 +399,28 @@ Authentification :
 - **Agent** : `AgentClient::connect_uds(sock)`, ou `connect_env()` sur Unix ; sur Windows, `connect_named_pipe(r"\\.\pipe\openssh-ssh-agent")` puis `connect_pageant()` en repli. Essayer chaque identité avec `authenticate_publickey_with`.
 - `AuthResult::Failure` → `AuthRejected`. Un échec TCP ou DNS → `Unreachable`.
 
-- [ ] **Step 4 : vérifier** — `cargo test -p engine --test ssh_connect` (Docker requis) → PASS.
+- [ ] **Step 4 : vérifier** — `cargo test -p engine --test ssh_connect` (Docker requis) → PASS. Noter dans `docs/spikes.md`, section « Banc », la sortie de `sshd -V` dans le conteneur (version d'OpenSSH dont dépend le motif `sshd-session: test@`).
 - [ ] **Step 5 : brancher la CI** — le job `linux` lance ces tests ; les jobs macOS et Windows lancent `cargo test --workspace --lib`.
 - [ ] **Step 6 : commit** — `feat(engine): SSH connect with password/key/agent auth and known_hosts prompts`
 
 ### Task 9 : configuration et canaux SFTP
 
 **Files:**
-- Create: `crates/engine/src/config.rs`, `crates/engine/src/ssh/session.rs`, `crates/engine/tests/session.rs`
+- Create: `crates/engine/src/ssh/session.rs`, `crates/engine/tests/session.rs`
+- Modify: `crates/engine/src/config.rs` (Task 8)
 
 **Interfaces:**
 - Produces :
-  - `pub struct SessionConfig { pub data_channels: usize, pub keepalive: Duration, pub keepalive_max: usize, pub request_timeout: Duration, pub reconnect_window: Duration, pub max_attempts: u32, pub backoff_base: Duration }`, avec `Default` = `3, 15 s, 3, 30 s, 30 s, 5, 1 s` ;
-  - `pub const CACHE_TTL: Duration = 5 s`, `HANDLE_CACHE_CAP: usize = 256`, `HANDLE_IDLE: Duration = 5 s`, `READAHEAD_MIN: u32 = 128 * 1024`, `READAHEAD_MAX: u32 = 8 * 1024 * 1024`, `DEFAULT_IO_CHUNK: u32 = 32 * 1024` ;
-  - `pub struct Extensions { pub posix_rename: bool, pub fsync: bool, pub statvfs: bool, pub read_len: u32, pub write_len: u32 }` ;
+  - `pub struct SessionConfig { pub data_channels: usize, pub request_timeout: Duration, pub reconnect_window: Duration, pub max_attempts: u32, pub backoff_base: Duration, pub backoff_max: Duration }`, avec `Default` = `3, 30 s, 30 s, 5, 1 s, 16 s`. Keepalive et fenêtre n'y sont pas : ils vivent dans `TransportConfig` (Task 8) ;
+  - `pub const CACHE_TTL: Duration = 5 s`, `HANDLE_CACHE_CAP: usize = 256`, `HANDLE_IDLE: Duration = 5 s`, `READAHEAD_MIN: u32 = 128 * 1024`, `READAHEAD_MAX: u32 = 8 * 1024 * 1024`, `DEFAULT_IO_CHUNK: u32 = 32 * 1024`, à côté des constantes de transport de la Task 8 ;
+  - `#[derive(Clone, Copy, Debug)] pub struct Extensions { pub posix_rename: bool, pub fsync: bool, pub statvfs: bool, pub read_len: u32, pub write_len: u32 }` ;
   - `pub struct SftpChannels { pub meta: RawSftpSession, pub data: Vec<RawSftpSession>, pub ext: Extensions }` ;
   - `SftpChannels::data_for(&self, ino: u64) -> &RawSftpSession`, qui renvoie `data[ino % len]` ;
   - `pub struct Session` ;
   - `pub type Reconnector = Box<dyn Fn() -> BoxFuture<'static, Result<SshHandle>> + Send + Sync>` ;
-  - `Session::open(handle: SshHandle, cfg: SessionConfig, reconnector: Reconnector) -> Result<Arc<Session>>`. Le `reconnector` est stocké dès maintenant, mais seule la Task 15 s'en sert. Les tests de cette tâche passent `Box::new(|| Box::pin(async { Err(Error::SessionLost) }))` ;
+  - `async fn Session::open(handle: SshHandle, cfg: SessionConfig, reconnector: Reconnector) -> Result<Arc<Session>>`. Le `reconnector` est stocké dès maintenant, mais seule la Task 15 s'en sert. Les tests de cette tâche passent `Box::new(|| Box::pin(async { Err(Error::SessionLost) }))` ;
   - `Session::channels(&self) -> Result<Arc<SftpChannels>>`, qui attend au plus `reconnect_window` pendant une reconnexion (Task 15) ;
+  - `Session::extensions(&self) -> Extensions` : synchrone, dernières extensions connues, mises à jour à chaque reconnexion (Task 15) ;
   - `Session::generation(&self) -> u64` ;
   - `Session::resolve_root(&self, remote_path: &str) -> Result<Vec<u8>>`.
 
@@ -411,15 +441,15 @@ Authentification :
 }
 ```
 
-- [ ] **Step 2 : vérifier l'échec.**
+- [ ] **Step 2 : vérifier l'échec** — `cargo test -p engine --test session` → échec de compilation.
 
 - [ ] **Step 3 : implémenter**
 
-Canaux : pour chacun, `channel_open_session()`, `request_subsystem(true, "sftp")`, `RawSftpSession::new(channel.into_stream())`, `init()`, puis `set_timeout(request_timeout)`. Extensions annoncées dans `Version.extensions` du canal meta. Si `limits@openssh.com` est annoncé : `meta.limits()`, puis `set_limits` sur chaque canal ; `read_len`/`write_len` = limite serveur, sinon `DEFAULT_IO_CHUNK`.
+Canaux : pour chacun, `channel_open_session()`, `request_subsystem(true, "sftp")`, `RawSftpSession::new(channel.into_stream())`, `init()`, puis `set_timeout(request_timeout.as_secs())` (en secondes). Extensions annoncées dans `Version.extensions` du canal meta. Si `limits@openssh.com` est annoncé : `meta.limits()`, puis `set_limits` sur chaque canal ; `read_len`/`write_len` = limite serveur, sinon `DEFAULT_IO_CHUNK`.
 
-`resolve_root` : `~` et `~/x` deviennent `x` relatif, puis `realpath`, puis `stat`. Si `stat` renvoie `NotFound`, c'est `RemotePathMissing(remote_path)`.
+`resolve_root` : `~` et `~/x` deviennent `x` relatif, puis `realpath`, puis `stat`. Si `realpath` ou `stat` renvoie `NotFound` (dossier intermédiaire absent compris), c'est `RemotePathMissing(remote_path)`.
 
-- [ ] **Step 4 : vérifier**, puis **Step 5 : commit** — `feat(engine): SFTP channel pool with extension detection`
+- [ ] **Step 4 : vérifier** — `cargo test -p engine --test session` → PASS, puis **Step 5 : commit** — `feat(engine): SFTP channel pool with extension detection`
 
 ### Task 10 : table d'inodes
 
@@ -450,12 +480,12 @@ Canaux : pour chacun, `channel_open_session()`, `request_subsystem(true, "sftp")
 #[test] fn prefix_is_component_aware() { /* rename(b"d", b"e") ne touche pas b"dd/f" */ }
 ```
 
-- [ ] **Step 2 : vérifier l'échec**, puis **Step 3 : implémenter**
+- [ ] **Step 2 : vérifier l'échec** (`cargo test -p engine --lib inodes`), puis **Step 3 : implémenter**
 
 Deux `HashMap` (`Arc<[u8]> → Ino`, `Ino → Arc<[u8]>`) et un compteur. `rename` parcourt les clés du préfixe `from` + `/`.
 `ponytail:` parcours O(n) au rename, à remplacer par un arbre de chemins si le profilage le montre.
 
-- [ ] **Step 4 : vérifier**, puis **Step 5 : commit** — `feat(engine): stable path<->inode table`
+- [ ] **Step 4 : vérifier** — `cargo test -p engine --lib inodes` → PASS, puis **Step 5 : commit** — `feat(engine): stable path<->inode table`
 
 ### Task 11 : caches à TTL et cache de handles
 
@@ -466,13 +496,15 @@ Deux `HashMap` (`Arc<[u8]> → Ino`, `Ino → Arc<[u8]>`) et un compteur. `renam
 - Produces :
   - `pub struct TtlCache<K, V>`, avec `new(ttl)`, `get(&self, k: &K, now: Instant) -> Option<V>` (où `V: Clone`), `insert(&mut self, k, v, now)`, `remove(&mut self, k: &K)`, `clear()` ;
   - `#[derive(Hash, Eq, PartialEq, Clone, Copy)] pub enum OpenMode { Read, Write }` ;
-  - `pub struct HandleCache<H>`, avec :
+  - `pub struct OpenHandle { pub chan: usize, pub handle: String }` : un handle SFTP et l'index du canal de données qui l'a ouvert (un handle n'existe que dans ce processus `sftp-server`) ;
+  - `pub struct HandleCache`, qui stocke des `Arc<OpenHandle>`, avec :
     - `new(cap, idle)` ;
-    - `get(&mut self, ino, mode, now) -> Option<H>` (rafraîchit l'usage) ;
-    - `insert(&mut self, ino, mode, h, now) -> Vec<H>` (handles évincés, à fermer par l'appelant) ;
-    - `expire(&mut self, now) -> Vec<H>` ;
-    - `take(&mut self, ino) -> Vec<H>` ;
-    - `drain(&mut self) -> Vec<H>`.
+    - `get(&mut self, ino, mode, now) -> Option<Arc<OpenHandle>>` (rafraîchit l'usage ; l'appelant garde ce clone pendant son opération) ;
+    - `insert(&mut self, ino, mode, h: Arc<OpenHandle>, now) -> Vec<Arc<OpenHandle>>` (handles évincés, à fermer par l'appelant sur leur canal `chan`) ;
+    - `expire(&mut self, now) -> Vec<Arc<OpenHandle>>` ;
+    - `take(&mut self, ino) -> Vec<Arc<OpenHandle>>` ;
+    - `drain(&mut self) -> Vec<Arc<OpenHandle>>`.
+  - L'expiration et l'éviction LRU sautent les entrées en cours d'utilisation (`Arc::strong_count > 1`) ; si toutes le sont, le cache dépasse `cap` jusqu'à ce qu'une se libère.
 
 - [ ] **Step 1 : tests** (temps injecté par `now`, aucun `sleep`)
 
@@ -480,12 +512,13 @@ Deux `HashMap` (`Arc<[u8]> → Ino`, `Ino → Arc<[u8]>`) et un compteur. `renam
 #[test] fn ttl_expires() { let mut c = TtlCache::new(Duration::from_secs(5)); let t0 = Instant::now(); c.insert(1, "a", t0);
     assert_eq!(c.get(&1, t0 + Duration::from_secs(4)), Some("a")); assert_eq!(c.get(&1, t0 + Duration::from_secs(5)), None); }
 #[test] fn handle_lru_evicts_least_recent() { /* cap 2 : insert 1, 2, get 1, insert 3 → renvoie [h2] */ }
-#[test] fn handle_idle_expiry() { /* insert à t0 ; expire(t0+5s) renvoie le handle ; expire(t0+4s) ne renvoie rien */ }
+#[test] fn handle_idle_expiry() { /* insert à t0 ; expire(t0+4s) ne renvoie rien ; expire(t0+5s) renvoie le handle */ }
 #[test] fn take_returns_both_modes() { /* Read et Write pour le même ino → take renvoie 2 handles */ }
+#[test] fn in_use_handle_is_neither_expired_nor_evicted() { /* clone gardé après get ; expire(t0+10s) ne le renvoie pas ; cap 1 : insert d'un autre ino ne l'évince pas ; clone relâché → expire le renvoie */ }
 ```
 
-- [ ] **Step 2 : vérifier l'échec**, puis **Step 3 : implémenter** : `HashMap` avec horodatage. Éviction LRU par recherche du plus ancien, en O(n) sur 256 entrées.
-- [ ] **Step 4 : vérifier**, puis **Step 5 : commit** — `feat(engine): TTL cache and LRU handle cache`
+- [ ] **Step 2 : vérifier l'échec** (`cargo test -p engine --lib cache` et `cargo test -p engine --lib handles`), puis **Step 3 : implémenter** : `HashMap` avec horodatage. Éviction LRU par recherche du plus ancien hors usage, en O(n) sur 256 entrées.
+- [ ] **Step 4 : vérifier** — les deux mêmes commandes → PASS, puis **Step 5 : commit** — `feat(engine): TTL cache and LRU handle cache`
 
 ### Task 12 : heuristique de read-ahead
 
@@ -509,8 +542,8 @@ Deux `HashMap` (`Arc<[u8]> → Ino`, `Ino → Arc<[u8]>`) et un compteur. `renam
 #[test] fn clamps_to_eof() { /* file_size atteint → plage tronquée, ou None si vide */ }
 ```
 
-- [ ] **Step 2 : vérifier l'échec**, puis **Step 3 : implémenter** (les constantes viennent de `config`).
-- [ ] **Step 4 : vérifier**, puis **Step 5 : commit** — `feat(engine): sequential read-ahead heuristic`
+- [ ] **Step 2 : vérifier l'échec** (`cargo test -p engine --lib readahead`), puis **Step 3 : implémenter** (les constantes viennent de `config`).
+- [ ] **Step 4 : vérifier** — `cargo test -p engine --lib readahead` → PASS, puis **Step 5 : commit** — `feat(engine): sequential read-ahead heuristic`
 
 ### Task 13 : `RemoteFs`, métadonnées
 
@@ -526,12 +559,13 @@ Deux `HashMap` (`Arc<[u8]> → Ino`, `Ino → Arc<[u8]>`) et un compteur. `renam
   - `pub struct DirEntry { pub name: Vec<u8>, pub attr: Attr }` ;
   - `pub struct SetAttr { pub size: Option<u64>, pub perm: Option<u16>, pub atime: Option<SystemTime>, pub mtime: Option<SystemTime> }` ;
   - `pub struct StatFs { pub total: u64, pub free: u64, pub block_size: u32 }` ;
-  - `RemoteFs::new(session: Arc<Session>, root: Vec<u8>, follow_symlinks: bool) -> Arc<RemoteFs>` ;
+  - `pub struct Listing { pub entries: Vec<DirEntry>, pub index: HashMap<Ino, usize> }` : construit une fois avec le listing et mis en cache avec lui ; l'index sert les cookies READDIRPLUS (Task 16) ;
+  - `RemoteFs::new(session: Arc<Session>, root: Vec<u8>, follow_symlinks: bool) -> Arc<RemoteFs>` : synchrone, lit `session.extensions()` une fois ;
   - `RemoteFs::request_count(&self) -> u64` : nombre de requêtes SFTP envoyées (`AtomicU64`, `Relaxed`). Les tests de cache s'en servent ;
-  - `RemoteFs::can_fsync(&self) -> bool` : le serveur annonce `fsync@openssh.com`. Sans lui, les adaptateurs montent en lecture seule (Tasks 17, 19, 20) ;
+  - `RemoteFs::can_fsync(&self) -> bool` : le serveur annonçait `fsync@openssh.com` à la construction (`Session::extensions`, Task 9). Sans lui, les adaptateurs montent en lecture seule (Tasks 17, 19, 20) ;
   - méthodes `async`, toutes en `Result<_>` :
-    - lecture : `lookup(parent, name: &[u8]) -> Attr`, `lookup_path(path: &[u8]) -> Attr` (composants séparés par `/`), `getattr(ino) -> Attr`, `readdir(ino) -> Arc<[DirEntry]>` (sans `.` ni `..`), `readlink(ino) -> Vec<u8>`, `statfs() -> StatFs` ;
-    - écriture de métadonnées : `setattr(ino, SetAttr) -> Attr`, `create(parent, name, perm: u16, exclusive: bool) -> Attr`, `mkdir(parent, name, perm) -> Attr`, `symlink(parent, name, target: &[u8]) -> Attr` ;
+    - lecture : `lookup(parent, name: &[u8]) -> Attr`, `lookup_path(path: &[u8]) -> Attr` (composants séparés par `/`), `getattr(ino) -> Attr`, `readdir(ino) -> Arc<Listing>` (sans `.` ni `..`), `readlink(ino) -> Vec<u8>`, `statfs() -> StatFs` ;
+    - écriture de métadonnées : `setattr(ino, SetAttr) -> Attr`, `create(parent, name, perm: u16, exclusive: bool, truncate: bool) -> Attr`, `mkdir(parent, name, perm) -> Attr`, `symlink(parent, name, target: &[u8]) -> Attr` ;
     - suppression et renommage : `remove(parent, name) -> ()`, `rmdir(parent, name) -> ()`, `rename(from_parent, from_name, to_parent, to_name) -> ()`.
 
 - [ ] **Step 1 : tests** (contre `TestServer`)
@@ -543,9 +577,13 @@ Deux `HashMap` (`Arc<[u8]> → Ino`, `Ino → Arc<[u8]>`) et un compteur. `renam
 #[tokio::test] async fn negative_lookup_is_cached() { /* 2 lookups de b"absent" → 1 seule requête ; NotFound les deux fois */ }
 #[tokio::test] async fn own_create_invalidates_negative_and_listing() { /* lookup absent (NotFound), create, lookup → Ok ; readdir contient le nom */ }
 #[tokio::test] async fn server_side_change_visible_after_ttl() { /* exec("touch /home/test/n") ; visible au plus tard après CACHE_TTL */ }
-#[tokio::test] async fn mkdir_rmdir_symlink_readlink() { /* readlink == target ; avec follow_symlinks=false, getattr(lien).kind == Symlink */ }
-#[tokio::test] async fn rename_uses_posix_rename_and_overwrites() { /* a, b existent ; rename(a → b) → b a le contenu de a, a NotFound */ }
-#[tokio::test] async fn create_exclusive_on_existing_fails() { /* exclusive=true sur un fichier existant → Err, pas de troncature */ }
+#[tokio::test] async fn mkdir_rmdir_symlink_readlink() {
+    /* readlink == target ; avec follow_symlinks=false, getattr(lien).kind == Symlink ;
+       avec follow_symlinks=true, l'entrée du lien dans readdir porte les attributs de la cible, et un lien cassé garde ceux du lien ;
+       mkdir sur un nom existant → AlreadyExists ; rmdir d'un dossier non vide → NotEmpty */ }
+#[tokio::test] async fn rename_overwrites_existing_target() { /* a, b existent ; rename(a → b) → exec("cat b") == contenu de a, a NotFound */ }
+#[tokio::test] async fn create_exclusive_on_existing_fails() { /* exclusive=true sur un fichier existant → Err(AlreadyExists), pas de troncature */ }
+#[tokio::test] async fn create_truncates_only_when_asked() { /* f contient "abc" ; create(exclusive=false, truncate=false) → Ok, f contient "abc" ; truncate=true → taille 0 */ }
 #[tokio::test] async fn non_utf8_and_nfd_names_round_trip() {
     /* exec("cd /home/test && touch $'\\xff\\xfe' && touch $'cafe\\xcc\\x81'") ;
        readdir contient ces octets exacts ; lookup(ROOT, ces octets) → Ok ;
@@ -553,25 +591,28 @@ Deux `HashMap` (`Arc<[u8]> → Ino`, `Ino → Arc<[u8]>`) et un compteur. `renam
 #[tokio::test] async fn setattr_truncate_and_mtime() { /* size=0 → getattr.size 0 ; mtime fixée → relue identique à la seconde */ }
 ```
 
-- [ ] **Step 2 : vérifier l'échec.**
+- [ ] **Step 2 : vérifier l'échec** — `cargo test -p engine --test remote_fs_meta` → échec de compilation.
 
 - [ ] **Step 3 : implémenter**
 
 Chemins :
 - chemin distant = `root` + `/` + chemin relatif, en octets (`SftpString::from(Vec<u8>)`) ;
-- `follow_symlinks` choisit `stat` ou `lstat`.
+- `follow_symlinks` choisit `stat` ou `lstat`. Avec `follow_symlinks`, `readdir` résout chaque entrée lien par un `stat` (lien cassé → attributs du `lstat` conservés).
 
 Caches et invalidation :
-- `readdir` boucle `opendir`/`readdir`/`close` sur le canal meta, et remplit le cache d'attributs et la table d'inodes ;
+- `readdir` boucle `opendir`/`readdir`/`close` sur le canal meta, construit le `Listing` (entrées et index), et remplit le cache d'attributs et la table d'inodes ;
 - toute mutation invalide l'attribut de l'entrée, le listing du parent et l'entrée négative.
 
 `rename` :
+- capturer l'ino de la cible, s'il existe, **avant** `InodeTable::rename`, qui le retire ;
 - `posix_rename` si disponible, sinon `remove(to)` toléré `NotFound`, puis `rename` ;
-- ensuite `InodeTable::rename`, `HandleCache::take(ino cible)` avec fermeture des handles retirés, et invalidation des deux parents.
+- ensuite `InodeTable::rename`, puis invalidation des caches d'attributs et de listings (source, cible, deux parents). La fermeture des handles en cache de la cible arrive avec le cache de handles (Task 14).
 
 `create` :
-- `open(CREATE | WRITE | (EXCLUDE si exclusive) | TRUNCATE si !exclusive)`, puis fermeture du handle ;
+- `exclusive` → `open(CREATE | WRITE | EXCLUDE)` ; sinon `open(CREATE | WRITE)`, plus `TRUNCATE` seulement si `truncate`. Le handle, ouvert sur `data_for(ino)` comme tout handle (Task 14), est refermé aussitôt ;
 - si un handle d'écriture est utile juste après, la Task 14 le rouvre.
+
+`SSH_FX_FAILURE` ambigu : après l'échec (`Io`) d'un `create` exclusif, d'un `mkdir` ou d'un `symlink`, un seul `lstat` du nom ; s'il existe → `AlreadyExists`. Après l'échec d'un `rmdir`, si le dossier existe toujours → `NotEmpty`. Sinon l'erreur reste `Io`.
 
 - [ ] **Step 4 : vérifier** — `cargo test -p engine --test remote_fs_meta` → PASS.
 - [ ] **Step 5 : commit** — `feat(engine): RemoteFs metadata ops with attr/dir/negative caches`
@@ -583,7 +624,7 @@ Caches et invalidation :
 - Create: `crates/engine/src/fs/io.rs`, `crates/engine/tests/remote_fs_io.rs`, `crates/engine/tests/write_faults.rs`
 
 **Interfaces:**
-- Consumes : `HandleCache` (Task 11), `ReadAhead` (Task 12), `SftpChannels::data_for` (Task 9).
+- Consumes : `HandleCache`, `OpenHandle` (Task 11), `ReadAhead` (Task 12), `SftpChannels::data_for` (Task 9).
 - Produces :
   - `RemoteFs::read(ino, offset: u64, len: u32) -> Result<(Vec<u8>, bool /*eof*/)>` ;
   - `RemoteFs::write(ino, offset: u64, data: &[u8]) -> Result<Attr>`, qui ne rend la main qu'une fois tous les acquittements reçus ;
@@ -599,8 +640,10 @@ Caches et invalidation :
 #[tokio::test] async fn write_and_read_beyond_4gib() { /* write(ino, 5 << 30, b"tail") ; getattr.size == (5 << 30) + 4 ; read renvoie b"tail" */ }
 #[tokio::test] async fn rename_over_cached_file_serves_new_content() {
     /* écrire a="old", le lire (handle en cache) ; écrire tmp="new" ; rename(tmp → a) ; read(a) == "new" */ }
-#[tokio::test] async fn fsync_calls_extension() { /* fsync renvoie Ok ; ext.fsync est vrai sur le banc */ }
-#[tokio::test] async fn idle_handles_are_closed() { /* après lecture puis HANDLE_IDLE + 1 s, `ls /proc/$(pgrep sftp-server)/fd` ne montre plus le fichier */ }
+#[tokio::test] async fn fsync_calls_extension() { /* après un write (handle Write en cache), chaque fsync renvoie Ok et fait croître request_count() d'exactement 1 */ }
+#[tokio::test] async fn idle_handles_are_closed() {
+    /* n0 = exec("for p in $(pgrep sftp-server); do ls /proc/$p/fd; done | wc -l") ; lecture d'un fichier ;
+       attendre HANDLE_IDLE + 2 s ; la même commande renvoie n0 */ }
 ```
 
 - [ ] **Step 2 : tests de panne** (`tests/write_faults.rs`)
@@ -610,35 +653,42 @@ Caches et invalidation :
     /* fichier dans /home/test/small (tmpfs 64 MiB) ; écrire 1 MiB à la fois jusqu'à Err ;
        Err.kind() == ErrorKind::Io ; un message est reçu sur on_write_error() ;
        le préfixe déclaré écrit (somme des Ok) est identique octet pour octet à `head -c N` côté serveur */ }
-#[tokio::test] async fn permission_revoked_mid_write() { /* exec("chmod 0444 f") entre deux write → le write suivant est en Err ; aucun Ok ne manque côté serveur */ }
+#[tokio::test] async fn permission_revoked_after_handle_expiry() {
+    /* write sur f → Ok ; exec("chmod 0444 f") ; attendre HANDLE_IDLE + 2 s (le handle en cache est fermé) ;
+       write suivant → Err(PermissionDenied) ; aucun Ok ne manque côté serveur */ }
 #[tokio::test] async fn sshd_killed_beyond_window_fails() { /* docker pause pendant 8 s : le write en cours → Err(SessionLost) en moins de 15 s ; jamais Ok */ }
 #[tokio::test] async fn fsync_unadvertised_is_unsupported() { /* TestServer::start_with_sftp_flags("-P fsync") : sftp-server n'annonce plus l'extension → can_fsync() == false ; fsync → Err, kind == Unsupported */ }
+#[tokio::test] async fn fsync_refused_is_io_error() {
+    /* write sur nullf (lien vers /dev/null, fsync annoncé) → Ok ; fsync → Err, kind == Io (EINVAL → SSH_FX_FAILURE).
+       Si le noyau du banc ne le fait pas échouer : le signaler au contrôleur, qui tranche */ }
 ```
 
-Pour `sshd_killed_beyond_window_fails`, la session est configurée avec `keepalive = 1 s`, `reconnect_window = 3 s`, `max_attempts = 2` et `backoff_base = 100 ms` : le test reste rapide. Il ne passe vert qu'à la Task 15 ; d'ici là, il reste en `#[ignore = "Task 15"]`.
+Pour `sshd_killed_beyond_window_fails`, la session est configurée avec `keepalive = 1 s` (dans `ConnectOptions.transport`) et `SessionConfig { reconnect_window: 3 s, max_attempts: 2, backoff_base: 100 ms, .. }` : le test reste rapide. Il ne passe vert qu'à la Task 15 ; d'ici là, il reste en `#[ignore = "Task 15"]`.
 
 Ajouter `TestServer::start_with_sftp_flags(flags: &str)` au support (Task 8) : le conteneur démarre avec `Subsystem sftp /usr/lib/ssh/sftp-server <flags>`. Avec `-P fsync`, OpenSSH refuse la requête **et** retire l'extension de son annonce (`compose_extension` de `sftp-server.c`).
 
-- [ ] **Step 3 : vérifier l'échec.**
+- [ ] **Step 3 : vérifier l'échec** — `cargo test -p engine --test remote_fs_io --test write_faults` → échec de compilation.
 
 - [ ] **Step 4 : implémenter**
 
 Lecture :
-- handle `(ino, Read)` pris dans le cache, sinon `open(READ)` puis mise en cache, en fermant les handles évincés ;
+- handle `(ino, Read)` pris dans le cache, sinon `open(READ)` sur `data_for(ino)`, puis mise en cache comme `OpenHandle { chan, handle }` ; les handles évincés sont fermés sur leur canal `chan`. Toute requête sur un handle (`read`, `write`, `fsync`, `close`) part sur son canal `chan` ;
 - `len` découpé en tranches de `ext.read_len`, lues en parallèle (`futures::future::try_join_all`) ;
 - `Eof` signifie fin de fichier : on renvoie une lecture courte avec `eof = true` ;
-- préchargement : quand `ReadAhead` renvoie une plage, une tâche la lit dans un tampon par inode (`BTreeMap<u64, Bytes>`, au plus `READAHEAD_MAX` octets) ; les lectures suivantes y piochent d'abord.
+- préchargement : par inode, un seul tampon `{ start, données | lecture en vol }`. Quand `ReadAhead` renvoie une plage, une tâche ne lit que la partie au-delà de ce qui est déjà en tampon ou en vol ; les lectures suivantes y piochent d'abord. Les tampons vivent dans une LRU globale de 16 inodes (≤ 128 MiB au pire), avec un commentaire `ponytail:` borne par nombre de tampons et non par octets, à revoir si la mémoire du worker compte.
 
 Écriture :
-- handle `(ino, Write)` ouvert en `WRITE` ;
+- handle `(ino, Write)` ouvert en `WRITE` sur `data_for(ino)` ;
 - `data` découpé en tranches de `ext.write_len` ;
-- `write_nowait` pour chaque tranche sur `data_for(ino)`, puis `try_join_all` ;
+- `write_nowait` pour chaque tranche sur le canal du handle, puis `try_join_all` ;
 - la première erreur est renvoyée et publiée sur `on_write_error` ;
 - en cas de succès, l'attribut en cache est mis à jour (`size = max`, `mtime = now`), le listing du parent et le tampon de préchargement de l'inode sont invalidés.
 
 `fsync` :
-- avec l'extension `fsync`, appel `fsync(handle Write)`, en ouvrant le handle si besoin. Son erreur est renvoyée telle quelle ;
+- avec l'extension `fsync` (lue dans `Session::extensions()` à chaque appel), appel `fsync(handle Write)` sur le canal du handle, en ouvrant le handle sur `data_for(ino)` si besoin. Son erreur est renvoyée telle quelle ;
 - sans elle, `Err(Error::Unsupported)`. Jamais de succès sans `fsync` réel : c'est ce qui permet aux adaptateurs de ne pas mentir sur la durabilité.
+
+`rename` et `remove` par-dessus un fichier (Task 13) : `HandleCache::take(ino cible)`, avec l'ino capturé avant `InodeTable::rename`, et fermeture des handles retirés sur leur canal. C'est ce que vérifie `rename_over_cached_file_serves_new_content`.
 
 Une tâche de fond, toutes les secondes, appelle `HandleCache::expire` et ferme les handles expirés.
 
@@ -659,18 +709,18 @@ Une tâche de fond, toutes les secondes, appelle `HandleCache::expire` et ferme 
   - `Session::state(&self) -> watch::Receiver<SessionState>` ;
   - dans `RemoteFs` (privé), par inode : `unsynced: Option<u64>`, la génération de session de la plus ancienne écriture acquittée et pas encore stabilisée par un `fsync` réussi.
 
-- [ ] **Step 1 : tests** (avec `keepalive = 1 s`, `backoff_base = 100 ms`, `reconnect_window = 30 s`)
+- [ ] **Step 1 : tests** (avec `keepalive = 1 s` dans `ConnectOptions.transport`, et `SessionConfig { max_attempts: 8, backoff_base: 250 ms, backoff_max: 2 s, reconnect_window: 30 s, .. }` : environ 12 s de tentatives, de quoi couvrir un `restart()` du conteneur)
 
 ```rust
 #[tokio::test] async fn restart_is_transparent_for_reads() {
     /* lire un fichier ; restart() du conteneur ; relire → Ok, même contenu ; generation() a augmenté ;
        l'état est passé par Reconnecting { attempt: 1 } puis Up */ }
 #[tokio::test] async fn pause_shorter_than_window_recovers() { /* pause 5 s, unpause : un getattr lancé pendant la pause finit en Ok */ }
-#[tokio::test] async fn non_idempotent_ops_fail_instead_of_retrying() { /* rename lancé pendant restart() → Err(SessionLost), pas de double application */ }
-#[tokio::test] async fn dead_after_max_attempts() { /* docker stop ; l'état finit en Dead(SessionLost) après 5 tentatives ; channels() → Err(SessionLost) */ }
+#[tokio::test] async fn non_idempotent_ops_fail_instead_of_retrying() { /* pause() ; lancer un rename ; le keepalive coupe la session → Err(SessionLost), sans nouvel essai ; puis unpause() */ }
+#[tokio::test] async fn dead_after_max_attempts() { /* stop() ; l'état finit en Dead(SessionLost) après max_attempts tentatives ; channels() → Err(SessionLost) */ }
 #[tokio::test] async fn fsync_refuses_after_reconnect_with_lost_cache() {
     /* f contient "AAAA", stabilisé ; fs.write(f, 0, "BBBB") → Ok ;
-       perte simulée du cache du serveur : exec("printf AAAA > f") puis exec("pkill -f 'sshd: test'") ;
+       perte simulée du cache du serveur : exec("printf AAAA > f") puis exec("pkill -f 'sshd-session: test@'") ;
        la reconnexion réussit (generation() a augmenté) ;
        fs.fsync(f) → Err, kind == Io ; on_write_error a publié le chemin de f ;
        sans cette règle, le fsync réussirait sur "AAAA" : c'est la régression visée */ }
@@ -681,19 +731,21 @@ Une tâche de fond, toutes les secondes, appelle `HandleCache::expire` et ferme 
 
 Retirer `#[ignore]` de `sshd_killed_beyond_window_fails` (Task 14).
 
-- [ ] **Step 2 : vérifier l'échec.**
+- [ ] **Step 2 : vérifier l'échec** — `cargo test -p engine --test reconnect` → échec.
 
 - [ ] **Step 3 : implémenter**
 
 Détection : une erreur de transport (`ErrorKind::SessionLost`) remontée par une opération, ou `handle.is_closed()`, déclenche la reconnexion, une seule à la fois, par génération.
 
-Boucle : tentatives `1..=max_attempts`, avec un backoff `backoff_base * 2^(n-1)` ; `reconnector()`, puis réouverture des canaux. Succès : génération + 1, puis `Up`. Échec : `Dead`.
+Boucle : tentatives `1..=max_attempts`, avec un backoff `min(backoff_base * 2^(n-1), backoff_max)` ; `reconnector()`, puis réouverture des canaux et relecture des extensions. Succès : génération + 1, puis `Up`. Échec : `Dead`.
 
 `channels()` attend sur `watch` jusqu'à `Up` ou `Dead`, au plus `reconnect_window`.
 
+`Session::extensions()` est mis à jour à chaque reconnexion. Un serveur qui n'annonce plus `fsync@openssh.com` après reconnexion fait renvoyer `Err(Unsupported)` aux `fsync` ; les chemins d'écriture des adaptateurs en font une erreur d'E/S (Tasks 17 et 19).
+
 `RemoteFs` :
 - quand la génération change, il vide le cache de handles et les tampons de préchargement ;
-- il refait **une** fois les opérations idempotentes (`getattr`, `lookup`, `readdir`, `read`, `write` à offset, `setattr`, `fsync`, `readlink`) après une erreur de transport ;
+- il refait **une** fois les opérations idempotentes (`getattr`, `lookup`, `lookup_path`, `readdir`, `read`, `write` à offset, `setattr`, `fsync`, `readlink`, `statfs`) après une erreur de transport. Le nouvel essai enveloppe toute l'opération `RemoteFs` : il relit `generation()` et refait le contrôle de continuité ci-dessous, jamais le seul appel SFTP (sinon un `fsync` réessayé réussirait sur un contenu perdu, Review Focus 7) ;
 - les autres opérations (`create`, `mkdir`, `remove`, `rmdir`, `rename`, `symlink`) renvoient l'erreur telle quelle.
 
 Règle de continuité (spec §3) :
@@ -714,48 +766,48 @@ Règle de continuité (spec §3) :
 ### Task 16 : adaptateur NFS, lecture et métadonnées
 
 **Files:**
-- Create: `crates/engine/src/nfs.rs` (`#[cfg(unix)]`, compilé sous Linux pour la CI) et `crates/engine/tests/nfs_adapter.rs`
+- Create: `crates/engine/src/nfs.rs` (`#[cfg(unix)]`, compilé sous Linux pour la CI) et `crates/engine/tests/nfs_adapter.rs` (`#![cfg(unix)]`)
 
 **Interfaces:**
 - Consumes : l'API de `RemoteFs` (Tasks 13 et 14).
 - Produces :
   - `pub struct NfsAdapter { fs: Arc<RemoteFs>, uid: u32, gid: u32 }` ;
-  - `NfsAdapter::new(fs: Arc<RemoteFs>) -> Self` : `uid`/`gid` du processus ;
+  - `NfsAdapter::new(fs: Arc<RemoteFs>) -> Self` : `uid`/`gid` du processus (`libc::getuid`/`getgid`) ;
   - `impl nfs3_server::vfs::NfsReadFileSystem for NfsAdapter`, avec `type Handle = FileHandleU64` (la valeur est l'`Ino`) ;
-  - `pub fn to_nfsstat(e: &Error) -> nfsstat3`.
+  - `pub fn to_nfsstat(e: &Error) -> nfsstat3` : la table de la Task 5, en `match` exhaustif sur `ErrorKind` (sans `_`), pour les opérations de métadonnées.
 
 - [ ] **Step 1 : tests** (appels directs aux méthodes du trait, sans montage, contre `TestServer`)
 
 ```rust
-#[test] fn error_mapping() { /* NotFound→NFS3ERR_NOENT, PermissionDenied→NFS3ERR_ACCES, Unsupported→NFS3ERR_NOTSUPP, Io/SessionLost→NFS3ERR_IO */ }
+#[test] fn error_mapping() { /* chaque variante d'ErrorKind → le nfsstat3 de la table de la Task 5 */ }
 #[tokio::test] async fn readdirplus_resumes_after_cookie() { /* dossier de 5 fichiers ; cookie de la 2e entrée → l'itérateur rend les entrées 3 à 5 puis Eof */ }
 #[tokio::test] async fn readdirplus_unknown_cookie_is_bad_cookie() { /* cookie inconnu → NFS3ERR_BAD_COOKIE */ }
 #[tokio::test] async fn getattr_reports_local_owner() { /* fattr3.uid == getuid() */ }
 ```
 
-- [ ] **Step 2 : vérifier l'échec.**
+- [ ] **Step 2 : vérifier l'échec** — `cargo test -p engine --test nfs_adapter` → échec de compilation.
 
 - [ ] **Step 3 : implémenter**
 
 Correspondance des types :
 - `FileHandleU64` correspond directement à `Ino`, `fileid3` aussi ;
-- `Attr` → `fattr3` : type, mode = perm | bits de type, `nlink` = 1 (fichier) ou 2 (dossier), uid/gid locaux, tailles, horodatages.
+- `Attr` → `fattr3` : type, mode = perm | bits de type, `nlink` = 1 (fichier) ou 2 (dossier), uid/gid locaux, tailles, horodatages. En lecture seule (`!fs.can_fsync()`), le mode perd ses bits d'écriture (`mode & !0o222`), dans `getattr` comme dans READDIRPLUS.
 
-`readdirplus(dir, cookie)` : liste `fs.readdir(dir)` ; le cookie d'une entrée est son `ino`, `0` = début. La position du cookie se trouve en O(1) grâce à une `HashMap` `ino → index`, construite avec le listing et gardée avec lui. Cookie absent → `NFS3ERR_BAD_COOKIE`. L'itérateur rend les `DirEntryPlus` suivants puis `NextResult::Eof` ; `nfs3_server` découpe lui-même en pages selon `maxcount`. `readdir` et `fsinfo` gardent leur implémentation par défaut.
+`readdirplus(dir, cookie)` : liste `fs.readdir(dir)` (`Arc<Listing>`) ; le cookie d'une entrée est son `ino`, `0` = début. La position du cookie se trouve en O(1) par `Listing.index`. Cookie absent → `NFS3ERR_BAD_COOKIE`. L'itérateur rend les `DirEntryPlus` suivants puis `NextResult::Eof` ; `nfs3_server` découpe lui-même en pages selon `maxcount`. `readdir` et `fsinfo` gardent leur implémentation par défaut.
 
-- [ ] **Step 4 : vérifier**, puis **Step 5 : commit** — `feat(engine): NFSv3 read-side adapter over RemoteFs`
+- [ ] **Step 4 : vérifier** — `cargo test -p engine --test nfs_adapter` → PASS, puis **Step 5 : commit** — `feat(engine): NFSv3 read-side adapter over RemoteFs`
 
 ### Task 17 : écritures NFS, `COMMIT` et lecture seule, testés sur le fil
 
 **Files:**
 - Modify: `crates/engine/src/nfs.rs`
-- Create: `crates/engine/tests/nfs_wire.rs`
+- Create: `crates/engine/tests/nfs_wire.rs` (`#![cfg(unix)]`)
 
 **Interfaces:**
 - Consumes : `RemoteFs::write`, `fsync`, `can_fsync` (Tasks 13 et 14), `NfsAdapter` (Task 16).
 - Produces :
   - `impl nfs3_server::vfs::NfsFileSystem for NfsAdapter` ;
-  - `pub async fn serve(adapter: NfsAdapter, export: &str, generation: u64) -> Result<(u16, JoinHandle<()>)>` : `NFSTcpListener::bind_with_generation("127.0.0.1:0", adapter, generation)`, `with_export_name(export)`, port lu par `get_listen_port()`, `handle_forever` lancé en tâche. `generation` fixe le verifier d'écriture : le worker le tire au hasard une seule fois.
+  - `pub async fn serve(adapter: NfsAdapter, export: &str, generation: u64) -> Result<(u16, JoinHandle<io::Result<()>>)>` : `NFSTcpListener::bind_with_generation("127.0.0.1:0", adapter, generation)`, `with_export_name(export)`, port lu par `get_listen_port()`, `handle_forever` lancé en tâche (ces deux méthodes viennent du trait `NFSTcp`, à importer). `generation` fixe le verifier d'écriture : le worker le fixe une seule fois (Task 20).
 
 - [ ] **Step 1 : tests** (`tests/nfs_wire.rs`, de vraies requêtes RPC envoyées par `nfs3_client` à l'adaptateur servi en local, au-dessus de `TestServer`)
 
@@ -773,31 +825,32 @@ Un helper `wire(&TestServer) -> Nfs3Connection` enchaîne `RemoteFs`, `NfsAdapte
        noms collectés == ensemble des 10 001 noms, sans doublon */ }
 #[tokio::test] async fn no_fsync_ext_means_read_only() {
     /* TestServer::start_with_sftp_flags("-P fsync") ; READ → NFS3_OK ;
-       WRITE (les trois niveaux), CREATE, SETATTR et COMMIT → NFS3ERR_ROFS */ }
+       WRITE (les trois niveaux), CREATE, SETATTR et COMMIT → NFS3ERR_ROFS ; GETATTR → mode & 0o222 == 0 */ }
 #[tokio::test] async fn stable_write_and_commit_fail_when_session_dies() {
     /* config courte de la Task 14 ; docker pause au-delà de la fenêtre :
        WRITE FILE_SYNC et COMMIT → NFS3ERR_IO, jamais NFS3_OK */ }
 #[tokio::test] async fn commit_refused_after_reconnect_with_lost_cache() {
     /* WRITE UNSTABLE "BBBB" sur f (qui contenait "AAAA", stabilisé) → NFS3_OK, verf V ;
-       exec("printf AAAA > f") puis exec("pkill -f 'sshd: test'") → la reconnexion réussit ;
+       exec("printf AAAA > f") puis exec("pkill -f 'sshd-session: test@'") → la reconnexion réussit ;
        COMMIT(f) → NFS3ERR_IO (jamais NFS3_OK avec verf V) ;
        même scénario, puis WRITE FILE_SYNC sur f → NFS3ERR_IO */ }
+#[tokio::test] async fn commit_refused_is_nfs3err_io() {
+    /* sur nullf (fsync annoncé mais refusé, EINVAL) : WRITE UNSTABLE → NFS3_OK ; COMMIT → NFS3ERR_IO ;
+       WRITE DATA_SYNC et FILE_SYNC → NFS3ERR_IO, jamais NFS3_OK */ }
 ```
 
-Le cas « écriture acquittée puis `fsync` refusé » n'a pas d'injection simple avec OpenSSH. Le code tient en un `?` sur `fs.fsync` avant de construire la réponse ; la revue le vérifie.
-
-- [ ] **Step 2 : vérifier l'échec.**
+- [ ] **Step 2 : vérifier l'échec** — `cargo test -p engine --test nfs_wire` → échec de compilation.
 
 - [ ] **Step 3 : implémenter**
 
-- Lecture seule : `capabilities()` renvoie `ReadOnly` si `!fs.can_fsync()`, ce qui restreint aussi les réponses `ACCESS`. Chaque méthode d'écriture commence par la même garde, qui renvoie `NFS3ERR_ROFS`. On ne dépend donc pas des procédures que `nfs3_server` filtre lui-même.
+- Lecture seule : `capabilities()` renvoie `ReadOnly` si `!fs.can_fsync()`, ce qui restreint aussi les réponses `ACCESS`. Une seule fonction `ensure_writable()`, appelée en tête de chaque méthode d'écriture, `COMMIT` compris, renvoie `NFS3ERR_ROFS`. On ne dépend donc pas des procédures que `nfs3_server` filtre lui-même. Les bits d'écriture sont retirés des attributs (Task 16).
 - `write(id, offset, data, stable)` :
   - `fs.write(ino, offset, data)`, qui répond après tous les acquittements ;
   - si `stable != UNSTABLE`, `fs.fsync(ino)` ;
-  - toute erreur passe par `to_nfsstat` ;
+  - erreurs, correspondance propre au chemin d'écriture (spec §3) : `ensure_writable` → `NFS3ERR_ROFS`, `PermissionDenied` → `NFS3ERR_ACCES`, toute autre → `NFS3ERR_IO` (`to_nfsstat` reste pour les métadonnées) ;
   - en cas de succès, renvoie `(fattr3, UNSTABLE)` pour `UNSTABLE`, `(fattr3, FILE_SYNC)` sinon.
-- `commit(id, offset, count)` → `fs.fsync(ino)` sur le fichier entier, ce que la RFC autorise pour toute plage.
-- `create` → `fs.create(exclusive = false)` ; `create_exclusive` → `exclusive = true`.
+- `commit(id, offset, count)` → `fs.fsync(ino)` sur le fichier entier, ce que la RFC autorise pour toute plage ; toute erreur → `NFS3ERR_IO`.
+- `create` → `fs.create(exclusive = false, truncate = sattr3.size == Some(0))` ; `create_exclusive` → `exclusive = true`.
 - `remove` : si l'échec vient d'un dossier, essayer `rmdir`, car NFS n'envoie qu'une procédure pour les deux.
 - `rename`, `mkdir`, `symlink`, `setattr` : appel direct à `RemoteFs`.
 
@@ -810,10 +863,11 @@ Le cas « écriture acquittée puis `fsync` refusé » n'a pas d'injection simpl
 - Create: `crates/engine/src/mount/mod.rs`, `crates/engine/src/mount/macos.rs` (`#[cfg(target_os = "macos")]` pour les fonctions qui lancent des commandes ; parseurs purs testés partout)
 
 **Interfaces:**
-- Consumes : la voie de montage retenue à la Task 2. Si c'est NetFS, `mount_nfs_args` devient `netfs_url(port, export) -> String` et les tests changent en conséquence.
+- Consumes : la voie de montage et les options de verrou retenues à la Task 2. Si c'est NetFS, `mount_nfs_args` devient `netfs_url(port, export) -> String` et les tests changent en conséquence.
 - Produces :
   - `pub fn mount_nfs_args(port: u16, export: &str, target: &Path, read_only: bool) -> Vec<OsString>` : `read_only` ajoute `,rdonly` à la fin des options ;
   - `pub fn parse_mount_table(out: &str) -> Vec<MountEntry>`, avec `pub struct MountEntry { pub source: String, pub target: PathBuf, pub fstype: String }` ;
+  - `pub fn read_mount_table() -> Result<Vec<MountEntry>>` : lance `/sbin/mount` et passe sa sortie à `parse_mount_table` (utilisé par `cleanup_orphan` et le worker, Task 20) ;
   - `pub fn preflight(target: &Path, table: &[MountEntry]) -> Result<()>` : crée le dossier s'il manque ; `MountPointBusy` s'il est déjà monté ou non vide ;
   - `pub async fn mount(port, export, target, read_only: bool) -> Result<()>` ;
   - `pub async fn unmount(target, force: bool) -> Result<()>` : `umount`, ou `diskutil unmount force` si `force` ;
@@ -831,115 +885,122 @@ Le cas « écriture acquittée puis `fsync` refusé » n'a pas d'injection simpl
 #[test] fn parses_macos_mount_output() {
     let t = parse_mount_table("localhost:/abc on /Users/u/Mounts/web (nfs, nodev, nosuid, mounted by u)\n/dev/disk3s1 on / (apfs, local)\n");
     assert_eq!(t[0], MountEntry { source: "localhost:/abc".into(), target: "/Users/u/Mounts/web".into(), fstype: "nfs".into() });
+    let s = parse_mount_table("localhost:/abc on /Users/u/Mounts/My Server (nfs, nodev, nosuid, mounted by u)\n");
+    assert_eq!(s[0].target, PathBuf::from("/Users/u/Mounts/My Server"));
 }
 #[test] fn preflight_rejects_non_empty_and_mounted() { /* dossier temporaire avec un fichier → MountPointBusy ; cible présente dans la table → MountPointBusy ; dossier absent → créé, Ok */ }
 ```
 
-Le chemin de montage peut contenir des espaces (« Mounts/My Server ») : un cas de `parses_macos_mount_output` le couvre, la sortie de `mount` séparant sur ` on ` et ` (`.
+Le chemin de montage peut contenir des espaces (« Mounts/My Server ») : le second cas de `parses_macos_mount_output` le couvre ; la ligne se découpe sur le premier ` on ` et le dernier ` (`. Dans `mount_args_are_exact`, `opts` reprend les options de verrou retenues à la Task 2 (`nolocks,locallocks` tant que le spike ne dit pas autre chose).
 
-- [ ] **Step 2 : vérifier l'échec**, puis **Step 3 : implémenter** avec `tokio::process::Command`. Un code de sortie non nul donne `Error::Io(stderr)` ; `EBUSY` au démontage donne `MountPointBusy`.
-- [ ] **Step 4 : vérifier** — `cargo test -p engine mount` → PASS.
+- [ ] **Step 2 : vérifier l'échec** (`cargo test -p engine --lib mount`), puis **Step 3 : implémenter** avec `tokio::process::Command`. Un code de sortie non nul donne `Error::Io(stderr)` ; `EBUSY` au démontage donne `MountPointBusy`.
+- [ ] **Step 4 : vérifier** — `cargo test -p engine --lib mount` → PASS.
 - [ ] **Step 5 : commit** — `feat(engine): macOS NFS mount, unmount, orphan cleanup`
 
 ### Task 19 : adaptateur WinFsp
 
 **Files:**
-- Create: `crates/engine/src/winfsp/mod.rs`, `crates/engine/src/winfsp/context.rs`, `crates/engine/build.rs` (appelle `winfsp::build::winfsp_link_delayload()` sous `cfg(windows)`)
+- Create: `crates/engine/src/winfsp/mod.rs`, `crates/engine/src/winfsp/context.rs`, `crates/engine/build.rs` (appelle `winfsp::build::winfsp_link_delayload()` sous `cfg(windows)`, pour les binaires de test d'engine ; `winfsp` en `[target.'cfg(windows)'.build-dependencies]`, feature `delayload`). Le binaire `amarre` a son propre `build.rs` (Task 20) : les `link-arg` d'un script de build ne valent que pour son package.
 - Create: `crates/engine/tests/winfsp_mount.rs` (`#![cfg(windows)]`)
 
 **Interfaces:**
-- Consumes : l'API de `RemoteFs`, `lookup_path`, `statfs`, `on_write_error`.
+- Consumes : l'API de `RemoteFs`, `lookup_path`, `statfs`.
 - Produces :
-  - `pub fn to_ntstatus(e: &Error) -> NTSTATUS` ;
+  - `pub fn to_ntstatus(e: &Error) -> NTSTATUS` : la table de la Task 5, en `match` exhaustif sur `ErrorKind` (sans `_`), pour les callbacks hors écriture ;
   - `pub fn first_free_drive_letter(in_use: impl Fn(char) -> bool) -> Option<char>` (de `Z` vers `D`) ;
+  - `pub fn check_drive_free(letter: char) -> Result<()>` : `MountPointBusy` si la lettre est prise ; aucun appel WinFsp ni `RemoteFs` ;
   - `pub struct WinFspMount` ;
-  - `WinFspMount::start(fs: Arc<RemoteFs>, rt: tokio::runtime::Handle, target: &MountTarget, label: &str) -> Result<WinFspMount>` : `winfsp_init()` en échec donne `WinFspMissing` ;
+  - `WinFspMount::start(fs: Arc<RemoteFs>, rt: tokio::runtime::Handle, target: &MountTarget, label: &str) -> Result<WinFspMount>` : `check_drive_free` pour une lettre, puis `winfsp_init()` (échec → `WinFspMissing`), `FileSystemHost::new_async`, `mount` et `start` ;
   - `WinFspMount::stop(self)`.
 
 - [ ] **Step 1 : tests**
 
 ```rust
 #[test] fn drive_letter_picks_highest_free() { assert_eq!(first_free_drive_letter(|c| c == 'Z'), Some('Y')); assert_eq!(first_free_drive_letter(|_| true), None); }
-#[test] fn busy_drive_letter_is_mount_point_busy() { /* WinFspMount::start sur MountTarget::Drive('C') → Err, kind == MountPointBusy (vérifié avant tout appel WinFsp) */ }
-#[test] fn ntstatus_mapping() { /* NotFound→STATUS_OBJECT_NAME_NOT_FOUND, PermissionDenied→STATUS_ACCESS_DENIED, Io/SessionLost→STATUS_UNEXPECTED_IO_ERROR, MountPointBusy→STATUS_SHARING_VIOLATION */ }
+#[test] fn busy_drive_letter_is_mount_point_busy() { assert_eq!(check_drive_free('C').unwrap_err().kind(), ErrorKind::MountPointBusy); }
+#[test] fn ntstatus_mapping() { /* chaque variante d'ErrorKind → le NTSTATUS de la table de la Task 5 */ }
 ```
 
-`tests/winfsp_mount.rs` utilise `AMARRE_TEST_SSH` et monte sur une lettre libre :
+`tests/winfsp_mount.rs` (tests `#[ignore]` sans condition, `panic!` si `AMARRE_TEST_SSH` ou `AMARRE_TEST_SSH_KEY` manque) utilise ces deux variables et monte sur une lettre libre :
 - `std::fs` : write, read, rename par-dessus un fichier existant, remove_dir_all ;
 - `FlushFileBuffers` (`File::sync_all`) renvoie `Ok` ;
-- un nom en casse différente reste un fichier distinct (`Foo` et `foo` coexistent) ;
 - les métadonnées sont visibles sur un lien symbolique suivi.
 
-- [ ] **Step 2 : vérifier l'échec** sur le runner Windows (`cargo test -p engine --test winfsp_mount`).
+La casse n'est pas testée ici : le serveur est le NTFS local du runner, qui ne peut pas contenir `Foo` et `foo`. `case_sensitive_search(true)` est vérifié en revue.
+
+- [ ] **Step 2 : vérifier l'échec** sur le runner Windows (`cargo test -p engine --test winfsp_mount -- --include-ignored`) ; l'implémenteur hors Windows le rapporte « non vérifié par l'implémenteur » et le contrôleur lit le log CI.
 
 - [ ] **Step 3 : implémenter**
 
 `FileContext` : `{ ino, is_dir, path: Vec<u8>, delete_on_close: AtomicBool, dir_buffer: DirBuffer }`.
 
-Chemins : chemin WinFsp UTF-16 `\a\b` → UTF-8 `a/b` → `lookup_path`. Un nom non convertible donne `STATUS_OBJECT_NAME_INVALID`.
+Chemins : chemin WinFsp UTF-16 `\a\b` → UTF-8 `a/b` → `lookup_path`. Un nom non convertible donne `STATUS_OBJECT_NAME_INVALID`. Dans un listing, un nom serveur non UTF-8 est omis, avec un seul `tracing::warn!` par dossier.
 
 Opérations :
-- `read_async`, `write_async` et `read_directory_async` (`AsyncFileSystemContext`) appellent `RemoteFs` directement, avec `spawn_task` = `rt.spawn` ; les autres callbacks font `rt.block_on`.
+- l'hôte est construit par `FileSystemHost::new_async` ; `read_async`, `write_async` et `read_directory_async` (`AsyncFileSystemContext`) appellent `RemoteFs` directement, avec `spawn_task` = `rt.spawn` ; les autres callbacks font `rt.block_on`.
 - `write` gère `write_to_eof` (offset = taille courante) et `constrained_io` (pas d'extension au-delà de la taille).
 - `flush` → `fs.fsync`, dont l'erreur est renvoyée à `FlushFileBuffers`.
-- `set_delete` vérifie qu'un dossier est vide (`readdir`) ; la suppression elle-même a lieu dans `cleanup` (flag `FspCleanupDelete`). Une erreur à ce moment est publiée en `Log` d'erreur, puisque `cleanup` ne renvoie rien.
+- erreurs, correspondance propre au chemin d'écriture (spec §3) : `write` → `PermissionDenied` donne `STATUS_ACCESS_DENIED`, toute autre `STATUS_UNEXPECTED_IO_ERROR` ; `flush` → toujours `STATUS_UNEXPECTED_IO_ERROR`. `to_ntstatus` sert aux autres callbacks.
+- `create` → `fs.create(exclusive = true, truncate = false)` ; `AlreadyExists` donne `STATUS_OBJECT_NAME_COLLISION`.
+- `set_delete` vérifie qu'un dossier est vide (`readdir`) ; la suppression elle-même a lieu dans `cleanup` (flag `FspCleanupDelete`). Une erreur à ce moment passe par `tracing::warn!`, puisque `cleanup` ne renvoie rien.
 
 `VolumeParams` :
 - `file_info_timeout(5000)`, `case_sensitive_search(true)`, `case_preserved_names(true)`, `unicode_on_disk(true)`, `flush_and_purge_on_cleanup(true)` ;
 - `filesystem_name("amarre")`, `sector_size(4096)`, `sectors_per_allocation_unit(1)` ;
 - `read_only_volume(!fs.can_fsync())` : sans `fsync@openssh.com`, le volume est en lecture seule, comme sur macOS.
 
-`get_volume_info` : taille et espace libre depuis `statfs` (valeurs fixes 1 TiB / 1 TiB si `statvfs` n'est pas annoncé), libellé = `label`. `RemoteFs` est créé avec `follow_symlinks = true`.
+`get_volume_info` : taille et espace libre depuis `statfs` (valeurs fixes 1 TiB / 1 TiB si `statvfs` n'est pas annoncé), libellé = `label`. Le worker crée `RemoteFs` avec `follow_symlinks = cfg!(windows)` (Task 20).
 
-- [ ] **Step 4 : vérifier** — job CI `windows` : `cargo test -p engine --test winfsp_mount` → PASS.
+- [ ] **Step 4 : vérifier** — job CI `windows` : `cargo test -p engine --test winfsp_mount -- --include-ignored` → PASS.
 - [ ] **Step 5 : commit** — `feat(engine): WinFsp adapter over RemoteFs`
 
 ### Task 20 : worker et binaire `amarre`
 
 **Files:**
 - Create: `crates/engine/src/worker/run.rs`
-- Create: `crates/app/Cargo.toml`, `crates/app/src/main.rs`
+- Create: `crates/app/Cargo.toml` (`[package] name = "amarre"` ; `engine` en dépendance et en dev-dependency ; `winfsp` en `[target.'cfg(windows)'.build-dependencies]`, feature `delayload`), `crates/app/build.rs` (`winfsp::build::winfsp_link_delayload()` sous `cfg(windows)`, pour `amarre.exe`), `crates/app/src/main.rs`
 - Create: `crates/app/tests/worker_protocol.rs`
 
 **Interfaces:**
 - Consumes : `ssh::connect`, `Session`, `RemoteFs`, `NfsAdapter` + `mount::*` (macOS) ou `WinFspMount` (Windows), et le protocole (Task 6).
 - Produces :
-  - `pub async fn engine::worker::run(mode: Mode) -> i32`, avec `pub enum Mode { Mount, Test }` ;
+  - `pub async fn engine::worker::run(mode: Mode) -> i32`, avec `pub enum Mode { Mount(Uuid), Test(Uuid) }` : `main` construit `Mode` depuis argv, et `run` compare cet id à `profile.id` du `Start` ;
   - stdin : lignes `Command` ; stdout : lignes `Event`. La valeur de retour est le code de sortie : 0 après `Unmounted` ou `Tested`, 1 après `Failed`, 2 pour un protocole invalide ;
   - le binaire `amarre` : `--mount <profile-id>` et `--test <profile-id>` lancent le worker sur un runtime tokio multi-thread. L'id passé en argument doit correspondre à `profile.id` dans `Start`, sinon code 2. Sans argument reconnu, il affiche l'usage sur stderr et sort en 2 (l'UI arrive au plan 2).
 
 - [ ] **Step 1 : tests** (`crates/app/tests/worker_protocol.rs`, contre `TestServer`)
 
-Ils lancent `env!("CARGO_BIN_EXE_amarre")` avec `HOME` (et `USERPROFILE`) pointés sur un dossier temporaire, ce qui isole `known_hosts`. Le support Docker vient d'engine : `#[path = "../../engine/tests/support/mod.rs"] mod support;`, avec `engine` en dev-dependency du crate `app`.
+Ils lancent `env!("CARGO_BIN_EXE_amarre")` avec `HOME` (et `USERPROFILE`) pointés sur un dossier temporaire, ce qui isole `known_hosts`. Le support Docker vient d'engine : `#[path = "../../engine/tests/support/mod.rs"] mod support;`, avec `engine` en dev-dependency du crate `app` ; ses fixtures sont résolues depuis `CARGO_MANIFEST_DIR` + `/../engine/tests/fixtures` (Task 8), valable depuis `app`. Les tests écrivent les `Command` avec `encode` et lisent les `Event` avec `decode_event`.
 
 ```rust
 #[test] fn test_mode_happy_path() {
-    /* --test : Start(profil mot de passe) → Event::State(Connecting) → Event::Prompt(HostKey) → réponse Accept → State(Tested), code 0 */ }
+    /* --test : Start(profil mot de passe) → Event::State(Connecting) → Event::Prompt(HostKey) → réponse Accept → State(Tested), code 0 ; le point de montage du profil n'a pas été créé */ }
 #[test] fn test_mode_missing_remote_path() { /* remote_path "/nope" → State(Failed { error: RemotePathMissing }), code 1 */ }
-#[test] fn secret_never_on_argv_or_stdout() { /* `ps -o args` du processus ne contient pas "test" ; aucune ligne de stdout ne contient le secret */ }
+#[test] fn secret_never_on_argv_or_stdout() { /* Start avec le secret "amarre-bench-7f3kq9" ; ni `ps -o args` du processus ni aucune ligne de stdout ne contient "amarre-bench-7f3kq9" */ }
 #[test] fn password_prompt_round_trip() { /* Start sans secret → Prompt(Password) → PromptReply(Secret) → Tested */ }
-#[test] fn mismatched_id_exits_2() {}
-#[test] fn garbage_first_line_exits_2() {}
+#[test] fn mismatched_id_exits_2() { /* --test <id A>, Start dont profile.id == B → code 2, aucun State(Connecting) émis */ }
+#[test] fn garbage_first_line_exits_2() { /* première ligne "not json\n" → code 2 */ }
 ```
 
-- [ ] **Step 2 : vérifier l'échec.**
+- [ ] **Step 2 : vérifier l'échec** — `cargo test -p amarre --test worker_protocol` → échec de compilation.
 
 - [ ] **Step 3 : implémenter** `run`
 
-1. Lire la première ligne et exiger `Start`.
-2. Initialiser `tracing` vers `<data_dir>/amarre/logs/<profile-id>.log` (rotation quotidienne avec `tracing-appender`, 7 fichiers gardés) ; `warn` et `error` sont aussi émis en `Event::Log`.
-3. Émettre `Connecting`. Préparer la cible : `preflight` sur macOS, lettre libre ou dossier sur Windows.
-4. `connect`, avec un `Prompter` qui émet `Event::Prompt` (id croissant) et attend la `PromptReply` correspondante dans une `HashMap<u32, oneshot::Sender>`, alimentée par la tâche de lecture de stdin.
-5. `Session::open`, puis `resolve_root`. En mode `Test` : émettre `Tested` et sortir.
-6. Monter :
-   - **macOS** : `nfs::serve(NfsAdapter::new(fs), <8 premiers caractères de l'id>, generation)`, avec un `generation: u64` aléatoire tiré une fois par worker, puis `mount::mount(port, export, target, read_only)`.
+1. Lire la première ligne et exiger un `Start` dont `profile.id` est l'id de `Mode` ; sinon code 2, sans rien émettre.
+2. Initialiser `tracing` vers `<data_dir>/amarre/logs/<profile-id>.log` (rotation quotidienne avec `tracing-appender`, 7 fichiers gardés) ; seuls les `warn` et `error` des cibles `engine` et `amarre` sont aussi émis en `Event::Log`, ceux de `nfs3_server` restent dans le fichier.
+3. Mode `Mount` : préparer la cible **avant** `Connecting` (spec §4) : `preflight(target, &read_mount_table()?)` sur macOS, `check_drive_free` ou `first_free_drive_letter` sur Windows ; un échec émet `Failed` sans `Connecting`. Mode `Test` : rien n'est préparé ni créé. Puis émettre `Connecting`.
+4. `connect`, avec un `Prompter` qui émet `Event::Prompt` (id croissant) et attend la `PromptReply` correspondante dans une `HashMap<u32, oneshot::Sender>`, alimentée par la tâche de lecture de stdin. Le `Reconnector` capture des clones de `Profile`, `Credentials` et `ConnectOptions` et appelle `ssh::reconnect`.
+5. `Session::open`, puis `resolve_root`. En mode `Test` : émettre `Tested` et sortir (code 0).
+6. Monter, avec `fs = RemoteFs::new(session, root, follow_symlinks = cfg!(windows))` :
+   - **macOS** : `nfs::serve(NfsAdapter::new(fs), <8 premiers caractères de l'id>, generation)`, avec `generation` = nanosecondes de `SystemTime::now()` tronquées en `u64`, fixé une fois par worker, puis `mount::mount(port, export, target, read_only)`.
    - **Windows** : `WinFspMount::start`.
+   - **autres OS** (Linux) : `Failed { error: Unsupported, detail: "platform" }`, code 1.
 
    `read_only = !fs.can_fsync()`. S'il vaut `true`, émettre d'abord `Log { level: Warn }` : « serveur sans fsync@openssh.com, montage en lecture seule ». Puis émettre `Mounted { path, read_only }`.
 7. Boucle `select!` sur trois sources :
    - **stdin** : `Unmount { force }` → démontage. Un `MountPointBusy` produit un `Log` et l'état reste `Mounted`.
-   - **EOF** sur stdin → démontage forcé.
-   - **`Session::state()`** : `Reconnecting` et `Up` sont relayés en `Reconnecting { attempt }` et `Mounted`, `Dead` donne un démontage forcé puis `Failed`.
+   - **EOF** sur stdin → démontage propre, forcé s'il n'a pas abouti en 10 s.
+   - **`Session::state()`** : `Reconnecting` et `Up` sont relayés en `Reconnecting { attempt }` et `Mounted`, `Dead` donne le même démontage (propre, forcé après 10 s) puis `Failed`.
 
    Les erreurs d'écriture (`on_write_error`) sont relayées en `Log { level: Error }`.
 8. Émettre `Unmounted` et sortir.
@@ -950,37 +1011,44 @@ Ils lancent `env!("CARGO_BIN_EXE_amarre")` avec `HOME` (et `USERPROFILE`) point�
 ### Task 21 : E2E de montage (macOS et Windows)
 
 **Files:**
-- Create: `crates/app/tests/e2e_mount.rs`
+- Create: `crates/app/tests/e2e_mount.rs` (`#![cfg(any(target_os = "macos", windows))]`)
 - Modify: `.github/workflows/ci.yml` (étapes E2E sur les jobs `macos` et `windows`)
 - Create: `docs/e2e-checklist.md`, seulement si un runner ne permet pas le sshd local (Task 1)
 
 **Interfaces:**
-- Consumes : le binaire (Task 20), `mount::cleanup_orphan` (Task 18), et `AMARRE_TEST_SSH`/`AMARRE_TEST_SSH_KEY` (Task 1).
+- Consumes : le binaire (Task 20), `mount::cleanup_orphan` et `read_mount_table` (Task 18, macOS), `check_drive_free` (Task 19, Windows), et `AMARRE_TEST_SSH`/`AMARRE_TEST_SSH_KEY` (Task 1).
 
 - [ ] **Step 1 : préparer un volume distant de 64 MiB pour la panne « disque plein »**
 
 - **macOS** : `hdiutil create -size 64m -fs APFS -volname amarre-small /tmp/amarre-small.dmg && hdiutil attach /tmp/amarre-small.dmg`. Chemin distant : `/Volumes/amarre-small`.
 - **Windows** : `diskpart` avec `create vdisk file=C:\amarre-small.vhd maximum=64`, puis `attach`, partition, `format quick fs=ntfs` et `assign letter=S`. Chemin distant : `/S:/`.
 
-- [ ] **Step 2 : tests** (`#[ignore]` si `AMARRE_TEST_SSH` est absente ; la CI les lance avec `--include-ignored`)
+Les tests de panne utilisent un second profil dont `remote_path` est ce volume.
+
+- [ ] **Step 2 : tests** (`#[ignore]` sans condition ; `panic!` avec un message clair si `AMARRE_TEST_SSH` ou `AMARRE_TEST_SSH_KEY` manque ; la CI les lance avec `--include-ignored`). Vérifications côté serveur : `ssh …` sur macOS ; sous Windows, `std::fs` sur le chemin réel, puisque le serveur est la machine locale.
 
 ```rust
 #[test] fn mount_ops_unmount() {
-    /* --mount → Mounted { path, read_only: false } ; dans path : create, write, rename par-dessus, remove, mkdir/rmdir via std::fs ;
-       chaque effet vérifié côté serveur par `ssh … stat` ; Unmount → Unmounted ; le point de montage n'est plus dans la table */ }
+    /* --mount → Mounted { path, read_only: false } (Windows : `true` si la Task 1 a trouvé un sshd sans fsync@openssh.com ; les scénarios d'écriture deviennent alors des vérifications de lecture seule, sur décision du contrôleur) ;
+       dans path : create, write, rename par-dessus, remove, mkdir/rmdir via std::fs ;
+       chaque effet vérifié côté serveur (`ssh … stat` sur macOS, `std::fs` sous Windows) ; Unmount → Unmounted ; le point de montage n'est plus dans la table */ }
 #[test] fn git_clone_and_status() { /* `git clone` d'un dépôt local de 2 000 fichiers vers le montage ; `git status --porcelain` vide, code 0 */ }
-#[test] fn copy_1gib_matches_hash() { /* copie de 1 GiB local → montage ; sha256 côté serveur == local */ }
+#[test] fn copy_1gib_matches_hash() { /* copie de 1 GiB local → montage ; sha256 côté serveur (`ssh … shasum -a 256` sur macOS, `std::fs` + `sha2` sous Windows) == local */ }
 #[test] fn disk_full_reports_error_to_app() {
-    /* macOS : écrire dans <mount>/small jusqu'à erreur → write, close ou sync_all renvoie Err ;
+    /* second profil (racine = volume de 64 MiB) ;
+       macOS : écrire dans le montage jusqu'à erreur → write, close ou sync_all renvoie Err ;
        Windows : sync_all renvoie Err, et un WriteFile + CloseHandle sans flush produit Event::Log { level: Error } ;
        dans les deux cas, les octets déclarés écrits sont identiques côté serveur */ }
 #[test] fn stdin_eof_unmounts() { /* fermer stdin → Unmounted, puis sortie avec le code 0 */ }
-#[test] fn killed_worker_is_cleaned_up() { /* kill -9 du worker après Mounted ; cleanup_orphan(path) == Ok(true) ; le point de montage n'est plus dans la table (macOS) ; la lettre est libre (Windows) */ }
+#[cfg(target_os = "macos")] #[tokio::test] async fn killed_worker_is_cleaned_up() {
+    /* kill -9 du worker après Mounted ; cleanup_orphan(path).await == Ok(true) ; le point de montage n'est plus dans read_mount_table() */ }
+#[cfg(windows)] #[test] fn killed_worker_is_cleaned_up() {
+    /* kill du worker après Mounted ; check_drive_free(lettre) est Ok en moins de 5 s (WinFsp démonte à la sortie du processus) */ }
 ```
 
 - [ ] **Step 3 : vérifier**
 
-Localement sur macOS, avec `AMARRE_TEST_SSH=$USER@127.0.0.1:22` et la session à distance activée :
+Localement sur macOS, avec `AMARRE_TEST_SSH=$USER@127.0.0.1:22`, `AMARRE_TEST_SSH_KEY=<clé privée sans passphrase autorisée pour ce compte>` et la session à distance activée :
 `cargo test -p amarre --test e2e_mount -- --include-ignored` → PASS.
 
 - [ ] **Step 4 : brancher la CI**
@@ -991,7 +1059,7 @@ Ajouter l'étape aux jobs `macos` et `windows`, puis pousser. Attendu : vert sur
 
 Noter dans `docs/spikes.md`, section « Sémantique des écritures » :
 - si macOS remonte bien l'erreur à `close()`/`fsync()` (résultat de `disk_full_reports_error_to_app`) ;
-- sous Windows, le comportement avec un cache actif. **Montrer le résultat à l'utilisateur.** S'il juge la limite du lazy writer inacceptable, passer à `file_info_timeout(0)` et mesurer l'effet au plan 3.
+- sous Windows, le comportement avec le cache, lu d'après le spike de la Task 3 (Cache Manager actif ou non à `file_info_timeout(5000)`). **Montrer le résultat à l'utilisateur.** Si le Cache Manager est actif et que la limite du lazy writer est jugée inacceptable, choisir avec lui un autre `file_info_timeout` parmi ceux mesurés au spike et mesurer l'effet au plan 3 ; s'il est inactif, la limite ne s'applique pas. Dans les deux cas, retirer la mention « en attente » de la spec (§4 WinFsp) en écrivant le résultat.
 
 - [ ] **Step 6 : checklist manuelle**
 
@@ -1010,7 +1078,7 @@ Puis, après la revue finale de la branche : `git rebase main` et `git switch ma
 |---|---|
 | §2 architecture, protocole, cycle de vie | 6, 20, 21 |
 | §3 canaux, inodes, caches, lecture, écriture, sémantique, reconnexion | 9 à 15 |
-| §4 NFS macOS (dont le patch), WinFsp, états, vérifications avant montage | 2, 3, 16 à 19, 20 |
+| §4 NFS macOS (nfs3_server), WinFsp, états, vérifications avant montage | 2, 3, 16 à 19, 20 |
 | §5 known_hosts, agent, secrets via stdin, import ssh_config | 7, 8, 20 |
 | §8 erreurs, logs | 5, 20 |
 | §9 tests unitaires, intégration, pannes, E2E | toutes ; bench → plan 3 |
