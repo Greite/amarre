@@ -113,7 +113,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: cargo build --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: gpui-tray-windows
           path: spikes/gpui-tray/target/release/gpui-tray.exe
