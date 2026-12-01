@@ -47,6 +47,8 @@ impl HandleCache {
     }
 
     /// Returns the evicted handles; the caller closes them on their `chan`.
+    /// A replaced handle (same ino and mode) is returned too, but may still be in use by a
+    /// concurrent caller: after opening, callers must `get` first under the same lock.
     pub fn insert(
         &mut self,
         ino: Ino,
@@ -140,6 +142,26 @@ mod tests {
         assert!(c.expire(t0 + S(4)).is_empty());
         assert_eq!(names(&c.expire(t0 + S(5))), vec![b"h".as_slice()]);
         assert!(c.get(1, OpenMode::Write, t0 + S(5)).is_none());
+    }
+
+    #[test]
+    fn lru_skips_held_handle() {
+        let mut c = HandleCache::new(2, S(5));
+        let t0 = Instant::now();
+        c.insert(1, OpenMode::Read, h(0, b"h1"), t0);
+        let _held = c.get(1, OpenMode::Read, t0).unwrap();
+        c.insert(2, OpenMode::Read, h(0, b"h2"), t0 + S(1));
+        let ev = c.insert(3, OpenMode::Read, h(0, b"h3"), t0 + S(2));
+        assert_eq!(names(&ev), vec![b"h2".as_slice()]);
+    }
+
+    #[test]
+    fn replace_returns_old_handle() {
+        let mut c = HandleCache::new(256, S(5));
+        let t0 = Instant::now();
+        c.insert(1, OpenMode::Read, h(0, b"old"), t0);
+        let ev = c.insert(1, OpenMode::Read, h(0, b"new"), t0);
+        assert_eq!(names(&ev), vec![b"old".as_slice()]);
     }
 
     #[test]

@@ -2,9 +2,12 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::time::{Duration, Instant};
 
+const SWEEP_MIN: usize = 64;
+
 /// Map whose entries vanish `ttl` after insertion. Time is passed in.
 pub struct TtlCache<K, V> {
     ttl: Duration,
+    sweep_at: usize,
     map: HashMap<K, (V, Instant)>,
 }
 
@@ -12,6 +15,7 @@ impl<K: Hash + Eq, V: Clone> TtlCache<K, V> {
     pub fn new(ttl: Duration) -> Self {
         Self {
             ttl,
+            sweep_at: SWEEP_MIN,
             map: HashMap::new(),
         }
     }
@@ -21,9 +25,14 @@ impl<K: Hash + Eq, V: Clone> TtlCache<K, V> {
         (now.duration_since(*at) < self.ttl).then(|| v.clone())
     }
 
-    // ponytail: stale entries are only dropped on overwrite/remove/clear; add a sweep if memory grows.
+    /// Expired entries are swept when the map doubles past the last live size.
     pub fn insert(&mut self, k: K, v: V, now: Instant) {
         self.map.insert(k, (v, now));
+        if self.map.len() > self.sweep_at {
+            let ttl = self.ttl;
+            self.map.retain(|_, (_, at)| now.duration_since(*at) < ttl);
+            self.sweep_at = SWEEP_MIN.max(2 * self.map.len());
+        }
     }
 
     pub fn remove(&mut self, k: &K) {
@@ -53,5 +62,17 @@ mod tests {
         c.insert(3, "c", t0);
         c.clear();
         assert_eq!(c.get(&3, t0), None);
+    }
+
+    #[test]
+    fn expired_entries_are_swept() {
+        let mut c = TtlCache::new(Duration::from_secs(5));
+        let t0 = Instant::now();
+        for i in 0..64 {
+            c.insert(i, i, t0);
+        }
+        assert_eq!(c.map.len(), 64);
+        c.insert(999, 0, t0 + Duration::from_secs(5));
+        assert_eq!(c.map.len(), 1);
     }
 }
