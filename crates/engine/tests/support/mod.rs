@@ -69,6 +69,20 @@ impl TestServer {
         ])
     }
 
+    /// sshd whose sftp-server runs with extra `flags` (e.g. `-P <request>` to deny one).
+    pub fn start_with_sftp_flags(flags: &str) -> TestServer {
+        let subsystem = format!("Subsystem=sftp /usr/lib/ssh/sftp-server {flags}");
+        Self::start_cmd(&[
+            "/usr/sbin/sshd",
+            "-D",
+            "-e",
+            "-h",
+            "/etc/ssh/ssh_host_ed25519_key",
+            "-o",
+            &subsystem,
+        ])
+    }
+
     fn start_cmd(cmd: &[&str]) -> TestServer {
         LazyLock::force(&IMAGE_BUILT);
         let mut last_err = String::new();

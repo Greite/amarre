@@ -206,11 +206,13 @@ impl RemoteFs {
             st.attrs.remove(&parent);
         }
         st.negative.remove(&rel.to_vec());
+        // ponytail: one global epoch; under bursts of concurrent mutations listings stop
+        // being cached (READDIRPLUS pages re-list). Scope it per directory if that hurts.
         st.epoch += 1;
     }
 
-    /// After a mutation of `rel`. A success can make paths below `rel` appear (a directory
-    /// renamed or linked there), and negative entries are per path: they all go.
+    /// After a rename or symlink to `rel`. A success can make paths below `rel` appear (a
+    /// directory moved or linked there), and negative entries are per path: they all go.
     fn mutated(st: &mut State, rel: &[u8], ok: bool) {
         Self::invalidate(st, rel);
         if ok {
@@ -390,7 +392,7 @@ impl RemoteFs {
         let data = ch.data_for(ino);
         self.tick();
         let opened = data.open(remote, flags, attrs).await.map_err(Error::from);
-        Self::mutated(&mut self.state(), &rel, opened.is_ok());
+        Self::invalidate(&mut self.state(), &rel);
         let handle = match opened {
             Ok(h) => h.handle,
             Err(e) if exclusive => return Err(self.exists_or(e, &rel).await),
@@ -410,7 +412,7 @@ impl RemoteFs {
         let ch = self.session.channels().await?;
         self.tick();
         let r = ch.meta.mkdir(self.remote(&rel), attrs).await;
-        Self::mutated(&mut self.state(), &rel, r.is_ok());
+        Self::invalidate(&mut self.state(), &rel);
         if let Err(e) = r {
             return Err(self.exists_or(e.into(), &rel).await);
         }
@@ -485,8 +487,9 @@ impl RemoteFs {
         } else if from == to {
             return Ok(());
         } else {
-            // Plain SFTP rename refuses an existing target: remove it only once the rename
-            // failed and the target exists, so a missing source never costs the target.
+            // Plain SFTP rename refuses an existing target with SSH_FX_FAILURE (`Io`), its only
+            // "target exists" signal: only then, and if the target does exist, remove it and
+            // retry. Any other error (missing source, denied) leaves the target alone.
             self.tick();
             match ch
                 .meta
@@ -494,9 +497,7 @@ impl RemoteFs {
                 .await
                 .map_err(Error::from)
             {
-                Ok(_) => Ok(()),
-                Err(Error::SessionLost) => Err(Error::SessionLost),
-                Err(e) => {
+                Err(e @ Error::Io(_)) => {
                     if self.lstat_remote(&rto).await.is_err() {
                         return Err(e);
                     }
@@ -509,6 +510,7 @@ impl RemoteFs {
                         .map(drop)
                         .map_err(Error::from)
                 }
+                r => r.map(drop),
             }
         };
         let mut st = self.state();

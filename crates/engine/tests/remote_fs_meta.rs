@@ -307,3 +307,34 @@ async fn setattr_truncate_and_mtime() {
     assert_eq!((a.mtime, a.perm), (mtime, 0o600));
     assert_eq!(server.exec("stat -c %Y d/f").trim(), "1000000000");
 }
+
+#[tokio::test]
+async fn fallback_rename_without_posix_rename() {
+    let server = TestServer::start_with_sftp_flags("-P posix-rename");
+    server.exec("printf AAAA > a && printf B > b");
+    let session = open_session(&server).await;
+    assert!(!session.extensions().posix_rename);
+    let root = session.resolve_root("/home/test").await.unwrap();
+    let fs = RemoteFs::new(session, root, false);
+
+    fs.rename(ROOT, b"a", ROOT, b"b").await.unwrap();
+    assert_eq!(server.exec("cat b"), "AAAA");
+    assert_eq!(
+        fs.lookup(ROOT, b"a").await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+
+    // A missing source must not cost the existing target.
+    assert_eq!(
+        fs.rename(ROOT, b"gone", ROOT, b"b")
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(server.exec("cat b"), "AAAA");
+
+    fs.rename(ROOT, b"b", ROOT, b"b").await.unwrap();
+    assert_eq!(server.exec("cat b"), "AAAA");
+    assert_eq!(fs.lookup(ROOT, b"b").await.unwrap().size, 4);
+}
