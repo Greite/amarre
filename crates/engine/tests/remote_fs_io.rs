@@ -3,11 +3,12 @@ mod support;
 use std::sync::Arc;
 use std::time::Duration;
 
-use engine::config::HANDLE_IDLE;
+use engine::config::{CACHE_TTL, HANDLE_IDLE};
+use engine::error::ErrorKind;
 use engine::fs::RemoteFs;
 use engine::fs::inodes::ROOT;
 use sha2::{Digest, Sha256};
-use support::{TestServer, open_session};
+use support::{KIB, TestServer, open_session, prime_prefetch};
 
 const MIB: usize = 1 << 20;
 
@@ -142,6 +143,50 @@ async fn write_and_read_beyond_4gib() {
     assert_eq!(fs.getattr(ino).await.unwrap().size, off + 4);
     assert_eq!(server.exec("stat -c %s f").trim(), (off + 4).to_string());
     assert_eq!(fs.read(ino, off, 4).await.unwrap().0, b"tail");
+    // An end past u64::MAX is refused before any request.
+    let before = fs.request_count();
+    let e = fs.write(ino, u64::MAX - 1, b"abc").await.unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Io);
+    assert_eq!(fs.request_count(), before);
+}
+
+#[tokio::test]
+async fn creator_writes_a_read_only_file() {
+    let server = TestServer::start();
+    let fs = mount(&server).await;
+    // git: open(O_CREAT | O_WRONLY, 0444), then write.
+    let ino = fs
+        .create(ROOT, b"ro", 0o444, true, false)
+        .await
+        .unwrap()
+        .ino;
+    fs.write(ino, 0, b"mine").await.unwrap();
+    assert_eq!(server.exec("cat ro; stat -c %a ro"), "mine444\n");
+}
+
+#[tokio::test]
+async fn write_inside_prefetched_range_is_read_back() {
+    let server = TestServer::start();
+    server.exec("head -c 4194304 /dev/zero > f");
+    let fs = mount(&server).await;
+    let ino = fs.lookup(ROOT, b"f").await.unwrap().ino;
+    prime_prefetch(&fs, ino).await;
+    fs.write(ino, 768 * KIB, b"new bytes").await.unwrap();
+    let (d, _) = fs.read(ino, 512 * KIB, 512 * KIB as u32).await.unwrap();
+    assert_eq!(&d[256 * KIB as usize..][..9], b"new bytes");
+}
+
+#[tokio::test]
+async fn prefetched_data_expires_after_ttl() {
+    let server = TestServer::start();
+    server.exec("head -c 4194304 /dev/zero > f");
+    let fs = mount(&server).await;
+    let ino = fs.lookup(ROOT, b"f").await.unwrap().ino;
+    prime_prefetch(&fs, ino).await;
+    server.exec("printf fresh | dd of=f bs=1 seek=786432 conv=notrunc 2>/dev/null");
+    tokio::time::sleep(CACHE_TTL + Duration::from_millis(500)).await;
+    let (d, _) = fs.read(ino, 512 * KIB, 512 * KIB as u32).await.unwrap();
+    assert_eq!(&d[256 * KIB as usize..][..5], b"fresh");
 }
 
 #[tokio::test]
@@ -158,8 +203,17 @@ async fn rename_over_cached_file_serves_new_content() {
         .ino;
     fs.write(tmp, 0, b"new").await.unwrap();
     fs.rename(ROOT, b"tmp", ROOT, b"a").await.unwrap();
+    let old = a;
     let a = fs.lookup(ROOT, b"a").await.unwrap().ino;
     assert_eq!(fs.read(a, 0, 16).await.unwrap(), (b"new".to_vec(), true));
+    assert_eq!(
+        fs.read(old, 0, 16).await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        fs.getattr(old).await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
 }
 
 #[tokio::test]

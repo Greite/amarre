@@ -9,7 +9,7 @@ use engine::fs::RemoteFs;
 use engine::fs::inodes::ROOT;
 use engine::ssh::TransportConfig;
 use sha2::{Digest, Sha256};
-use support::{TestServer, open_session, open_session_with};
+use support::{KIB, TestServer, open_session, open_session_with, prime_prefetch};
 
 const MIB: usize = 1 << 20;
 
@@ -140,4 +140,33 @@ async fn fsync_refused_is_io_error() {
     // fsync(2) on /dev/null: EINVAL, which sftp-server reports as a failure status.
     let e = fs.fsync(ino).await.unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Io);
+}
+
+/// Pipelined chunks of a failed write may have landed: nothing cached may hide them.
+#[tokio::test]
+async fn failed_write_drops_stale_caches() {
+    let server = TestServer::start();
+    // 1.5 MiB left on the 64 MiB tmpfs, then 1 MiB of zeros in f: 0.5 MiB left.
+    server.exec("head -c 65536000 /dev/zero > small/pad && head -c 1048576 /dev/zero > small/f");
+    let fs = mount(&server).await;
+    let small = fs.lookup(ROOT, b"small").await.unwrap().ino;
+    let ino = fs.lookup(small, b"f").await.unwrap().ino;
+    prime_prefetch(&fs, ino).await;
+    let data = pattern(4 * MIB, 7);
+    let e = fs.write(ino, 0, &data).await.unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Io);
+    let size: u64 = server.exec("stat -c %s small/f").trim().parse().unwrap();
+    assert!(
+        size > MIB as u64,
+        "no chunk landed past the old end ({size})"
+    );
+    assert_eq!(fs.getattr(ino).await.unwrap().size, size);
+    let (d, _) = fs.read(ino, 512 * KIB, 512 * KIB as u32).await.unwrap();
+    assert!(d == data[512 * KIB as usize..MIB], "stale prefetched bytes");
+    let n = size as usize;
+    let on_server = server.exec(&format!("head -c {n} small/f | sha256sum"));
+    assert_eq!(
+        on_server.split_whitespace().next().unwrap(),
+        sha256(&data[..n])
+    );
 }

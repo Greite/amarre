@@ -22,6 +22,10 @@ pub const READAHEAD_MIN: u32 = 128 * 1024;
 pub const READAHEAD_MAX: u32 = 8 * 1024 * 1024;
 /// Inodes keeping a read-ahead buffer (LRU).
 pub const READAHEAD_BUFFERS: usize = 16;
+/// SFTP READs in flight per read or prefetch. russh-sftp starts each request's
+/// `request_timeout` once it is sent: a whole 8 MiB window sent at once could time out on a
+/// slow link before its last replies arrive.
+pub const READ_INFLIGHT: usize = 4;
 /// Write errors kept for a slow `RemoteFs::on_write_error` subscriber.
 pub const WRITE_ERROR_BACKLOG: usize = 64;
 /// SFTP request size when the server does not announce `limits@openssh.com`.

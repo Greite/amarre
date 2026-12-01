@@ -19,7 +19,7 @@ use tokio::sync::broadcast;
 use attr::sftp_time;
 pub use attr::{Attr, DirEntry, FileKind, Listing, SetAttr, StatFs};
 use cache::TtlCache;
-use handles::{HandleCache, OpenHandle};
+use handles::{HandleCache, OpenHandle, OpenMode};
 use inodes::{Ino, InodeTable};
 use io::ReadBuffers;
 
@@ -413,17 +413,29 @@ impl RemoteFs {
         };
         let ino = self.state().inodes.ino(&rel);
         let ch = self.session.channels().await?;
-        let data = ch.data_for(ino);
+        let chan = ch.chan_for(ino);
         self.tick();
-        let opened = data.open(remote, flags, attrs).await.map_err(Error::from);
+        let opened = ch.data[chan]
+            .open(remote, flags, attrs)
+            .await
+            .map_err(Error::from);
         Self::invalidate(&mut self.state(), &rel);
         let handle = match opened {
             Ok(h) => h.handle,
             Err(e) if exclusive => return Err(self.exists_or(e, &rel).await),
             Err(e) => return Err(e),
         };
-        self.tick();
-        data.close(handle).await?;
+        // Kept as the inode's write handle: NFS has no open, and a file created read-only
+        // (git: O_CREAT | O_WRONLY, 0444) must stay writable by its creator. Moved meanwhile:
+        // released, and the attributes below say what `rel` is now.
+        // ponytail: only while the handle stays cached; after HANDLE_IDLE without a write the
+        // reopen fails PermissionDenied (mode set read-only later, long-idle writers).
+        let _ = self.cache_handle(
+            ino,
+            OpenMode::Write,
+            &rel,
+            Arc::new(OpenHandle { chan, handle }),
+        );
         self.load(&rel).await
     }
 

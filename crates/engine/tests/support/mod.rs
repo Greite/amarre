@@ -286,3 +286,14 @@ impl Prompter for AutoPrompter {
         self.secret.map(|s| Secret::new(s.to_owned()))
     }
 }
+
+pub const KIB: u64 = 1024;
+
+/// Four sequential 128 KiB reads from offset 0, then a pause: the inode's read-ahead buffer
+/// then holds bytes from 384 KiB to past 768 KiB, fetched before the pause.
+pub async fn prime_prefetch(fs: &Arc<engine::fs::RemoteFs>, ino: u64) {
+    for i in 0..4 {
+        fs.read(ino, i * 128 * KIB, 128 * KIB as u32).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+}
