@@ -41,6 +41,7 @@ jobs:
         run: ci/setup-sshd-windows.ps1
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --lib
+      - run: cargo test -p winfsp-ffi
 
   spike-winfsp:
     runs-on: windows-latest
