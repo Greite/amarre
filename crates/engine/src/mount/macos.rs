@@ -45,17 +45,32 @@ pub fn parse_mount_table(out: &str) -> Vec<MountEntry> {
         .collect()
 }
 
+/// Splits an absolute mount point into its parent and last component; rejects a relative
+/// path, `/` and a path ending in `..`.
+fn split_target(target: &Path) -> Result<(&Path, &std::ffi::OsStr)> {
+    match (target.is_absolute(), target.parent(), target.file_name()) {
+        (true, Some(parent), Some(name)) => Ok((parent, name)),
+        _ => Err(Error::Io(format!(
+            "invalid mount point {}: an absolute path to a named folder is required",
+            target.display()
+        ))),
+    }
+}
+
 /// Creates `target` if missing (`mount_nfs` fails on an absent path), then rejects it when
-/// already mounted or not empty.
+/// already mounted or not empty. A lone `.DS_Store` (dropped by the Finder) does not count.
 pub fn preflight(target: &Path, table: &[MountEntry]) -> Result<()> {
+    split_target(target)?;
     let busy = || Error::MountPointBusy(target.display().to_string());
     std::fs::create_dir_all(target).map_err(io)?;
     let canonical = target.canonicalize().map_err(io)?;
     if table.iter().any(|e| e.target == canonical) {
         return Err(busy());
     }
-    if std::fs::read_dir(&canonical).map_err(io)?.next().is_some() {
-        return Err(busy());
+    for entry in std::fs::read_dir(&canonical).map_err(io)? {
+        if entry.map_err(io)?.file_name() != ".DS_Store" {
+            return Err(busy());
+        }
     }
     Ok(())
 }
@@ -109,11 +124,12 @@ pub async fn unmount(target: &Path, force: bool) -> Result<()> {
 #[cfg(target_os = "macos")]
 pub async fn cleanup_orphan(target: &Path) -> Result<bool> {
     // Canonicalize the parent only: a stat of the mount point itself hangs on a dead server.
-    let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
-        return Ok(false);
-    };
+    // ponytail: a symlinked mount point, or a last component differing in case/normalization
+    // from the table's realpath, is not matched; resolve it with read_link before
+    // canonicalizing the parent if that matters.
+    let (parent, name) = split_target(target)?;
     let Ok(parent) = parent.canonicalize() else {
-        return Ok(false);
+        return Ok(false); // no parent, nothing mounted there
     };
     let canonical = parent.join(name);
     let orphan = read_mount_table()?
@@ -200,5 +216,35 @@ mod tests {
         let absent = tmp.path().join("a/b");
         preflight(&absent, &table).unwrap();
         assert!(absent.is_dir());
+    }
+
+    #[test]
+    fn preflight_ignores_a_lone_ds_store() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join(".DS_Store"), b"x").unwrap();
+        preflight(tmp.path(), &[]).unwrap();
+        std::fs::write(tmp.path().join("f"), b"x").unwrap();
+        let err = preflight(tmp.path(), &[]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::MountPointBusy);
+    }
+
+    #[test]
+    fn rejects_relative_or_dotdot_targets() {
+        for bad in ["Mounts/web", "/Users/u/Mounts/..", "/"] {
+            let err = split_target(Path::new(bad)).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Io, "{bad}");
+            assert_eq!(
+                preflight(Path::new(bad), &[]).unwrap_err().kind(),
+                ErrorKind::Io
+            );
+        }
+        #[cfg(unix)] // not absolute on Windows
+        {
+            let (parent, name) = split_target(Path::new("/Users/u/Mounts/My Server")).unwrap();
+            assert_eq!(
+                (parent, name),
+                (Path::new("/Users/u/Mounts"), "My Server".as_ref())
+            );
+        }
     }
 }

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use engine::error::ErrorKind;
-use engine::mount::macos::{cleanup_orphan, mount, preflight, read_mount_table, unmount};
+use engine::mount::{cleanup_orphan, mount, preflight, read_mount_table, unmount};
 use nfs3_server::memfs::{MemFs, MemFsConfig};
 use nfs3_server::tcp::{NFSTcp, NFSTcpListener};
 
