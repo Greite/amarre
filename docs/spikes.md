@@ -50,23 +50,24 @@ umount ~/Mounts/spike
 
 Spike du 2026-12-01 sur le runner `windows-latest` (aucune machine Windows en local), job `spike-winfsp` de la CI. Crate `winfsp` `=0.13.2` (WinFsp 2.1), WinFsp installé par `choco install winfsp -y`. Le spike `spikes/winfsp-hello` monte sur `X:` un volume en lecture seule à un seul fichier, `hello.txt` (`hello`), via `FileSystemHost::new_async`, avec `case_sensitive_search(true)`, `file_info_timeout(T)` et `flush_and_purge_on_cleanup(true)`.
 
-Run de référence : https://github.com/Greite/amarre/actions/runs/46706689080 (job `spike-winfsp` vert).
+Run de référence : https://github.com/Greite/amarre/actions/runs/46711788491 (job `spike-winfsp` vert ; mesures ci-dessous).
 
-**Porte : franchie.** Le montage marche pour les deux `T` : `Get-Content X:\hello.txt` renvoie `hello`, `dir X:\` liste `.`, `..` et `hello.txt` (5 octets), le binaire démonte et sort en 0 après 30 s.
+**Porte : franchie.** Le montage marche pour les deux `T` : `Get-Content X:\hello.txt` renvoie `hello`, `dir X:\` liste `.`, `..` et `hello.txt` (5 octets), le binaire démonte et sort en 0 après 30 s. La racine du spike renvoie `.` et `..`, ce que ne fait pas la racine d'un vrai volume : à ne pas reprendre dans la Task 19.
 
-Mesure : `read_async` écrit une ligne `read_async #N offset=… len=…` sur stdout avant de répondre. La CI compte ces lignes avant et après chaque passe d'un `FileStream` ouvert une seule fois sans tampon .NET (`bufferSize = 1`) : lecture complète, `Seek(0)`, relecture. La mesure est directe, pas déduite du total.
+Mesure : `read_async` écrit une ligne `read_async #N offset=… len=…` sur stdout avant de répondre. La CI compte ces lignes avant et après chaque passe : un `FileStream` ouvert une seule fois sans tampon .NET (`bufferSize = 1`) juste après `Get-Content` (lecture complète, `Seek(0)`, relecture, fermeture), puis, 5 s après cette fermeture, une nouvelle ouverture avec lecture complète. La mesure est directe, pas déduite du total. Le fichier ne change jamais côté serveur.
 
-| `T` (`file_info_timeout`) | `Get-Content` | 1re passe `FileStream` | relecture | total `read_async` | Cache Manager |
-|---|---|---|---|---|---|
-| `5000` | 6 appels (offset 0 len 4096, puis 5 lectures en fin de fichier) | +2 (offset 0 puis 5, len 64) | +2 | 10 | **inactif** |
-| `4294967295` (`u32::MAX`) | 1 appel (offset 0 len 4096) | +0 | +0 | 1 | **actif** |
+| `T` (`file_info_timeout`) | `Get-Content` | 1re passe `FileStream` | relecture | réouverture après 5 s | total `read_async` | Cache Manager |
+|---|---|---|---|---|---|---|
+| `5000` | 6 appels (offset 0 len 4096, puis 5 lectures en fin de fichier) | +2 (offset 0 puis 5, len 64) | +2 | +2 | 12 | **inactif** |
+| `4294967295` (`u32::MAX`) | 1 appel (offset 0 len 4096) | +0 | +0 | +1 (offset 0 len 4096) | 2 | **actif** |
 
 - À `T = 5000`, chaque `Read` .NET arrive dans `read_async` avec la longueur demandée par l'appelant (64) : pas de cache de données, une relecture refait l'aller-retour.
-- À `T = u32::MAX`, la seule lecture est celle de `Get-Content` (4096 octets, remplissage du cache) ; les deux passes du `FileStream`, sur un autre handle, sont servies par le cache. `flush_and_purge_on_cleanup(true)` n'a donc pas vidé le cache à la fermeture du handle de `Get-Content`. Pour l'engine, avec `u32::MAX`, une modification distante reste invisible tant que le cache n'est pas purgé explicitement.
+- À `T = u32::MAX`, la seule lecture du début est celle de `Get-Content` (4096 octets, remplissage du cache). Le `FileStream` rouvert moins de 20 ms après la fermeture de `Get-Content` (horodatages du log CI, `dir X:\` compris) est servi par le cache (+0). Rouvert 5 s après la dernière fermeture, il recharge le cache (+1, 4096 octets) : les données en cache ne survivent pas à la dernière fermeture une fois celle-ci traitée. Ce qui se passe entre 20 ms et 5 s n'est pas mesuré.
+- Hypothèse, non vérifiée : avec `flush_and_purge_on_cleanup(true)`, le pilote WinFsp 2.1 purge la section de cache au dernier cleanup, mais ce démontage est différé et une ouverture immédiate réutilise le nœud encore vivant. Pour l'engine, avec `u32::MAX`, une modification distante resterait alors invisible tant qu'un handle est ouvert sur le fichier, ou pendant ce court délai après la dernière fermeture.
 
 Points de friction de la crate :
 
-- **Build Windows seulement.** `winfsp-sys` génère ses liaisons avec bindgen sur les en-têtes WinFsp qu'il embarque, qui incluent `windows.h` : `cargo check --target x86_64-pc-windows-msvc` échoue sur macOS (`'windows.h' file not found`). Sur `windows-latest`, bindgen trouve libclang sans réglage.
+- **Build Windows avec WinFsp installé.** Avec la feature `system`, le build script de `winfsp-sys` lit `InstallDir` dans `HKLM\SOFTWARE\WOW6432Node\WinFsp` et génère ses liaisons (bindgen) sur les `inc`/`lib` de l'installation ; il panique si WinFsp n'est pas installé sur la machine de build, et sur tout hôte non Windows. Sur macOS, `cargo check --target x86_64-pc-windows-msvc` échoue donc (sans `system`, sur `'windows.h' file not found`). Sur `windows-latest`, après `choco install winfsp`, bindgen trouve libclang sans réglage.
 - **`delayload`.** `winfsp` en `[build-dependencies]` avec `default-features = false, features = ["delayload"]`, et un `build.rs` qui appelle `winfsp::build::winfsp_link_delayload()`. `winfsp-sys` émet lui aussi `delayimp` et `/DELAYLOAD:winfsp-x64.dll`.
 - **Feature `system` obligatoire.** Sans elle, `winfsp_init()` ne cherche `winfsp-x64.dll` que dans le chemin de recherche des DLL et échoue avec `WIN32(1285)` (`ERROR_DELAY_LOAD_FAILED`) ; `system` lit le dossier d'installation dans le registre (`HKLM\SOFTWARE\WOW6432Node\WinFsp`). Dépendance retenue : `default-features = false, features = ["async-io", "system"]`.
 - **Paramètre de garde à nommer.** `FileSystemHost<T, S = FineGuard>` : sans annotation, `FileSystemHost::new_async(…)` laisse `S` libre et `start()` est ambigu (`E0034`). Il faut écrire `let host: FileSystemHost<Hello> = …`.
@@ -74,3 +75,4 @@ Points de friction de la crate :
 - `get_security_by_name` peut renvoyer un descripteur de taille 0 : WinFsp accorde alors l'accès demandé, sans ACL à fabriquer.
 - Les types de `winfsp-sys` (`FILE_ACCESS_RIGHTS`) ne sont pas réexportés ; ce sont des alias de `u32`. Les erreurs s'écrivent `FspError::NTSTATUS(…)`, sans dépendre de la crate `windows`.
 - Dates à 0 : `dir` affiche `01/01/1601`. Sans importance pour le spike.
+- **Licence.** `winfsp` 0.13.2 et `winfsp-sys` 0.12.1 sont publiés sous `license = "GPL-3.0"` ; le README de winfsp-rs annonce la GPLv3, sans exception. WinFsp lui-même est sous GPLv3 avec exception FLOSS.
