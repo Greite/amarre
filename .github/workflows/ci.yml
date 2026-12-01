@@ -23,8 +23,9 @@ jobs:
       - name: Probe sshd
         run: ci/setup-sshd-macos.sh
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # Integration tests need the Docker bench: linux job only.
+      # Integration tests need the Docker bench: linux job only, except the mount test (no SSH).
       - run: cargo test --workspace --lib
+      - run: cargo test -p engine --test macos_mount
 
   windows:
     runs-on: windows-latest

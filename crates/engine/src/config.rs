@@ -38,6 +38,12 @@ pub const NFS_IO_MAX: u32 = 1024 * 1024;
 pub const DEFAULT_FILE_PERM: u16 = 0o644;
 pub const DEFAULT_DIR_PERM: u16 = 0o755;
 
+/// `mount_nfs` options after `vers=3,tcp,port=P,mountport=P`. `locallocks` alone: the only
+/// variant where `flock`/`lockf` do not end in `ENOTSUP` (docs/spikes.md). Never `nordirplus`.
+/// `rsize`/`wsize` match `NFS_IO_MAX`.
+pub const MOUNT_NFS_OPTIONS: &str =
+    "locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5";
+
 /// SFTP session settings.
 #[derive(Clone, Copy, Debug)]
 pub struct SessionConfig {
