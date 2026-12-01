@@ -40,6 +40,7 @@
 4. **Fichier de plus de 4 GiB** : une écriture à l'offset 5 GiB, puis la relecture et la taille, sont exactes (pas de troncature 32 bits). Test : Task 14 `write_and_read_beyond_4gib`.
 5. **`remote_path` relatif ou commençant par `~`** : il est résolu par `realpath` côté serveur, la racine du montage est le dossier attendu, et un chemin inexistant donne `RemotePathMissing`. Test : Task 9 `remote_path_resolution`.
 6. **Niveau de stabilité NFS** : `committed` n'est jamais plus faible que `stable` ; `COMMIT` et les `WRITE` stables échouent si le `fsync` échoue ; sans `fsync@openssh.com`, tout `WRITE` donne `NFS3ERR_ROFS`. Tests : Task 17, sur le fil avec `nfs3_client`.
+7. **Reconnexion entre une écriture `UNSTABLE` et son `COMMIT`** : le serveur a pu perdre son cache. Le `COMMIT` (ou le `fsync`/`flush`) doit échouer, et pas réussir sur l'ancien contenu avec le même verifier. Tests : Task 15 `fsync_refuses_after_reconnect_with_lost_cache`, Task 17 `commit_refused_after_reconnect_with_lost_cache`.
 
 ---
 
@@ -655,7 +656,8 @@ Une tâche de fond, toutes les secondes, appelle `HandleCache::expire` et ferme 
 - Produces :
   - `pub enum SessionState { Up, Reconnecting { attempt: u32 }, Dead(ErrorKind) }` ;
   - `Session::open` garde la signature de la Task 9 ; cette tâche se sert du `reconnector` déjà stocké ;
-  - `Session::state(&self) -> watch::Receiver<SessionState>`.
+  - `Session::state(&self) -> watch::Receiver<SessionState>` ;
+  - dans `RemoteFs` (privé), par inode : `unsynced: Option<u64>`, la génération de session de la plus ancienne écriture acquittée et pas encore stabilisée par un `fsync` réussi.
 
 - [ ] **Step 1 : tests** (avec `keepalive = 1 s`, `backoff_base = 100 ms`, `reconnect_window = 30 s`)
 
@@ -666,6 +668,15 @@ Une tâche de fond, toutes les secondes, appelle `HandleCache::expire` et ferme 
 #[tokio::test] async fn pause_shorter_than_window_recovers() { /* pause 5 s, unpause : un getattr lancé pendant la pause finit en Ok */ }
 #[tokio::test] async fn non_idempotent_ops_fail_instead_of_retrying() { /* rename lancé pendant restart() → Err(SessionLost), pas de double application */ }
 #[tokio::test] async fn dead_after_max_attempts() { /* docker stop ; l'état finit en Dead(SessionLost) après 5 tentatives ; channels() → Err(SessionLost) */ }
+#[tokio::test] async fn fsync_refuses_after_reconnect_with_lost_cache() {
+    /* f contient "AAAA", stabilisé ; fs.write(f, 0, "BBBB") → Ok ;
+       perte simulée du cache du serveur : exec("printf AAAA > f") puis exec("pkill -f 'sshd: test'") ;
+       la reconnexion réussit (generation() a augmenté) ;
+       fs.fsync(f) → Err, kind == Io ; on_write_error a publié le chemin de f ;
+       sans cette règle, le fsync réussirait sur "AAAA" : c'est la régression visée */ }
+#[tokio::test] async fn fsync_after_reconnect_without_pending_writes_is_ok() { /* write + fsync Ok ; pkill → reconnexion ; fsync → Ok (aucune fausse alerte) */ }
+#[tokio::test] async fn writes_after_reconnect_sync_normally() { /* write, fsync Ok ; reconnexion ; nouveau write puis fsync → Ok */ }
+#[tokio::test] async fn continuity_error_is_reported_once() { /* scénario de perte : 1er fsync → Err ; 2e fsync sans nouvelle écriture → Ok */ }
 ```
 
 Retirer `#[ignore]` de `sshd_killed_beyond_window_fails` (Task 14).
@@ -684,6 +695,14 @@ Boucle : tentatives `1..=max_attempts`, avec un backoff `backoff_base * 2^(n-1)`
 - quand la génération change, il vide le cache de handles et les tampons de préchargement ;
 - il refait **une** fois les opérations idempotentes (`getattr`, `lookup`, `readdir`, `read`, `write` à offset, `setattr`, `fsync`, `readlink`) après une erreur de transport ;
 - les autres opérations (`create`, `mkdir`, `remove`, `rmdir`, `rename`, `symlink`) renvoient l'erreur telle quelle.
+
+Règle de continuité (spec §3) :
+- `write` lit `generation()` **avant** d'envoyer ses tranches, puis, une fois tout acquitté, fait `unsynced = Some(min(unsynced.unwrap_or(gen), gen))`. On garde le minimum, car deux écritures concurrentes peuvent se terminer dans le désordre. Une écriture dont une partie a été acquittée sous l'ancienne génération puis rejouée garde donc l'ancienne génération : c'est le cas prudent ;
+- `fsync` :
+  - si `unsynced == Some(g)` avec `g != generation()`, effacer la marque, publier sur `on_write_error`, puis renvoyer `Err(Io("écritures non stabilisées avant une reconnexion ; contenu non garanti"))`, sans envoyer de `fsync` ;
+  - sinon, noter un compteur d'écritures avant l'envoi, envoyer le `fsync`, et en cas de succès n'effacer la marque que si aucune écriture n'est arrivée entre-temps ;
+- `remove` et `rename` par-dessus un inode effacent sa marque, puisque son contenu n'est plus joignable ;
+- `ponytail:` une reconnexion sans perte réelle donne aussi l'erreur. Pour l'éviter, il faudrait garder une copie des écritures non stabilisées et les rejouer après reconnexion (mémoire bornée, puis écriture forcée en `FILE_SYNC`). À ajouter si ces fausses alertes gênent en pratique.
 
 - [ ] **Step 4 : vérifier** — `cargo test -p engine --test reconnect --test write_faults` → PASS.
 - [ ] **Step 5 : commit** — `feat(engine): transparent SSH reconnection with bounded wait`
@@ -758,6 +777,11 @@ Un helper `wire(&TestServer) -> Nfs3Connection` enchaîne `RemoteFs`, `NfsAdapte
 #[tokio::test] async fn stable_write_and_commit_fail_when_session_dies() {
     /* config courte de la Task 14 ; docker pause au-delà de la fenêtre :
        WRITE FILE_SYNC et COMMIT → NFS3ERR_IO, jamais NFS3_OK */ }
+#[tokio::test] async fn commit_refused_after_reconnect_with_lost_cache() {
+    /* WRITE UNSTABLE "BBBB" sur f (qui contenait "AAAA", stabilisé) → NFS3_OK, verf V ;
+       exec("printf AAAA > f") puis exec("pkill -f 'sshd: test'") → la reconnexion réussit ;
+       COMMIT(f) → NFS3ERR_IO (jamais NFS3_OK avec verf V) ;
+       même scénario, puis WRITE FILE_SYNC sur f → NFS3ERR_IO */ }
 ```
 
 Le cas « écriture acquittée puis `fsync` refusé » n'a pas d'injection simple avec OpenSSH. Le code tient en un `?` sur `fs.fsync` avant de construire la réponse ; la revue le vérifie.
