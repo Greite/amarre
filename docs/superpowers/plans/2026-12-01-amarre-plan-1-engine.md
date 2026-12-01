@@ -1178,7 +1178,7 @@ Les tests de panne utilisent un second profil dont `remote_path` est ce volume.
 #[test] fn disk_full_reports_error_to_app() {
     /* second profil (racine = volume de 64 MiB) ;
        macOS : écrire dans le montage jusqu'à erreur → write, close ou sync_all renvoie Err ;
-       Windows : `write_all` renvoie Err dès le `WriteFile` (Cache Manager inactif à `FileInfoTimeout = 5000`, spike Task 3), `sync_all` aussi, et Event::Log { level: Error } est émis ;
+       Windows : `write_all` renvoie Err dès le `WriteFile` (attendu avec le Cache Manager inactif à `FileInfoTimeout = 5000` ; non mesuré par le spike Task 3, qui est en lecture seule : ce test en est la preuve), `sync_all` aussi, et Event::Log { level: Error } est émis ;
        dans les deux cas, les octets déclarés écrits sont identiques côté serveur */ }
 #[test] fn stdin_eof_unmounts() { /* fermer stdin → Unmounted, puis sortie avec le code 0 */ }
 #[cfg(target_os = "macos")] #[tokio::test] async fn killed_worker_is_cleaned_up() {
@@ -1200,7 +1200,7 @@ Ajouter l'étape aux jobs `macos` et `windows`, puis pousser. Attendu : vert sur
 
 Noter dans `docs/spikes.md`, section « Sémantique des écritures » :
 - si macOS remonte bien l'erreur à `close()`/`fsync()` (résultat de `disk_full_reports_error_to_app`). **Montrer le résultat à l'utilisateur** ;
-- sous Windows : le spike de la Task 3 a mesuré le Cache Manager **inactif** à `FileInfoTimeout = 5000`, valeur gardée pour ce plan. Il n'y a donc pas de lazy writer, et la limite d'écriture différée ne s'applique pas (spec §4 WinFsp, déjà à jour). Le volet Windows de `disk_full_reports_error_to_app` le confirme : `WriteFile` renvoie lui-même l'erreur. S'il ne la renvoie pas, le signaler au contrôleur avant d'intégrer. Le Cache Manager (`FileInfoTimeout = u32::MAX`) et l'invalidation qu'il demanderait sont reportés au plan 3.
+- sous Windows : le spike de la Task 3 a mesuré le Cache Manager **inactif** à `FileInfoTimeout = 5000` (chaque relecture atteint le callback `read` ; le moteur peut la servir depuis son read-ahead), valeur gardée pour ce plan. On en attend l'absence de lazy writer, donc que la limite d'écriture différée ne s'applique pas ; le spike, en lecture seule, ne l'a pas mesuré. Le volet Windows de `disk_full_reports_error_to_app` le vérifie : `WriteFile` doit renvoyer lui-même l'erreur. S'il ne la renvoie pas, le signaler au contrôleur avant d'intégrer : la limite du lazy writer s'applique alors et la spec §4 est corrigée. Le Cache Manager (`FileInfoTimeout = u32::MAX`) et l'invalidation qu'il demanderait sont reportés au plan 3.
 
 - [ ] **Step 6 : checklist manuelle**
 
