@@ -99,8 +99,9 @@ impl Prefetch {
     /// only its length to the tail: small reads are batched until the tail is worth a `step`.
     // ponytail: a reader slower than about READAHEAD_MAX / CACHE_TTL (1.6 MiB/s) sees the
     // head expire before it gets there: `want.start < self.start` then resets the buffer and
-    // its fresh tail goes too, refetched about 2.6 to 7 times. Shrink the window when unread
-    // chunks expire if such readers matter.
+    // its fresh tail goes too. Each byte is fetched 1 + (READAHEAD_MAX / CACHE_TTL) / rate
+    // times: 2 at 1.6 MiB/s, 2.6 at 1 MiB/s, unbounded as the reader slows. Shrink the window
+    // when unread chunks expire if such readers matter.
     fn plan(&mut self, offset: u64, want: Range<u64>, step: u64, size: u64) -> Option<Range<u64>> {
         let covered = self.inflight.as_ref().map_or(self.end, |f| f.stop);
         if want.start < self.start || want.start > covered {
