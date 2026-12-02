@@ -8,10 +8,8 @@ use std::time::Duration;
 use russh::client;
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
-use russh::keys::known_hosts::{known_host_keys_path, learn_known_hosts_path};
 use russh::keys::{
-    HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
-    check_known_hosts_path, load_secret_key,
+    HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate, load_secret_key,
 };
 
 use super::known_hosts::{self, io_err};
@@ -98,35 +96,33 @@ impl fmt::Debug for Credentials {
 /// Host key the handler refused, for `connect` to ask about.
 enum Rejected {
     Unknown(PublicKey),
-    Changed { key: PublicKey, line: usize },
+    Changed {
+        key: PublicKey,
+        replacement: Box<known_hosts::Replacement>,
+    },
 }
 
 impl Rejected {
     /// The error to report if the key is not (or cannot be) trusted.
-    fn into_error(self, p: &Profile, known_hosts: &Path) -> Result<Error> {
-        let (fingerprint, previous) = self.fingerprints(p, known_hosts)?;
-        Ok(match previous {
+    fn into_error(self) -> Error {
+        let (fingerprint, previous) = self.fingerprints();
+        match previous {
             Some(previous) => Error::HostKeyChanged {
                 fingerprint,
                 previous,
             },
             None => Error::HostKeyUnknown { fingerprint },
-        })
+        }
     }
 
     /// `SHA256:` fingerprints of the presented key and, if it changed, of the recorded one.
-    fn fingerprints(&self, p: &Profile, known_hosts: &Path) -> Result<(String, Option<String>)> {
-        Ok(match self {
+    fn fingerprints(&self) -> (String, Option<String>) {
+        match self {
             Rejected::Unknown(key) => (fingerprint(key), None),
-            Rejected::Changed { key, line } => {
-                let previous = known_host_keys_path(&p.host, p.port, known_hosts)
-                    .map_err(io_err)?
-                    .into_iter()
-                    .find(|(l, _)| l == line)
-                    .ok_or_else(|| Error::Io("known_hosts changed while connecting".into()))?;
-                (fingerprint(key), Some(fingerprint(&previous.1)))
+            Rejected::Changed { key, replacement } => {
+                (fingerprint(key), Some(fingerprint(&replacement.previous)))
             }
-        })
+        }
     }
 }
 
@@ -167,14 +163,13 @@ impl client::Handler for ClientHandler {
         let PublicKeyOrCertificate::PublicKey { key, .. } = server_key else {
             return Ok(false);
         };
-        let rejected = match check_known_hosts_path(&self.host, self.port, key, &self.known_hosts) {
-            Ok(true) => return Ok(true),
-            Ok(false) => Rejected::Unknown(key.clone()),
-            Err(russh::keys::Error::KeyChanged { line }) => Rejected::Changed {
+        let rejected = match known_hosts::check(&self.known_hosts, &self.host, self.port, key)? {
+            known_hosts::Check::Trusted => return Ok(true),
+            known_hosts::Check::Unknown => Rejected::Unknown(key.clone()),
+            known_hosts::Check::Changed(replacement) => Rejected::Changed {
                 key: key.clone(),
-                line,
+                replacement,
             },
-            Err(e) => return Err(e.into()),
         };
         *self.rejected.lock().unwrap() = Some(rejected);
         Ok(false)
@@ -237,7 +232,7 @@ async fn dial(
 async fn dial_trusted(p: &Profile, opts: &ConnectOptions) -> Result<SshHandle> {
     match dial(p, opts).await? {
         Ok(h) => Ok(h),
-        Err(r) => Err(r.into_error(p, &opts.known_hosts)?),
+        Err(r) => Err(r.into_error()),
     }
 }
 
@@ -250,20 +245,19 @@ pub async fn connect(
     let mut handle = match dial(p, opts).await? {
         Ok(h) => h,
         Err(rejected) => {
-            let (fp, previous) = rejected.fingerprints(p, &opts.known_hosts)?;
+            let (fp, previous) = rejected.fingerprints();
             if !prompter
                 .confirm_host_key(&p.host, &fp, previous.as_deref())
                 .await
             {
-                return Err(rejected.into_error(p, &opts.known_hosts)?);
+                return Err(rejected.into_error());
             }
             match rejected {
                 Rejected::Unknown(key) => {
-                    learn_known_hosts_path(&p.host, p.port, &key, &opts.known_hosts)
-                        .map_err(io_err)?
+                    known_hosts::learn(&opts.known_hosts, &p.host, p.port, &key)?
                 }
-                Rejected::Changed { key, line } => {
-                    known_hosts::replace(&opts.known_hosts, line, &p.host, p.port, &key)?
+                Rejected::Changed { key, replacement } => {
+                    known_hosts::replace(&opts.known_hosts, *replacement, &p.host, p.port, &key)?
                 }
             }
             // The refused handshake is gone: one more, now trusted.

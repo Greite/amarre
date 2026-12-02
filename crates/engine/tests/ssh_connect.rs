@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use engine::error::{Error, ErrorKind};
 use engine::profile::{Auth, Secret};
-use engine::ssh::{ConnectOptions, SecretKind, connect, reconnect};
+use engine::ssh::{ConnectOptions, Prompter, SecretKind, connect, reconnect};
 use russh::keys::{HashAlg, PublicKey};
 use support::{AutoPrompter, PASSWORD, TestServer, fixture_key, private_key_copy};
 use tempfile::TempDir;
@@ -271,6 +271,62 @@ async fn changed_host_key_shows_previous() {
     let key_b64 = |f: &str| pub_key_line(f).split(' ').nth(1).unwrap().to_owned();
     assert!(known.contains(&key_b64("ssh_host_ed25519_key_alt.pub")));
     assert!(!known.contains(&key_b64("ssh_host_ed25519_key.pub")));
+}
+
+#[tokio::test]
+async fn changed_host_key_edit_during_prompt_is_not_overwritten() {
+    struct EditDuringPrompt {
+        path: PathBuf,
+        edited: String,
+    }
+
+    impl Prompter for EditDuringPrompt {
+        async fn confirm_host_key(
+            &self,
+            _host: &str,
+            _fingerprint: &str,
+            previous: Option<&str>,
+        ) -> bool {
+            assert_eq!(
+                previous,
+                Some(fingerprint("ssh_host_ed25519_key.pub").as_str())
+            );
+            std::fs::write(&self.path, &self.edited).unwrap();
+            true
+        }
+
+        async fn ask_secret(&self, _: SecretKind) -> Option<Secret> {
+            panic!("unexpected secret prompt")
+        }
+    }
+
+    let server = TestServer::start_with_alt_host_key();
+    let dir = TempDir::new().unwrap();
+    let opts = opts(&dir);
+    seed_principal_for(&server, &opts.known_hosts);
+    let original = std::fs::read_to_string(&opts.known_hosts).unwrap();
+    let edited = format!(
+        "unrelated.example {}{original}",
+        pub_key_line("id_ed25519.pub")
+    );
+    let prompter = EditDuringPrompt {
+        path: opts.known_hosts.clone(),
+        edited: edited.clone(),
+    };
+
+    let err = connect(
+        &server.profile(Auth::Password),
+        Some(Secret::new(PASSWORD.into())),
+        &opts,
+        &prompter,
+    )
+    .await
+    .err()
+    .expect("must fail after a concurrent edit");
+    assert_eq!(err.kind(), ErrorKind::Io);
+    assert!(err.to_string().contains("known_hosts changed"), "{err}");
+    assert_eq!(std::fs::read_to_string(&opts.known_hosts).unwrap(), edited);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
 #[tokio::test]
