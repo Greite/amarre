@@ -69,8 +69,9 @@ impl Server {
     }
 
     #[cfg(target_os = "macos")]
-    fn ssh(&self, command: &str) -> Vec<u8> {
-        let output = Process::new("ssh")
+    fn ssh_process(&self, command: &str) -> Process {
+        let mut process = Process::new("ssh");
+        process
             .args([
                 "-o",
                 "BatchMode=yes",
@@ -84,9 +85,13 @@ impl Server {
                 &self.port.to_string(),
                 &format!("{}@{}", self.user, self.host),
                 command,
-            ])
-            .output()
-            .unwrap();
+            ]);
+        process
+    }
+
+    #[cfg(target_os = "macos")]
+    fn ssh(&self, command: &str) -> Vec<u8> {
+        let output = self.ssh_process(command).output().unwrap();
         assert!(
             output.status.success(),
             "ssh {command}: {}",
@@ -163,6 +168,24 @@ impl Server {
                 None => hash_reader(&mut file),
             }
         }
+    }
+
+    fn diagnose_fill(&self, acknowledged: u64, block_len: usize) {
+        #[cfg(target_os = "macos")]
+        {
+            let mut ssh = self
+                .ssh_process(&format!("head -c {acknowledged} {}", self.quoted("fill")))
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            diagnose_pattern(ssh.stdout.take().unwrap(), block_len);
+            assert!(ssh.wait().unwrap().success());
+        }
+        #[cfg(windows)]
+        diagnose_pattern(
+            File::open(self.path("fill")).unwrap().take(acknowledged),
+            block_len,
+        );
     }
 }
 
@@ -419,6 +442,33 @@ fn hash_hex(hash: Sha256) -> String {
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+fn diagnose_pattern(mut reader: impl Read, block_len: usize) {
+    let mut buffer = vec![0; block_len];
+    let mut offset = 0;
+    let mut first = None;
+    let mut wrong = 0;
+    let mut zeroed = 0;
+    loop {
+        let n = reader.read(&mut buffer).unwrap();
+        if n == 0 {
+            break;
+        }
+        for (i, &actual) in buffer[..n].iter().enumerate() {
+            let pos = offset + i;
+            let expected = ((pos % block_len + pos / block_len) % 251) as u8;
+            if actual != expected {
+                first.get_or_insert((pos, actual, expected));
+                wrong += 1;
+                zeroed += usize::from(actual == 0);
+            }
+        }
+        offset += n;
+    }
+    eprintln!(
+        "disk-full: first differing (offset, actual, expected)={first:?}, mismatching bytes={wrong}, zero mismatches={zeroed}, compared={offset}"
+    );
+}
+
 #[test]
 #[ignore]
 fn mount_ops_unmount() {
@@ -652,11 +702,13 @@ fn disk_full_reports_error_to_app() {
     eprintln!("disk-full: server stored {remote_len} bytes");
     assert!(acknowledged > 0, "no writes succeeded before volume filled");
     assert!(remote_len >= acknowledged, "server lost acknowledged bytes");
-    assert_eq!(
-        server.hash("fill", Some(acknowledged)),
-        hash_hex(hash),
-        "server lost acknowledged bytes"
-    );
+    let actual = server.hash("fill", Some(acknowledged));
+    let expected = hash_hex(hash);
+    if actual != expected {
+        eprintln!("disk-full: SHA-256 actual={actual}, expected={expected}");
+        server.diagnose_fill(acknowledged, block.len());
+    }
+    assert_eq!(actual, expected, "server lost acknowledged bytes");
     #[cfg(target_os = "macos")]
     assert!(
         write_error.is_some() || sync.is_err() || close.is_err(),
