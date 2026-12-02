@@ -167,6 +167,10 @@ pub(super) fn replace(
     })();
     if let Err(error) = result {
         #[cfg(windows)]
+        #[allow(
+            clippy::permissions_set_readonly_false,
+            reason = "Windows clears the read-only attribute without changing ACLs"
+        )]
         if snapshot.permissions.readonly() {
             // A read-only temporary file cannot be removed on Windows.
             let mut permissions = snapshot.permissions;
