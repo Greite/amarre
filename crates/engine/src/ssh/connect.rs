@@ -1,5 +1,7 @@
 use std::fmt;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -18,7 +20,24 @@ use crate::config;
 use crate::error::{Error, Result};
 use crate::profile::{Auth, Profile, Secret};
 
-pub type SshHandle = client::Handle<ClientHandler>;
+pub struct SshHandle {
+    inner: client::Handle<ClientHandler>,
+    pub(super) windows_server: bool,
+}
+
+impl Deref for SshHandle {
+    type Target = client::Handle<ClientHandler>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl DerefMut for SshHandle {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct TransportConfig {
@@ -120,10 +139,25 @@ pub struct ClientHandler {
     port: u16,
     known_hosts: PathBuf,
     rejected: Arc<Mutex<Option<Rejected>>>,
+    windows_server: Arc<AtomicBool>,
 }
 
 impl client::Handler for ClientHandler {
     type Error = russh::Error;
+
+    async fn kex_done(
+        &mut self,
+        _shared_secret: Option<&[u8]>,
+        _names: &russh::Names,
+        session: &mut client::Session,
+    ) -> std::result::Result<(), Self::Error> {
+        // Win32-OpenSSH's software version in the authenticated SSH identification.
+        let windows = session
+            .remote_sshid()
+            .starts_with(b"SSH-2.0-OpenSSH_for_Windows_");
+        self.windows_server.store(windows, Ordering::Relaxed);
+        Ok(())
+    }
 
     async fn check_server_key(
         &mut self,
@@ -173,11 +207,13 @@ async fn dial(
     opts: &ConnectOptions,
 ) -> Result<std::result::Result<SshHandle, Rejected>> {
     let rejected = Arc::default();
+    let windows_server = Arc::new(AtomicBool::new(false));
     let handler = ClientHandler {
         host: p.host.clone(),
         port: p.port,
         known_hosts: opts.known_hosts.clone(),
         rejected: Arc::clone(&rejected),
+        windows_server: Arc::clone(&windows_server),
     };
     match client::connect(
         russh_config(&opts.transport),
@@ -186,7 +222,10 @@ async fn dial(
     )
     .await
     {
-        Ok(h) => Ok(Ok(h)),
+        Ok(h) => Ok(Ok(SshHandle {
+            inner: h,
+            windows_server: windows_server.load(Ordering::Relaxed),
+        })),
         Err(e) => match rejected.lock().unwrap().take() {
             Some(r) => Ok(Err(r)),
             None => Err(ssh_err(e)),

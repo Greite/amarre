@@ -295,6 +295,7 @@ impl RemoteFs {
     }
 
     async fn read_at(&self, ino: Ino, r: Range<u64>) -> Result<(Vec<Vec<u8>>, bool)> {
+        let _serial = self.serial_io().await;
         let ch = self.channels().await?;
         let h = self.handle(&ch, ino, OpenMode::Read).await?;
         self.read_range(&ch, &h, r).await
@@ -356,6 +357,7 @@ impl RemoteFs {
     /// A failure is also published on `on_write_error`, once the retry failed too: a write
     /// replayed on a new session raises no false alarm.
     pub async fn write(&self, ino: Ino, offset: u64, data: &[u8]) -> Result<Attr> {
+        let _serial = self.serial_io().await;
         let rel = self.path_of(ino)?;
         // Generation of the session the first chunks went to: a replayed write keeps it, the
         // cautious choice, since some may have been acknowledged there.
@@ -458,6 +460,7 @@ impl RemoteFs {
     /// never a success without a real fsync. `Io`, once, when acknowledged writes are from an
     /// older session: the server may have lost them (also published on `on_write_error`).
     pub async fn fsync(&self, ino: Ino) -> Result<()> {
+        let _serial = self.serial_io().await;
         self.run(true, || self.fsync_once(ino)).await
     }
 
@@ -514,6 +517,7 @@ impl RemoteFs {
         {
             return Ok(h);
         }
+        self.close_conflicts(ch).await?;
         let rel = self.path_of(ino)?;
         let chan = ch.chan_for(ino);
         let flags = match mode {
@@ -569,6 +573,50 @@ impl RemoteFs {
     }
 
     async fn close_idle(&self) {
+        let _serial = self.serial_io().await;
+        self.sweep_idle().await;
+    }
+
+    pub(super) async fn serial_io(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        match &self.restricted_io {
+            Some(lock) => Some(lock.lock().await),
+            None => None,
+        }
+    }
+
+    /// Called while `serial_io` is held: Win32-OpenSSH can deny another open, even to
+    /// the same SSH user, while a conflicting handle is open. Drain all handles before
+    /// a cache miss or a path mutation (including symlink aliases and descendants).
+    /// Closing is not fsync: preserve unsynced write marks.
+    pub(super) async fn close_conflicts(&self, ch: &SftpChannels) -> Result<()> {
+        if self.restricted_io.is_none() {
+            return Ok(());
+        }
+        let handles = {
+            let mut st = self.state();
+            let cached = st.handles.drain();
+            st.released.extend(cached);
+            std::mem::take(&mut st.released)
+        };
+        // The per-server async lock excludes every operation that holds a file handle,
+        // including the read-ahead task and sweeper. Use only this connection's IDs.
+        for result in join_all(
+            handles
+                .iter()
+                .filter(|h| h.generation == ch.generation)
+                .map(|h| {
+                    self.tick();
+                    ch.data[h.chan].close(h.handle.clone())
+                }),
+        )
+        .await
+        {
+            result?;
+        }
+        Ok(())
+    }
+
+    async fn sweep_idle(&self) {
         let idle: Vec<_> = {
             let mut st = self.state();
             let expired = st.handles.expire(Instant::now());

@@ -215,6 +215,11 @@ impl Session {
         self.conn.lock().unwrap().channels.ext
     }
 
+    /// Win32-OpenSSH does not share write handles with readers, nor handles with path mutations.
+    pub(crate) fn restricted_handles(&self) -> bool {
+        self.conn.lock().unwrap().handle.windows_server
+    }
+
     pub fn generation(&self) -> u64 {
         self.conn.lock().unwrap().channels.generation
     }

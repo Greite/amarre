@@ -59,6 +59,10 @@ pub struct RemoteFs {
     write_errors: broadcast::Sender<(Vec<u8>, ErrorKind)>,
     // Sync lock: never held across an `.await`.
     state: Mutex<State>,
+    // ponytail: Win32-OpenSSH only, serialize handle use and path mutations for its
+    // incompatible sharing modes. If Windows-server throughput matters, shard by inode
+    // (including aliases and directory descendants for mutations). Unix servers never lock.
+    restricted_io: Option<tokio::sync::Mutex<()>>,
 }
 
 /// Rejects names that are not a single path component.
@@ -93,6 +97,9 @@ impl RemoteFs {
     /// Spawns the handle sweeper: call inside a Tokio runtime.
     pub fn new(session: Arc<Session>, root: Vec<u8>, follow_symlinks: bool) -> Arc<RemoteFs> {
         let ext = session.extensions();
+        let restricted_io = session
+            .restricted_handles()
+            .then(tokio::sync::Mutex::default);
         let fs = Arc::new(RemoteFs {
             session,
             root,
@@ -100,6 +107,7 @@ impl RemoteFs {
             ext,
             requests: AtomicU64::new(0),
             write_errors: broadcast::channel(WRITE_ERROR_BACKLOG).0,
+            restricted_io,
             state: Mutex::new(State {
                 inodes: InodeTable::new(),
                 attrs: TtlCache::new(CACHE_TTL),
@@ -345,6 +353,7 @@ impl RemoteFs {
     }
 
     pub async fn readdir(&self, ino: Ino) -> Result<Arc<Listing>> {
+        let _serial = self.serial_io().await;
         self.run(true, || self.readdir_once(ino)).await
     }
 
@@ -445,6 +454,7 @@ impl RemoteFs {
     }
 
     pub async fn setattr(&self, ino: Ino, set: SetAttr) -> Result<Attr> {
+        let _serial = self.serial_io().await;
         self.run(true, || self.setattr_once(ino, set)).await
     }
 
@@ -467,6 +477,7 @@ impl RemoteFs {
             ..FileAttributes::empty()
         };
         let ch = self.channels().await?;
+        self.close_conflicts(&ch).await?;
         self.tick();
         let r = ch.meta.setstat(self.remote(&rel), attrs).await;
         Self::invalidate(&mut self.state(), &rel);
@@ -482,6 +493,7 @@ impl RemoteFs {
         exclusive: bool,
         truncate: bool,
     ) -> Result<Attr> {
+        let _serial = self.serial_io().await;
         self.run(false, || {
             self.create_once(parent, name, perm, exclusive, truncate)
         })
@@ -510,6 +522,7 @@ impl RemoteFs {
         };
         let ino = self.state().inodes.ino(&rel);
         let ch = self.channels().await?;
+        self.close_conflicts(&ch).await?;
         let chan = ch.chan_for(ino);
         self.tick();
         let opened = ch.data[chan]
@@ -554,6 +567,7 @@ impl RemoteFs {
     }
 
     pub async fn mkdir(&self, parent: Ino, name: &[u8], perm: u16) -> Result<Attr> {
+        let _serial = self.serial_io().await;
         self.run(false, || self.mkdir_once(parent, name, perm))
             .await
     }
@@ -565,6 +579,7 @@ impl RemoteFs {
             ..FileAttributes::empty()
         };
         let ch = self.channels().await?;
+        self.close_conflicts(&ch).await?;
         self.tick();
         let r = ch.meta.mkdir(self.remote(&rel), attrs).await;
         Self::invalidate(&mut self.state(), &rel);
@@ -575,6 +590,7 @@ impl RemoteFs {
     }
 
     pub async fn symlink(&self, parent: Ino, name: &[u8], target: &[u8]) -> Result<Attr> {
+        let _serial = self.serial_io().await;
         self.run(false, || self.symlink_once(parent, name, target))
             .await
     }
@@ -582,6 +598,7 @@ impl RemoteFs {
     async fn symlink_once(&self, parent: Ino, name: &[u8], target: &[u8]) -> Result<Attr> {
         let rel = self.child(parent, name)?;
         let ch = self.channels().await?;
+        self.close_conflicts(&ch).await?;
         self.tick();
         // OpenSSH's sftp-server reads SSH_FXP_SYMLINK's two paths in reverse order
         // (target first), contrary to the draft; russh-sftp sends them in draft order.
@@ -594,24 +611,28 @@ impl RemoteFs {
     }
 
     pub async fn remove(&self, parent: Ino, name: &[u8]) -> Result<()> {
+        let _serial = self.serial_io().await;
         self.run(false, || self.remove_once(parent, name)).await
     }
 
     async fn remove_once(&self, parent: Ino, name: &[u8]) -> Result<()> {
         let rel = self.child(parent, name)?;
         let ch = self.channels().await?;
+        self.close_conflicts(&ch).await?;
         self.tick();
         let r = ch.meta.remove(self.remote(&rel)).await;
         self.removed(&rel, r.map(drop).map_err(Error::from))
     }
 
     pub async fn rmdir(&self, parent: Ino, name: &[u8]) -> Result<()> {
+        let _serial = self.serial_io().await;
         self.run(false, || self.rmdir_once(parent, name)).await
     }
 
     async fn rmdir_once(&self, parent: Ino, name: &[u8]) -> Result<()> {
         let rel = self.child(parent, name)?;
         let ch = self.channels().await?;
+        self.close_conflicts(&ch).await?;
         self.tick();
         let r = ch.meta.rmdir(self.remote(&rel)).await;
         match self.removed(&rel, r.map(drop).map_err(Error::from)) {
@@ -646,6 +667,7 @@ impl RemoteFs {
         to_parent: Ino,
         to_name: &[u8],
     ) -> Result<()> {
+        let _serial = self.serial_io().await;
         self.run(false, || {
             self.rename_once(from_parent, from_name, to_parent, to_name)
         })
@@ -663,6 +685,7 @@ impl RemoteFs {
         let to = self.child(to_parent, to_name)?;
         let (rfrom, rto) = (self.remote(&from), self.remote(&to));
         let ch = self.channels().await?;
+        self.close_conflicts(&ch).await?;
         let r = if ch.ext.posix_rename {
             self.tick();
             ch.meta

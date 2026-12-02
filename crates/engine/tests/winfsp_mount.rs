@@ -64,6 +64,28 @@ fn mounted_filesystem() {
         RemoteFs::new(session, remote_path.into_bytes(), cfg!(windows))
     });
     assert!(remote.can_fsync(), "server must announce fsync@openssh.com");
+    // Win32-OpenSSH's write handle excludes readers, and neither kind shares DELETE.
+    // Overlapping read/write intervals on different portions of a file must both succeed.
+    rt.block_on(async {
+        use engine::fs::inodes::ROOT;
+        let a = remote
+            .create(
+                ROOT,
+                b"concurrent",
+                engine::config::DEFAULT_FILE_PERM,
+                true,
+                false,
+            )
+            .await
+            .unwrap();
+        remote.write(a.ino, 0, b"abcdef").await.unwrap();
+        let (read, write) = tokio::join!(remote.read(a.ino, 0, 3), remote.write(a.ino, 3, b"xyz"),);
+        assert_eq!(read.unwrap().0, b"abc");
+        write.unwrap();
+        assert_eq!(remote.read(a.ino, 0, 6).await.unwrap().0, b"abcxyz");
+        remote.fsync(a.ino).await.unwrap();
+        remote.remove(ROOT, b"concurrent").await.unwrap();
+    });
     let mount = WinFspMount::start(remote, rt.handle().clone(), &target, "amarre").unwrap();
     let root = PathBuf::from(format!("{letter}:\\"));
     assert_eq!(fs::metadata(root.join("link")).unwrap().len(), 9);
