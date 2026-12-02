@@ -2,9 +2,9 @@
 mod support;
 
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, Command as Process, Stdio};
+use std::process::{Child, ChildStdout, Command as Process, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use engine::error::ErrorKind;
 use engine::profile::{Auth, MountTarget, Profile, Secret};
@@ -28,6 +28,21 @@ impl Worker {
     }
 
     fn spawn_mode(mode: &str, id: Uuid) -> Self {
+        let (mut worker, stdout) = Self::launch(mode, id);
+        let stdout = BufReader::new(stdout);
+        let (tx, out) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in stdout.lines() {
+                if tx.send(line.unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        worker.out = out;
+        worker
+    }
+
+    fn launch(mode: &str, id: Uuid) -> (Self, ChildStdout) {
         let home = tempfile::tempdir().unwrap();
         let mut child = Process::new(env!("CARGO_BIN_EXE_amarre"))
             .args([mode, &id.to_string()])
@@ -38,21 +53,16 @@ impl Worker {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let stdout = BufReader::new(child.stdout.take().unwrap());
-        let (tx, out) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in stdout.lines() {
-                if tx.send(line.unwrap()).is_err() {
-                    break;
-                }
-            }
-        });
-        Self {
-            child,
-            out,
-            home,
-            lines: String::new(),
-        }
+        let stdout = child.stdout.take().unwrap();
+        (
+            Self {
+                child,
+                out: mpsc::channel().1,
+                home,
+                lines: String::new(),
+            },
+            stdout,
+        )
     }
 
     fn send(&mut self, c: Command) {
@@ -111,12 +121,23 @@ impl Worker {
                 Err(e) => panic!("worker did not exit: {e}; {}", self.lines),
             }
         }
-        assert_eq!(
-            self.child.wait().unwrap().code(),
-            Some(code),
-            "{}",
-            self.lines
-        );
+        self.wait_exit(code, Duration::from_secs(5));
+    }
+
+    fn wait_exit(&mut self, code: i32, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert_eq!(status.code(), Some(code), "{}", self.lines);
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "worker did not exit: {}",
+                self.lines
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
@@ -348,6 +369,174 @@ fn mount_preflight_before_connecting() {
     );
 }
 
+#[test]
+fn broken_stdout_when_prompting_exits_with_stdin_open() {
+    let server = TestServer::start();
+    let profile = server.profile(Auth::Password);
+    let (mut w, stdout) = Worker::launch("--test", profile.id);
+    server.pause();
+    w.start(profile, password());
+    let mut stdout = BufReader::new(stdout);
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    assert_eq!(
+        decode_event(&line).unwrap(),
+        Event::State {
+            state: MountState::Connecting
+        }
+    );
+    // Close the actual read end before the SSH server can deliver its host key.
+    drop(stdout);
+    server.unpause();
+    w.wait_exit(0, Duration::from_secs(5));
+}
+
+#[test]
+fn eof_cancels_test_while_connecting() {
+    // Accept TCP but never send an SSH banner. No Docker or timeout-dependent server needed.
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let id = Uuid::new_v4();
+    let profile = Profile {
+        id,
+        name: "test".into(),
+        host: "127.0.0.1".into(),
+        port: listener.local_addr().unwrap().port(),
+        user: "test".into(),
+        remote_path: "/".into(),
+        mount_point: MountTarget::Drive('Z'),
+        auth: Auth::Password,
+        auto_mount: false,
+    };
+    let mut w = Worker::spawn(id);
+    w.start(profile, password());
+    assert_eq!(w.state(), MountState::Connecting);
+    drop(w.child.stdin.take());
+    assert_eq!(
+        w.out.recv_timeout(Duration::from_secs(5)).unwrap(),
+        encode(&Event::State {
+            state: MountState::Unmounted
+        })
+    );
+    w.finish(0);
+}
+
+#[test]
+fn eof_cancels_pending_prompt() {
+    let server = TestServer::start();
+    let profile = server.profile(Auth::Password);
+    let mut w = Worker::spawn(profile.id);
+    w.start(profile, password());
+    assert_eq!(w.state(), MountState::Connecting);
+    assert!(matches!(
+        w.next(),
+        Event::Prompt {
+            kind: PromptKind::HostKey { .. },
+            ..
+        }
+    ));
+    drop(w.child.stdin.take());
+    assert_eq!(w.state(), MountState::Unmounted);
+    w.finish(0);
+}
+
+#[cfg(target_os = "macos")]
+struct MountGuard(std::path::PathBuf);
+
+#[cfg(target_os = "macos")]
+impl Drop for MountGuard {
+    fn drop(&mut self) {
+        if engine::mount::read_mount_table()
+            .is_ok_and(|table| table.iter().any(|e| e.target == self.0))
+        {
+            let _ = Process::new("/sbin/umount")
+                .args(["-f"])
+                .arg(&self.0)
+                .status();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mount_rechecks_target_after_prompt() {
+    let server = TestServer::start();
+    let mut profile = server.profile(Auth::Password);
+    let mut w = Worker::spawn_mode("--mount", profile.id);
+    let target = w.home.path().canonicalize().unwrap().join("mounted");
+    let _guard = MountGuard(target.clone());
+    profile.mount_point = MountTarget::Path(target.clone());
+    w.start(profile, password());
+    assert_eq!(w.state(), MountState::Connecting);
+    let Event::Prompt {
+        id,
+        kind: PromptKind::HostKey { .. },
+    } = w.next()
+    else {
+        panic!("expected host-key prompt")
+    };
+    std::fs::write(target.join("local-file"), "local data").unwrap();
+    w.send(Command::PromptReply {
+        id,
+        answer: PromptAnswer::Accept,
+    });
+    assert!(matches!(
+        w.state(),
+        MountState::Failed {
+            error: ErrorKind::MountPointBusy,
+            ..
+        }
+    ));
+    w.finish(1);
+    assert_eq!(
+        std::fs::read_to_string(target.join("local-file")).unwrap(),
+        "local data"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn eof_forces_busy_unmount_within_grace() {
+    let server = TestServer::start();
+    server.exec("printf hello > file");
+    let mut profile = server.profile(Auth::Password);
+    let mut w = Worker::spawn_mode("--mount", profile.id);
+    let target = w.home.path().canonicalize().unwrap().join("mounted");
+    let _guard = MountGuard(target.clone());
+    profile.mount_point = MountTarget::Path(target.clone());
+    w.start(profile, password());
+    w.host_key();
+    assert!(matches!(w.state(), MountState::Mounted { .. }));
+    let file = std::fs::File::open(target.join("file")).unwrap();
+    w.send(Command::Unmount { force: false });
+    let start = Instant::now();
+    drop(w.child.stdin.take());
+    let deadline = start + engine::config::UNMOUNT_GRACE + Duration::from_secs(5);
+    loop {
+        let line = w
+            .out
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        match decode_event(&line).unwrap() {
+            Event::Log { .. } => (),
+            Event::State {
+                state: MountState::Unmounted,
+            } => break,
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    assert!(
+        start.elapsed() >= engine::config::UNMOUNT_GRACE.saturating_sub(Duration::from_secs(1))
+    );
+    // Keep the file open through the grace deadline; clean unmount cannot succeed.
+    assert!(
+        !engine::mount::read_mount_table()
+            .unwrap()
+            .iter()
+            .any(|e| e.target == target)
+    );
+    drop(file);
+    w.finish(0);
+}
 #[cfg(target_os = "macos")]
 #[test]
 fn busy_unmount_then_eof() {
@@ -355,17 +544,6 @@ fn busy_unmount_then_eof() {
     use engine::worker::protocol::LogLevel;
     use std::io::Read;
 
-    struct MountGuard(std::path::PathBuf);
-    impl Drop for MountGuard {
-        fn drop(&mut self) {
-            if read_mount_table().is_ok_and(|table| table.iter().any(|e| e.target == self.0)) {
-                let _ = Process::new("/sbin/umount")
-                    .args(["-f"])
-                    .arg(&self.0)
-                    .status();
-            }
-        }
-    }
     let server = TestServer::start();
     server.exec("printf hello > file");
     let mut profile = server.profile(Auth::Password);

@@ -100,25 +100,86 @@ pub async fn mount(port: u16, export: &str, target: &Path, read_only: bool) -> R
 /// `umount` fail with `EBUSY`: `MountPointBusy`.
 #[cfg(target_os = "macos")]
 pub async fn unmount(target: &Path, force: bool) -> Result<()> {
-    let out = if force {
-        tokio::process::Command::new("/usr/sbin/diskutil")
-            .kill_on_drop(true)
-            .args(["unmount", "force"])
-            .arg(target)
-            .output()
-            .await
+    unmount_inner(target, force, None).await.map(|_| ())
+}
+
+/// Same operation, but cancellation kills and reaps the child before returning `Ok(false)`.
+#[cfg(target_os = "macos")]
+pub(crate) async fn unmount_cancelable(
+    target: &Path,
+    force: bool,
+    cancel: tokio::sync::oneshot::Receiver<()>,
+) -> Result<bool> {
+    unmount_inner(target, force, Some(cancel)).await
+}
+
+#[cfg(target_os = "macos")]
+async fn unmount_inner(
+    target: &Path,
+    force: bool,
+    cancel: Option<tokio::sync::oneshot::Receiver<()>>,
+) -> Result<bool> {
+    use std::process::Stdio;
+    let mut command = if force {
+        let mut command = tokio::process::Command::new("/usr/sbin/diskutil");
+        command.args(["unmount", "force"]);
+        command
     } else {
         tokio::process::Command::new("/sbin/umount")
-            .kill_on_drop(true)
-            .arg(target)
-            .output()
-            .await
-    }
-    .map_err(io)?;
+    };
+    let child = command
+        .arg(target)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(io)?;
+    let Some(out) = output_until_cancel(child, cancel).await.map_err(io)? else {
+        return Ok(false);
+    };
     if !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("Resource busy") {
         return Err(Error::MountPointBusy(target.display().to_string()));
     }
-    check(&out)
+    check(&out)?;
+    Ok(true)
+}
+
+#[cfg(target_os = "macos")]
+async fn output_until_cancel(
+    mut child: tokio::process::Child,
+    cancel: Option<tokio::sync::oneshot::Receiver<()>>,
+) -> std::io::Result<Option<std::process::Output>> {
+    use tokio::io::AsyncReadExt;
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let mut bytes = Vec::new();
+    let status = tokio::select! {
+        biased;
+        result = async { tokio::join!(child.wait(), stderr.read_to_end(&mut bytes)) } => {
+            let (status, stderr) = result;
+            stderr?;
+            Some(status?)
+        }
+        _ = async {
+            match cancel {
+                Some(cancel) => { let _ = cancel.await; }
+                None => std::future::pending().await,
+            }
+        } => None,
+    };
+    if let Some(status) = status {
+        return Ok(Some(std::process::Output {
+            status,
+            stdout: Vec::new(),
+            stderr: bytes,
+        }));
+    }
+    // Sending a signal is not enough: don't start diskutil until the clean child is reaped.
+    if child.try_wait()?.is_none() {
+        // The child may have exited just before the kill; wait regardless.
+        let _ = child.start_kill();
+        child.wait().await?;
+    }
+    Ok(None)
 }
 
 /// Force-unmounts a mount left by a previous run: `target` mounted from `localhost:/…` in
@@ -161,6 +222,38 @@ fn io(e: std::io::Error) -> Error {
 mod tests {
     use super::*;
     use crate::error::ErrorKind;
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn cancelled_unmount_child_is_reaped() {
+        use std::process::Stdio;
+        // A deliberately blocked child exercising the exact unmount subprocess path.
+        let child = tokio::process::Command::new("/bin/sleep")
+            .arg("30")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let pid = child.id().unwrap() as libc::pid_t;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tx.send(()).unwrap();
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            output_until_cancel(child, Some(rx)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(result.is_none());
+        // SAFETY: signal 0 probes existence without signalling the process. It must no longer
+        // exist, even as a zombie, when the forced unmount could start.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+    }
 
     #[test]
     fn mount_args_are_exact() {

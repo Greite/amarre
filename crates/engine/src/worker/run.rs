@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader, Lines};
@@ -33,34 +33,48 @@ pub enum Mode {
     Test(Uuid),
 }
 
-fn emit(event: Event) {
-    // One lock for the entire line, including logs emitted from other runtime threads.
-    // A supervisor that has closed its stdout pipe must not prevent unmount on stdin EOF.
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{}", encode(&event));
-    let _ = out.flush();
+struct Output {
+    lost: AtomicBool,
+    commands: mpsc::UnboundedSender<Input>,
 }
 
-fn state(state: MountState) {
-    emit(Event::State { state });
+impl Output {
+    fn emit(&self, event: Event) {
+        if self.lost.load(Ordering::Relaxed) {
+            return;
+        }
+        // One lock for the entire line, including logs from other runtime threads.
+        let mut out = std::io::stdout().lock();
+        if (writeln!(out, "{}", encode(&event)).and_then(|()| out.flush())).is_err()
+            && !self.lost.swap(true, Ordering::Relaxed)
+        {
+            // Publish cancellation even if stdin is still open. Do not trace here: tracing
+            // itself emits events through this method.
+            let _ = self.commands.send(Input::OutputLost);
+        }
+    }
+
+    fn state(&self, state: MountState) {
+        self.emit(Event::State { state });
+    }
+
+    fn failed(&self, error: ErrorKind, detail: String) -> i32 {
+        self.state(MountState::Failed { error, detail });
+        1
+    }
+
+    fn failed_error(&self, e: Error) -> i32 {
+        tracing::warn!(error = %e, "worker failed");
+        self.failed(e.kind(), e.to_string())
+    }
+
+    fn unmounted(&self) -> i32 {
+        self.state(MountState::Unmounted);
+        0
+    }
 }
 
-fn failed(error: ErrorKind, detail: String) -> i32 {
-    state(MountState::Failed { error, detail });
-    1
-}
-
-fn failed_error(e: Error) -> i32 {
-    tracing::warn!(error = %e, "worker failed");
-    failed(e.kind(), e.to_string())
-}
-
-fn unmounted() -> i32 {
-    state(MountState::Unmounted);
-    0
-}
-
-struct LogEvents;
+struct LogEvents(Arc<Output>);
 
 impl<S: tracing::Subscriber> Layer<S> for LogEvents {
     fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
@@ -75,7 +89,7 @@ impl<S: tracing::Subscriber> Layer<S> for LogEvents {
         };
         let mut msg = String::new();
         let _ = DefaultFields::new().format_fields(Writer::new(&mut msg), event);
-        emit(Event::Log { level, msg });
+        self.0.emit(Event::Log { level, msg });
     }
 }
 
@@ -86,7 +100,7 @@ fn target_is(target: &str, crate_name: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with("::"))
 }
 
-fn init_logging(id: Uuid) -> Result<()> {
+fn init_logging(id: Uuid, output: Arc<Output>) -> Result<()> {
     let dir = dirs::data_dir()
         .ok_or_else(|| Error::Io("no data directory".into()))?
         .join("amarre/logs");
@@ -106,7 +120,7 @@ fn init_logging(id: Uuid) -> Result<()> {
                     .iter()
                     .any(|name| target_is(meta.target(), name))
         }));
-    let events = LogEvents.with_filter(filter_fn(|meta| {
+    let events = LogEvents(output).with_filter(filter_fn(|meta| {
         *meta.level() <= tracing::Level::WARN
             && (target_is(meta.target(), "engine") || target_is(meta.target(), "amarre"))
     }));
@@ -124,6 +138,7 @@ type Pending = Mutex<Option<HashMap<u32, oneshot::Sender<PromptAnswer>>>>;
 struct WorkerPrompter {
     next: AtomicU32,
     pending: Arc<Pending>,
+    output: Arc<Output>,
 }
 
 impl WorkerPrompter {
@@ -131,7 +146,9 @@ impl WorkerPrompter {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().as_mut()?.insert(id, tx);
-        emit(Event::Prompt { id, kind });
+        self.output.emit(Event::Prompt { id, kind });
+        // Even if delivery failed, await cancellation by the control loop, not a synthetic
+        // authentication rejection.
         rx.await.ok()
     }
 }
@@ -171,6 +188,8 @@ impl Prompter for WorkerPrompter {
 #[derive(Clone, Copy)]
 enum Input {
     Unmount { force: bool },
+    Eof,
+    OutputLost,
     Invalid,
 }
 
@@ -209,9 +228,8 @@ async fn read_input<R: AsyncBufRead + Unpin>(
             }
         }
     }
-    if invalid {
-        let _ = commands.send(Input::Invalid);
-    }
+    // Make termination observable before dropping any answer senders.
+    let _ = commands.send(if invalid { Input::Invalid } else { Input::Eof });
     pending.lock().unwrap().take();
 }
 
@@ -233,6 +251,20 @@ async fn open(
     Ok((session, root))
 }
 
+fn cancelled_opening(output: &Output, mode: Mode, command: Input) -> i32 {
+    match command {
+        Input::Invalid => 2,
+        Input::Unmount { force } => {
+            if matches!(mode, Mode::Test(_)) {
+                return 2;
+            }
+            tracing::info!(force, "unmount requested before mounting");
+            output.unmounted()
+        }
+        Input::Eof | Input::OutputLost => output.unmounted(),
+    }
+}
+
 /// Read Start, run the selected worker and return its process exit code.
 pub async fn run(mode: Mode) -> i32 {
     let mut stdin = BufReader::new(tokio::io::stdin()).lines();
@@ -251,56 +283,56 @@ pub async fn run(mode: Mode) -> i32 {
     if profile.id != id {
         return 2;
     }
-    if let Err(e) = init_logging(id) {
-        return failed_error(e);
+    let (tx, mut commands) = mpsc::unbounded_channel();
+    let output = Arc::new(Output {
+        lost: AtomicBool::new(false),
+        commands: tx.clone(),
+    });
+    if let Err(e) = init_logging(id, output.clone()) {
+        return output.failed_error(e);
     }
     tracing::info!("worker started");
     if matches!(mode, Mode::Mount(_)) {
         #[cfg(not(any(target_os = "macos", windows)))]
-        return failed(ErrorKind::Unsupported, "platform".into());
+        return output.failed(ErrorKind::Unsupported, "platform".into());
         #[cfg(any(target_os = "macos", windows))]
         if let Err(e) = mounted::preflight(&mut profile) {
-            return failed_error(e);
+            return output.failed_error(e);
         }
     }
-    state(MountState::Connecting);
+    output.state(MountState::Connecting);
     let pending = Arc::new(Mutex::new(Some(HashMap::new())));
     let prompter = WorkerPrompter {
         next: AtomicU32::new(1),
         pending: pending.clone(),
+        output: output.clone(),
     };
-    let (tx, mut commands) = mpsc::unbounded_channel();
     let reader = tokio::spawn(read_input(stdin, pending, tx));
-    let connection = {
-        let opening = open(&profile, secret, &prompter);
-        tokio::pin!(opening);
-        tokio::select! {
-            biased;
-            command = commands.recv() => match command {
-                None if matches!(mode, Mode::Test(_)) => opening.await,
-                Some(Input::Invalid) => { reader.abort(); return 2; }
-                Some(Input::Unmount { force }) => {
-                    reader.abort();
-                    if matches!(mode, Mode::Test(_)) { return 2; }
-                    tracing::info!(force, "unmount requested before mounting");
-                    return unmounted();
-                }
-                None => { reader.abort(); return unmounted(); }
-            },
-            result = &mut opening => result,
+    let connection = tokio::select! {
+        biased;
+        command = commands.recv() => {
+            reader.abort();
+            return cancelled_opening(&output, mode, command.unwrap_or(Input::Eof));
         }
+        result = open(&profile, secret, &prompter) => result,
     };
+    // A reader can publish EOF and drop a pending prompt between select's two polls.
+    // Cancellation takes precedence over the resulting authentication rejection.
+    if let Ok(command) = commands.try_recv() {
+        reader.abort();
+        return cancelled_opening(&output, mode, command);
+    }
     let result = match connection {
-        Err(e) => failed_error(e),
+        Err(e) => output.failed_error(e),
         Ok((session, root)) => match mode {
             Mode::Test(_) => {
-                state(MountState::Tested);
+                output.state(MountState::Tested);
                 0
             }
             Mode::Mount(_) => {
                 #[cfg(any(target_os = "macos", windows))]
                 {
-                    mounted::run(profile, session, root, &mut commands).await
+                    mounted::run(profile, session, root, &mut commands, &output).await
                 }
                 #[cfg(not(any(target_os = "macos", windows)))]
                 {
@@ -317,8 +349,9 @@ pub async fn run(mode: Mode) -> i32 {
 #[cfg(any(target_os = "macos", windows))]
 mod mounted {
     use super::*;
+    use crate::config::{UNMOUNT_GRACE, UNMOUNT_RETRY};
     use crate::{fs::RemoteFs, mount, profile::MountTarget, ssh::SessionState};
-    use tokio::sync::broadcast;
+    use tokio::{sync::broadcast, task::JoinHandle, time::Instant};
 
     #[cfg(target_os = "macos")]
     pub(super) fn preflight(profile: &mut Profile) -> Result<()> {
@@ -371,6 +404,9 @@ mod mounted {
                 .unwrap_or_default()
                 .as_nanos() as u64;
             let read_only = !fs.can_fsync();
+            // Authentication can take arbitrarily long (host key / credential prompts).
+            // Recheck with the same mount-table and .DS_Store rules immediately before mount.
+            mount::preflight(&target, &mount::read_mount_table()?)?;
             let (port, server) = serve(NfsAdapter::new(fs), export, generation).await?;
             if let Err(e) = mount::mount(port, export, &target, read_only).await {
                 server.abort();
@@ -379,28 +415,40 @@ mod mounted {
             Ok(Self { target, server })
         }
 
-        async fn unmount(&mut self, force: bool) -> Result<()> {
-            mount::unmount(&self.target, force).await?;
-            // The kernel must close its connection before the server is stopped.
-            self.server.abort();
-            Ok(())
+        fn begin_unmount(&mut self, force: bool) -> Unmount {
+            let target = self.target.clone();
+            let (cancel, rx) = oneshot::channel();
+            let task =
+                tokio::spawn(
+                    async move { mount::macos::unmount_cancelable(&target, force, rx).await },
+                );
+            Unmount {
+                force,
+                task,
+                cancel: Some(cancel),
+            }
         }
 
-        async fn shutdown(&mut self) -> Result<()> {
-            use crate::config::{UNMOUNT_GRACE, UNMOUNT_RETRY};
-            let clean = async {
-                loop {
-                    match self.unmount(false).await {
-                        Ok(()) => return Ok(()),
-                        Err(e) => tracing::warn!(error = %e, "clean unmount failed"),
+        fn request_force(&mut self, attempt: &mut Option<Unmount>) {
+            match attempt {
+                Some(job) if !job.force => {
+                    if let Some(cancel) = job.cancel.take() {
+                        let _ = cancel.send(());
                     }
-                    tokio::time::sleep(UNMOUNT_RETRY).await;
                 }
-            };
-            match tokio::time::timeout(UNMOUNT_GRACE, clean).await {
-                Ok(result) => result,
-                Err(_) => self.unmount(true).await,
+                Some(_) => {}
+                None => *attempt = Some(self.begin_unmount(true)),
             }
+        }
+
+        fn detached(&self) -> bool {
+            mount::read_mount_table()
+                .is_ok_and(|table| !table.iter().any(|e| e.target == self.target))
+        }
+
+        fn did_unmount(&self) {
+            // Stop serving only after the kernel detached the mount.
+            self.server.abort();
         }
     }
 
@@ -419,15 +467,90 @@ mod mounted {
             Ok(Self(Some(volume)))
         }
 
-        async fn unmount(&mut self, _force: bool) -> Result<()> {
+        fn begin_unmount(&mut self, force: bool) -> Unmount {
             let volume = self.0.take().expect("volume mounted");
-            tokio::task::spawn_blocking(move || volume.stop())
-                .await
-                .map_err(|e| Error::Io(e.to_string()))
+            let task = tokio::task::spawn_blocking(move || {
+                volume.stop();
+                Ok(true)
+            });
+            Unmount { force, task }
         }
 
-        async fn shutdown(&mut self) -> Result<()> {
-            self.unmount(false).await
+        fn did_unmount(&self) {}
+    }
+
+    #[derive(Clone, Copy)]
+    enum End {
+        Supervisor,
+        Invalid,
+        Dead(ErrorKind),
+    }
+
+    struct Unmount {
+        force: bool,
+        task: JoinHandle<Result<bool>>,
+        #[cfg(target_os = "macos")]
+        cancel: Option<oneshot::Sender<()>>,
+    }
+
+    async fn wait_attempt(attempt: &mut Option<Unmount>) -> Result<bool> {
+        match attempt {
+            Some(job) => (&mut job.task)
+                .await
+                .map_err(|e| Error::Io(e.to_string()))?,
+            None => std::future::pending().await,
+        }
+    }
+
+    async fn wait_until(deadline: Option<Instant>) {
+        match deadline {
+            Some(deadline) => tokio::time::sleep_until(deadline).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    type WriteErrors = broadcast::Receiver<(Vec<u8>, ErrorKind)>;
+
+    fn log_write_error(path: Vec<u8>, kind: ErrorKind) {
+        tracing::error!(path = %String::from_utf8_lossy(&path), ?kind, "remote write failed");
+    }
+
+    fn finish(
+        output: &Output,
+        writes: &mut WriteErrors,
+        end: Option<End>,
+        result: Result<()>,
+    ) -> i32 {
+        // The kernel/dispatcher can publish write errors as it flushes during unmount.
+        // Consume the tail before publishing the terminal state.
+        loop {
+            match writes.try_recv() {
+                Ok((path, kind)) => log_write_error(path, kind),
+                Err(broadcast::error::TryRecvError::Lagged(count)) => {
+                    tracing::error!(count, "remote write errors lost")
+                }
+                Err(
+                    broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed,
+                ) => break,
+            }
+        }
+        match end {
+            Some(End::Invalid) => {
+                if let Err(e) = result {
+                    tracing::warn!(error = %e, "unmount after invalid protocol failed");
+                }
+                2
+            }
+            Some(End::Dead(kind)) => {
+                if let Err(e) = result {
+                    tracing::warn!(error = %e, "unmount after session loss failed");
+                }
+                output.failed(kind, kind.i18n_key().into())
+            }
+            _ => match result {
+                Ok(()) => output.unmounted(),
+                Err(e) => output.failed_error(e),
+            },
         }
     }
 
@@ -436,6 +559,7 @@ mod mounted {
         session: Arc<Session>,
         root: Vec<u8>,
         commands: &mut mpsc::UnboundedReceiver<Input>,
+        output: &Output,
     ) -> i32 {
         let fs = RemoteFs::new(session.clone(), root, cfg!(windows));
         let read_only = !fs.can_fsync();
@@ -451,45 +575,107 @@ mod mounted {
         let mut writes = fs.on_write_error();
         let mut volume = match Volume::start(profile, fs.clone()).await {
             Ok(v) => v,
-            Err(e) => return failed_error(e),
+            Err(e) => return output.failed_error(e),
         };
         if read_only {
             tracing::warn!("serveur sans fsync@openssh.com, montage en lecture seule");
         }
-        state(mounted.clone());
+        output.state(mounted.clone());
+        let mut attempt: Option<Unmount> = None;
+        let mut terminal: Option<(End, Instant)> = None;
+        let mut retry_at = None;
+        #[cfg(target_os = "macos")]
+        let mut grace_expired = false;
+        #[cfg(windows)]
+        let grace_expired = false;
         loop {
+            let reason = terminal.map(|(end, _)| end);
+            let deadline = terminal
+                .filter(|_| !grace_expired)
+                .map(|(_, deadline)| deadline);
             tokio::select! {
-                command = commands.recv() => match command {
-                    Some(Input::Unmount { force }) => match volume.unmount(force).await {
-                        Ok(()) => return unmounted(),
-                        Err(e) => tracing::warn!(error = %e, "unmount failed"),
-                    },
-                    None | Some(Input::Invalid) => {
-                        let result = volume.shutdown().await;
-                        if matches!(command, Some(Input::Invalid)) {
-                            if let Err(e) = result { tracing::warn!(error = %e, "unmount after invalid protocol failed"); }
-                            return 2;
+                biased;
+                command = commands.recv(), if terminal.is_none() => match command.unwrap_or(Input::Eof) {
+                    Input::Unmount { force } => {
+                        #[cfg(target_os = "macos")]
+                        if force {
+                            volume.request_force(&mut attempt);
                         }
-                        return match result { Ok(()) => unmounted(), Err(e) => failed_error(e) };
+                        if attempt.is_none() {
+                            attempt = Some(volume.begin_unmount(force));
+                        }
                     }
+                    Input::Eof | Input::OutputLost => terminal = Some((End::Supervisor, Instant::now() + UNMOUNT_GRACE)),
+                    Input::Invalid => terminal = Some((End::Invalid, Instant::now() + UNMOUNT_GRACE)),
                 },
-                _ = changes.changed() => {
+                _ = changes.changed(), if terminal.is_none() => {
                     let current = *changes.borrow_and_update();
                     match current {
-                        SessionState::Up => state(mounted.clone()),
-                        SessionState::Reconnecting { attempt } => state(MountState::Reconnecting { attempt }),
+                        SessionState::Up => output.state(mounted.clone()),
+                        SessionState::Reconnecting { attempt } => output.state(MountState::Reconnecting { attempt }),
                         SessionState::Dead(kind) => {
                             tracing::warn!(?kind, "session is dead, unmounting");
-                            if let Err(e) = volume.shutdown().await { tracing::warn!(error = %e, "unmount after session loss failed"); }
-                            return failed(kind, kind.i18n_key().into());
+                            terminal = Some((End::Dead(kind), Instant::now() + UNMOUNT_GRACE));
                         }
                     }
                 },
+                result = wait_attempt(&mut attempt) => {
+                    let job = attempt.take().expect("unmount in progress");
+                    #[cfg(target_os = "macos")]
+                    if !job.force && job.cancel.is_none() && !matches!(result, Ok(true)) {
+                        // A force request cancelled the clean command. It has now been reaped;
+                        // only start diskutil if the mount did not detach in the meantime.
+                        if volume.detached() {
+                            volume.did_unmount();
+                            return finish(output, &mut writes, reason, Ok(()));
+                        }
+                        attempt = Some(volume.begin_unmount(true));
+                        continue;
+                    }
+                    match result {
+                        Ok(true) => {
+                            volume.did_unmount();
+                            return finish(output, &mut writes, reason, Ok(()));
+                        }
+                        Ok(false) => unreachable!("cancellation is handled before completion"),
+                        Err(e) if cfg!(windows) || (reason.is_some() && job.force) => {
+                            return finish(output, &mut writes, reason, Err(e));
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "unmount failed");
+                            if terminal.is_some() {
+                                retry_at = Some(Instant::now() + UNMOUNT_RETRY);
+                            }
+                        }
+                    }
+                },
+                _ = wait_until(deadline) => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        retry_at = None;
+                        grace_expired = true;
+                        volume.request_force(&mut attempt);
+                    }
+                    #[cfg(windows)]
+                    {
+                        // WinFsp has no interruptible dispatcher stop. The executable exits
+                        // via process::exit, without joining the blocked runtime worker.
+                        tracing::warn!("WinFsp dispatcher stop timed out; exiting process");
+                        return finish(output, &mut writes, reason, Ok(()));
+                    }
+                },
+                _ = wait_until(retry_at) => {
+                    retry_at = None;
+                    attempt = Some(volume.begin_unmount(false));
+                },
                 error = writes.recv() => match error {
-                    Ok((path, kind)) => tracing::error!(path = %String::from_utf8_lossy(&path), ?kind, "remote write failed"),
+                    Ok((path, kind)) => log_write_error(path, kind),
                     Err(broadcast::error::RecvError::Lagged(count)) => tracing::error!(count, "remote write errors lost"),
                     Err(broadcast::error::RecvError::Closed) => unreachable!("RemoteFs is held by the worker"),
                 }
+            }
+            if terminal.is_some() && attempt.is_none() && retry_at.is_none() {
+                attempt = Some(volume.begin_unmount(false));
             }
         }
     }
