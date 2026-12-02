@@ -14,3 +14,7 @@ uuid = { version = "1", features = ["v4"] }
 engine = { path = "../engine" }
 tempfile = "3"
 dirs = "7"
+sha2 = "0.11"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+libc = "0.2"

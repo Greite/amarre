@@ -23,9 +23,22 @@ jobs:
       - name: Probe sshd
         run: ci/setup-sshd-macos.sh
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # Integration tests need the Docker bench: linux job only, except the mount test (no SSH).
+      # Docker-backed engine integration tests run on Linux; real mounts use local sshd.
       - run: cargo test --workspace --lib
       - run: cargo test -p engine --test macos_mount
+      - name: Prepare disposable 64 MiB APFS volume
+        run: |
+          test ! -e /Volumes/amarre-small
+          hdiutil create -size 64m -fs APFS -volname amarre-small "$RUNNER_TEMP/amarre-small.dmg"
+          hdiutil attach -nobrowse "$RUNNER_TEMP/amarre-small.dmg"
+          test -d /Volumes/amarre-small
+          echo 'AMARRE_TEST_SMALL_VOLUME=/Volumes/amarre-small' >> "$GITHUB_ENV"
+          sudo chown "$USER" /Volumes/amarre-small
+      - name: End-to-end mount tests
+        run: cargo test -p amarre --test e2e_mount -- --include-ignored --test-threads=1 --nocapture
+      - name: Detach disposable APFS volume
+        if: always() && env.AMARRE_TEST_SMALL_VOLUME != ''
+        run: hdiutil detach "$AMARRE_TEST_SMALL_VOLUME"
 
   windows:
     runs-on: windows-latest
@@ -43,6 +56,38 @@ jobs:
       - run: cargo test --workspace --lib
       - run: cargo test -p winfsp-ffi
       - run: cargo test -p engine --test winfsp_mount -- --include-ignored
+      - name: Prepare disposable 64 MiB NTFS volume
+        shell: pwsh
+        run: |
+          if (Get-PSDrive S -ErrorAction SilentlyContinue) { throw 'S: is already in use' }
+          $vhd = Join-Path $env:RUNNER_TEMP 'amarre-small.vhd'
+          if (Test-Path $vhd) { throw 'Disposable VHD already exists' }
+          $script = Join-Path $env:RUNNER_TEMP 'create-small-disk.txt'
+          @"
+          create vdisk file="$vhd" maximum=64
+          select vdisk file="$vhd"
+          attach vdisk
+          create partition primary
+          format quick fs=ntfs
+          assign letter=S
+          "@ | Set-Content -Encoding ascii $script
+          diskpart /s $script
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path S:\)) { throw 'Failed to provision disposable VHD' }
+          'AMARRE_TEST_SMALL_VOLUME=S:\' | Add-Content -Encoding utf8 $env:GITHUB_ENV
+      - name: End-to-end mount tests
+        run: cargo test -p amarre --test e2e_mount -- --include-ignored --test-threads=1 --nocapture
+      - name: Detach disposable NTFS volume
+        if: always() && env.AMARRE_TEST_SMALL_VOLUME != ''
+        shell: pwsh
+        run: |
+          $vhd = Join-Path $env:RUNNER_TEMP 'amarre-small.vhd'
+          $script = Join-Path $env:RUNNER_TEMP 'detach-small-disk.txt'
+          @"
+          select vdisk file="$vhd"
+          detach vdisk
+          "@ | Set-Content -Encoding ascii $script
+          diskpart /s $script
+          if ($LASTEXITCODE -ne 0 -or (Test-Path S:\)) { throw 'Failed to detach disposable VHD' }
 
   spike-winfsp:
     runs-on: windows-latest
