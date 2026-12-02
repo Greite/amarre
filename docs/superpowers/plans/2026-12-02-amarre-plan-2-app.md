@@ -67,7 +67,8 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
 - **Secrets.** Ils transitent par stdin seulement :
   - jamais par argv, l'environnement, `config.toml` ou un log ;
   - écrits au coffre seulement si « Mémoriser » est coché, et seulement après `Mounted` ou `Tested` ;
-  - effacés à la suppression du profil, et après un `Failed { AuthRejected }` obtenu avec un secret lu au coffre.
+  - effacés à la suppression du profil, et après un `Failed { AuthRejected }` obtenu avec un secret lu au coffre ;
+  - **liés à l'identité SSH** (`vault::Identity` : hôte, port, utilisateur, authentification avec le chemin de la clé). Un secret du coffre n'est lu, écrit ou effacé que pour un run dont l'identité est celle du profil **enregistré** au moment de l'opération. Changer l'identité d'un profil enregistré efface ses secrets. Un brouillon non enregistré, ou d'une autre identité, ne touche jamais le coffre.
 - **Coffre.** Service `amarre`, compte `<profile-id>/password` ou `<profile-id>/passphrase` (spec §5).
 - **Chemins.** Un chemin non UTF-8 (point de montage, clé) est refusé à la frontière du formulaire et du sélecteur de fichiers : `engine::worker::protocol::encode` panique dessus.
 - **UI.** Spec §6, avec les règles suivantes :
@@ -109,8 +110,9 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
    - Jamais sur argv, dans l'environnement, dans `config.toml` ou dans un log.
    - Écrits seulement après un succès avec « Mémoriser ».
    - Effacés avec le profil, et après un `AuthRejected` obtenu avec un secret lu au coffre.
+   - Jamais envoyés à un autre hôte : un brouillon testé ou un profil modifié (A → B) ne reçoit pas le secret de A, et un effet tardif d'un run de A n'écrit ni n'efface rien une fois le profil passé à B.
 
-   Tests : Task 3 `toml_never_holds_secrets`, Task 5, Task 6 `remembered_only_after_success` et `stale_vault_secret_is_forgotten`, Task 7 `delete_profile_forgets_secrets`.
+   Tests : Task 3 `toml_never_holds_secrets`, Task 5, Task 6 `remembered_only_after_success` et `stale_vault_secret_is_forgotten`, Task 7 `delete_profile_forgets_secrets`, `draft_of_other_host_never_reads_vault`, `identity_change_forgets_old_secret`, `late_effects_of_old_identity_are_dropped` (Test et Mount).
 4. **Quitter.** Le stdin de chaque worker est fermé, l'attente est bornée à `QUIT_GRACE`, puis les survivants sont tués ; l'app ne reste jamais bloquée. Test : Task 6 `shutdown_ends_connecting_worker`.
 5. **Clé d'hôte changée.**
    - Le bouton par défaut est Annuler.
@@ -304,6 +306,10 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
       /// PromptKind::Password → Some(Password), Passphrase → Some(Passphrase), HostKey → None.
       pub fn for_prompt(kind: &PromptKind) -> Option<Slot>;
   }
+  /// Ce à quoi un secret est lié. `auth` inclut le chemin de la clé.
+  #[derive(Clone, Debug, PartialEq)]
+  pub struct Identity { pub host: String, pub port: u16, pub user: String, pub auth: Auth }
+  impl Identity { pub fn of(p: &Profile) -> Self; }
   /// Installe le magasin natif (keychain::Store sur macOS, windows_native_keyring_store::Store sur
   /// Windows) avec keyring_core::set_default_store. Ailleurs, ou en cas d'échec : warn, coffre inactif.
   pub fn init();
@@ -318,6 +324,7 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
 - [ ] **Step 1 : tests.** `keyring_core::mock::Store` est installé une fois par un `Once`, et chaque test utilise un `Uuid::new_v4()` distinct.
 
 ```rust
+#[test] fn identity_covers_auth_target() { /* même profil, chemin de clé différent → identités différentes ; nom ou point de montage différent → identiques */ }
 #[test] fn store_then_load() { /* store(Password) puis load(Password) == Some ; load(Passphrase) == None */ }
 #[test] fn forget_removes_both_and_tolerates_missing() { /* store les deux, forget → load None ×2 ; forget à nouveau → Ok */ }
 #[test] fn slots() { /* for_auth et for_prompt, tous les cas */ }
@@ -350,8 +357,9 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
       PromptsClosed { key: Key },
       ConfirmForce { id: Uuid },
       UnmountRefused { id: Uuid, error: ErrorKind },     // UnmountFailed hors MountPointBusy
-      StoreSecret { id: Uuid, slot: Slot, secret: Secret },
-      ForgetSecret { id: Uuid, slot: Slot },
+      /// `identity` : celle du run (copiée au `start`), que l'AppState compare au profil enregistré.
+      StoreSecret { id: Uuid, identity: Identity, slot: Slot, secret: Secret },
+      ForgetSecret { id: Uuid, identity: Identity, slot: Slot },
       Tested { id: Uuid, result: Result<(), ErrorKind> },
       Lost { id: Uuid, error: ErrorKind },               // Failed d'un montage qui avait été Mounted
       Orphaned { path: PathBuf },                        // worker de montage mort sans Unmounted ni Failed
@@ -361,6 +369,8 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
   impl Supervisor {
       pub fn new(exe: PathBuf) -> (Self, futures::channel::mpsc::UnboundedReceiver<(Key, WorkerMsg)>);
       /// `vault_secret` : secret lu au coffre, envoyé dans Start. Erreur si ce Key tourne déjà.
+      /// Le `Worker` garde `Identity::of(profile)` pour les effets de coffre. Sous #[cfg(test)],
+      /// `last_start: Option<(Key, bool)>` note si un secret a été envoyé (avant même le spawn).
       pub fn start(&mut self, run: Run, profile: &Profile, vault_secret: Option<Secret>) -> std::io::Result<()>;
       /// Sans worker pour ce Key (mort entre-temps, ou tests sans processus) : « Mémoriser » est quand même
       /// enregistré et l'écriture ignorée. Sous #[cfg(test)], la dernière réponse est gardée dans
@@ -446,7 +456,8 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
 - Consumes : `Config` (Task 3), `vault` (Task 5), `Supervisor` (Task 6).
 - Produces :
   ```rust
-  pub struct PendingPrompt { pub key: Key, pub prompt: u32, pub kind: PromptKind, pub profile: String }
+  /// `can_remember` : l'identité du run est celle du profil enregistré ; sinon la case « Mémoriser » est masquée.
+  pub struct PendingPrompt { pub key: Key, pub prompt: u32, pub kind: PromptKind, pub profile: String, pub can_remember: bool }
   pub enum TestState { Running, Done(Result<(), ErrorKind>) }
   pub struct Notice { pub tag: String, pub title: String, pub body: String, pub error: bool }
   pub enum AppEvent { ShowWindow, ConfirmForce(Uuid), Notify(Notice), Quit }
@@ -460,10 +471,13 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
       pub fn status(&self, id: Uuid) -> Status;
       pub fn prompt(&self) -> Option<&PendingPrompt>;      // tête de la file
       pub fn test_state(&self, id: Uuid) -> Option<&TestState>;
-      pub fn mount(&mut self, id: Uuid, cx: &mut Context<Self>);   // secret = vault::load(id, Slot::for_auth(..))
+      /// Toujours le profil enregistré : secret = vault::load(id, Slot::for_auth(..)).
+      pub fn mount(&mut self, id: Uuid, cx: &mut Context<Self>);
       pub fn unmount(&mut self, id: Uuid, force: bool, cx: &mut Context<Self>);
       pub fn toggle(&mut self, id: Uuid, cx: &mut Context<Self>);  // monte si Unmounted|Failed, sinon démonte
       pub fn unmount_all(&mut self, cx: &mut Context<Self>);
+      /// `profile` peut être un brouillon : le coffre n'est lu que si un profil enregistré de même id
+      /// a la même `Identity`.
       pub fn test(&mut self, profile: Profile, cx: &mut Context<Self>);
       pub fn answer(&mut self, answer: PromptAnswer, remember: bool, cx: &mut Context<Self>);
       pub fn save_profile(&mut self, profile: Profile, cx: &mut Context<Self>) -> std::io::Result<()>;
@@ -482,8 +496,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
   | `Prompt` | ajout à la file ; `ShowWindow` si c'est la tête |
   | `PromptsClosed` | retrait des prompts de ce `Key` |
   | `ConfirmForce` | `AppEvent::ConfirmForce` |
-  | `StoreSecret` | `vault::store` ; en cas d'échec, `Notify` (erreur) |
-  | `ForgetSecret` | `vault::forget` |
+  | `StoreSecret`, `ForgetSecret` | ignorés (`tracing::info!`, sans la valeur) sauf si le profil enregistré `id` existe et que `Identity::of(enregistré) == identity` ; alors `vault::store` (échec → `Notify` d'erreur) ou `vault::forget` |
   | `Tested` | `TestState::Done` |
   | `Lost`, `WriteFailed`, `UnmountRefused` | `Notify` (erreur, `tag` = id du profil, texte via `t!`) |
   | échec de `Supervisor::start` (pas un effet) | `Notify` (erreur, `tag` = id du profil, `error.io`) |
@@ -492,6 +505,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
 - **Règles.**
   - `delete_profile` d'un profil monté : `unmount(id, false)` et `pending_delete`. La suppression (config sauvée, `vault::forget`) a lieu au statut Unmounted.
   - `save_profile` et `add_profiles` sauvent la config tout de suite.
+  - `save_profile` d'un profil existant dont l'`Identity` change : `vault::forget(id)` **avant** la sauvegarde. Le montage en cours garde ses identifiants en mémoire (worker) ; le prochain montage redemandera le secret.
   - Un `Loaded::Recovered` au démarrage produit un `Notify`, émis par la Task 8.
 
 - [ ] **Step 1 : tests** (`#[gpui_kit::test]` avec `TestAppContext`, et le magasin mock de la Task 5). Ces tests ne lancent pas de processus : ils appellent `handle`.
@@ -503,6 +517,15 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
 #[gpui_kit::test] fn success_stores_remembered_secret(cx: &mut TestAppContext) {
     /* handle d'un Effect via le chemin réel : reply(remember) puis Event Tested → vault::load == Some */ }
 #[gpui_kit::test] fn delete_profile_forgets_secrets(cx: &mut TestAppContext) { /* profil démonté avec secret au coffre → delete → absent de config et du coffre, fichier sauvé */ }
+#[gpui_kit::test] fn draft_of_other_host_never_reads_vault(cx: &mut TestAppContext) {
+    /* A enregistré (Password, secret au coffre) ; test(brouillon de A avec host B) → last_start = (Key Test, false) ;
+       test(A inchangé) → (Key Test, true) ; un prompt du run B a can_remember = false */ }
+#[gpui_kit::test] fn identity_change_forgets_old_secret(cx: &mut TestAppContext) {
+    /* A enregistré avec secret ; save_profile(A avec host B) → coffre vide ; mount(A) → last_start = (Key Mount, false) */ }
+#[gpui_kit::test] fn late_effects_of_old_identity_are_dropped(cx: &mut TestAppContext) {
+    /* Test : run de A, Prompt(Password), answer(Secret, remember) ; save_profile(host B) ; Event Tested → coffre vide.
+       Mount : même scénario avec Key Mount et Event Mounted → coffre vide.
+       Forget : secret de B au coffre, run de A avec vault_secret ; profil passé à B puis secret de B stocké ; Failed{AuthRejected} du run de A → secret de B intact */ }
 #[gpui_kit::test] fn delete_mounted_profile_waits_for_unmount(cx: &mut TestAppContext) { /* statut Mounted → delete → profil encore là ; Event Unmounted → supprimé */ }
 #[gpui_kit::test] fn lost_mount_notifies(cx: &mut TestAppContext) { /* Mounted puis Failed{SessionLost} → AppEvent::Notify avec tag = id */ }
 ```
@@ -791,7 +814,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
   - Bouton principal : « Monter », ou « Démonter » (`toggle`).
   - « Ouvrir » (⌘O), actif si Mounted : `cx.open_with_system(path)`.
 - **Tester.** En bas, à côté d'« Enregistrer ».
-  - Valide le brouillon puis appelle `AppState::test(profile)`.
+  - Valide le brouillon puis appelle `AppState::test(profile)`. Un brouillon d'une autre identité que le profil enregistré est testé sans le coffre (Task 7) : le secret est demandé, sans « Mémoriser ».
   - Le résultat s'affiche en ligne sous le formulaire : `Spinner` pendant `Running`, puis « Connexion réussie » (`success`), ou l'erreur traduite (`danger`) avec ce qu'il faut faire.
 - **Erreurs d'un échec de montage.** La carte affiche le message traduit complet et un bouton « Réessayer » (= `mount`).
 
@@ -831,7 +854,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
     - « Annuler » est le bouton par défaut : Entrée et Échap → `Reject`.
     - « Remplacer la clé » (`danger`) n'est accessible qu'au clic ou par Tab puis Espace.
   - **Mot de passe ou passphrase.**
-    - Une vue enfant `SecretPrompt` : `Input` masqué avec `mask_toggle()`, `Checkbox` « Mémoriser » (décochée), et le chemin de la clé pour une passphrase.
+    - Une vue enfant `SecretPrompt` : `Input` masqué avec `mask_toggle()`, `Checkbox` « Mémoriser » (décochée, absente si `can_remember` est faux), et le chemin de la clé pour une passphrase.
     - « Se connecter » (Entrée) → `Secret` + `remember` ; « Annuler » → `Reject`.
     - Le champ est vidé (`set_value("")`) dès la réponse.
   - **Forcer le démontage** (`ConfirmForce`).
