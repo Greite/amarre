@@ -876,7 +876,7 @@ Un helper `wire(&TestServer) -> Nfs3Connection` enchaîne `RemoteFs`, `NfsAdapte
   - `pub fn mount_nfs_args(port: u16, export: &str, target: &Path, read_only: bool) -> Vec<OsString>` : `read_only` ajoute `,rdonly` à la fin des options ;
   - `pub fn parse_mount_table(out: &str) -> Vec<MountEntry>`, avec `pub struct MountEntry { pub source: String, pub target: PathBuf, pub fstype: String }` ;
   - `pub fn read_mount_table() -> Result<Vec<MountEntry>>` : lance `/sbin/mount` et passe sa sortie à `parse_mount_table` (utilisé par `cleanup_orphan` et le worker, Task 21) ;
-  - `pub fn preflight(target: &Path, table: &[MountEntry]) -> Result<()>` : crée le dossier avec `create_dir_all` s'il manque (sinon `mount_nfs` échoue en `realpath …: No such file or directory`, code 2), puis le canonicalise ; `MountPointBusy` s'il est déjà monté (comparaison avec les cibles de la table, qui sont des chemins canonicalisés) ou non vide ;
+  - `pub fn preflight(target: &Path, table: &[MountEntry]) -> Result<()>` : crée le dossier avec `create_dir_all` s'il manque (sinon `mount_nfs` échoue en `realpath …: No such file or directory`, code 2), puis le canonicalise ; `MountPointBusy` s'il est déjà monté (comparaison avec les cibles de la table, qui sont des chemins canonicalisés) ou non vide (un `.DS_Store` seul ne compte pas) ; `Error::Io` si la cible n'est pas absolue ou finit par `..` ;
   - `pub async fn mount(port, export, target, read_only: bool) -> Result<()>` ;
   - `pub async fn unmount(target, force: bool) -> Result<()>` : `umount`, ou `diskutil unmount force` si `force` ;
   - `pub async fn cleanup_orphan(target: &Path) -> Result<bool>` : force le démontage si `target` canonicalisé apparaît dans la table avec une source `localhost:/…` en `nfs`.

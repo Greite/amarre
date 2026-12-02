@@ -209,7 +209,7 @@ stateDiagram-v2
   Failed --> [*]
 ```
 
-Vérifications avant `Connecting` : lettre de lecteur déjà prise, dossier non vide ou déjà monté. Elles échouent immédiatement avec un message explicite.
+Vérifications avant `Connecting` : lettre de lecteur déjà prise, dossier non vide (un `.DS_Store` seul, déposé par le Finder, ne compte pas) ou déjà monté. Elles échouent immédiatement avec un message explicite.
 
 ## 5. Données et sécurité
 
