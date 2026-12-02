@@ -145,7 +145,7 @@ Spike du 2026-12-01 : `spikes/gpui-tray`, une fenêtre GPUI (`Label` avec un com
 
 - **macOS 27.2 arm64, thème système sombre (implémenteur)** : build et `clippy -D warnings` propres avec 1.100.1 ; le processus reste vivant ; la fenêtre de 420 × 241 points s'affiche centrée, en thème sombre, barre de titre transparente avec feux tricolores, `Input` et `Button` rendus ; l'icône (carré bleu) est présente dans la barre des menus. Non vérifié par l'implémenteur (agent sans droit d'accessibilité pour cliquer) : réponse du menu du tray, compteur, survie à la fermeture de la fenêtre, « Quitter », bascule clair/sombre à chaud.
 - **macOS, vérification manuelle (2026-12-02)** : toutes les étapes réussies : compteur par le bouton « +1 » et par « Incrémenter » du tray, saisie dans l'`Input`, survie à la fermeture de la fenêtre, réouverture au premier plan depuis le tray, bascule clair/sombre à chaud, « Quitter » retire l'icône et termine le processus. **Porte macOS franchie.**
-- **Windows 11 x64** : en attente, binaire produit par le job CI `spike-gpui-windows` (artefact `gpui-tray-windows`, conservé 7 jours), à lancer par l'utilisateur.
+- **Windows 11 x64, vérification manuelle (2026-12-02)** : binaire du job CI `spike-gpui-windows` (run 46732114947). Toutes les étapes réussies : compteur par le bouton « +1 » et par « Incrémenter » du tray, saisie dans l'`Input`, survie à la fermeture de la fenêtre, réouverture au premier plan depuis le tray, bascule clair/sombre à chaud, « Quitter » retire l'icône. Le binaire est compilé avec `windows_subsystem = "windows"` : la console rend la main au lancement, la survie se juge à l'icône du tray. **Porte Windows franchie.**
 
 ## Banc
 
