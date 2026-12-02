@@ -1177,9 +1177,10 @@ Les tests de panne utilisent un second profil dont `remote_path` est ce volume.
 #[test] fn copy_1gib_matches_hash() { /* copie de 1 GiB local → montage ; sha256 côté serveur (`ssh … shasum -a 256` sur macOS, `std::fs` + `sha2` sous Windows) == local */ }
 #[test] fn disk_full_reports_error_to_app() {
     /* second profil (racine = volume de 64 MiB) ;
-       macOS : écrire dans le montage jusqu'à erreur → write, close ou sync_all renvoie Err ;
-       Windows : `write_all` renvoie Err dès le `WriteFile` (attendu avec le Cache Manager inactif à `FileInfoTimeout = 5000` ; non mesuré par le spike Task 3, qui est en lecture seule : ce test en est la preuve), `sync_all` aussi, et Event::Log { level: Error } est émis ;
-       dans les deux cas, les octets déclarés écrits sont identiques côté serveur */ }
+       macOS : montage tamponné par défaut, synchroniser explicitement un préfixe puis écrire jusqu'à erreur ; write, close ou sync_all renvoie Err, et Event::Log { level: Error } est émis. Vérifier le préfixe synchronisé côté serveur ; taille/hash des écritures POSIX tamponnées acceptées par le noyau sont des diagnostics, pas une preuve de durabilité ;
+       Windows : WriteFile renvoie immédiatement Err et Event::Log { level: Error } est émis ; comparer le préfixe complet des écritures réussies côté serveur. sync_all peut réussir après cette erreur déjà remontée. */ }
+#[cfg(target_os = "macos")] #[test] fn disk_full_sync_preserves_acknowledged_prefix() {
+    /* même panne avec O_SYNC ; erreur remontée et préfixe complet des écritures réussies identique côté serveur. */ }
 #[test] fn stdin_eof_unmounts() { /* fermer stdin → Unmounted, puis sortie avec le code 0 */ }
 #[cfg(target_os = "macos")] #[tokio::test] async fn killed_worker_is_cleaned_up() {
     /* kill -9 du worker après Mounted ; cleanup_orphan(path).await == Ok(true) ; le point de montage n'est plus dans read_mount_table() */ }
@@ -1199,8 +1200,8 @@ Ajouter l'étape aux jobs `macos` et `windows`, puis pousser. Attendu : vert sur
 - [ ] **Step 5 : consigner la sémantique des écritures**
 
 Noter dans `docs/spikes.md`, section « Sémantique des écritures » :
-- si macOS remonte bien l'erreur à `close()`/`fsync()` (résultat de `disk_full_reports_error_to_app`). **Montrer le résultat à l'utilisateur** ;
-- sous Windows : le spike de la Task 3 a mesuré le Cache Manager **inactif** à `FileInfoTimeout = 5000` (chaque relecture atteint le callback `read` ; le moteur peut la servir depuis son read-ahead), valeur gardée pour ce plan. On en attend l'absence de lazy writer, donc que la limite d'écriture différée ne s'applique pas ; le spike, en lecture seule, ne l'a pas mesuré. Le volet Windows de `disk_full_reports_error_to_app` le vérifie : `WriteFile` doit renvoyer lui-même l'erreur. S'il ne la renvoie pas, le signaler au contrôleur avant d'intégrer : la limite du lazy writer s'applique alors et la spec §4 est corrigée. Le Cache Manager (`FileInfoTimeout = u32::MAX`) et l'invalidation qu'il demanderait sont reportés au plan 3.
+- macOS : relever le moment où l'erreur d'écriture tamponnée est remontée (`write`, `fsync` ou `close`), les diagnostics du préfixe accepté et la vérification du préfixe durable avec `O_SYNC`. **Montrer le résultat à l'utilisateur** ;
+- Windows : vérifier que `WriteFile` remonte l'erreur immédiatement à `FileInfoTimeout = 5000`, que le préfixe acquitté reste intact et relever le résultat de `sync_all`. Une synchronisation réussie après une erreur déjà remontée n'est pas un défaut. Le Cache Manager (`FileInfoTimeout = u32::MAX`) et l'invalidation qu'il demanderait sont reportés au plan 3.
 
 - [ ] **Step 6 : checklist manuelle**
 
