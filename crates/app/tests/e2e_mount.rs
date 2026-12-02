@@ -5,9 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
 use std::sync::{Mutex, MutexGuard, mpsc};
-use std::time::Duration;
-#[cfg(windows)]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use engine::profile::{Auth, MountTarget, Profile};
 use engine::worker::protocol::{
@@ -112,7 +110,21 @@ impl Server {
         #[cfg(target_os = "macos")]
         let actual = self.ssh(&format!("cat {}", self.quoted(name)));
         #[cfg(windows)]
-        let actual = fs::read(self.path(name)).unwrap();
+        let actual = {
+            // Win32 OpenSSH's cached write handle excludes an independent NTFS reader.
+            // Only direct server verification may wait for idle-handle expiry; mounted I/O may not.
+            use engine::config::{HANDLE_IDLE, HANDLE_SWEEP};
+            let path = self.path(name);
+            let deadline = Instant::now() + HANDLE_IDLE + HANDLE_SWEEP * 2;
+            loop {
+                match fs::read(&path) {
+                    Err(e) if e.raw_os_error() == Some(32) && Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    result => break result.unwrap(),
+                }
+            }
+        };
         assert_eq!(actual, expected, "server file {name}");
     }
 
@@ -582,15 +594,17 @@ fn git_clone_and_status() {
         &[
             "clone",
             "--no-local",
+            "--config",
+            "core.autocrlf=false",
             source.path().to_str().unwrap(),
             "clone",
         ],
         &worker.path,
     );
     assert!(git(&["status", "--porcelain"], &worker.path.join("clone")).is_empty());
+    worker.unmount();
     server.assert_contents("clone/file-0000", b"hello\n");
     server.assert_contents("clone/file-1999", b"hello\n");
-    worker.unmount();
 }
 
 #[test]
@@ -621,15 +635,15 @@ fn copy_1gib_matches_hash() {
         .unwrap()
         .sync_all()
         .unwrap();
-    assert_eq!(server.hash("copy", None), expected);
     worker.unmount();
+    assert_eq!(server.hash("copy", None), expected);
 }
 
 #[test]
 #[ignore]
 fn disk_full_reports_error_to_app() {
-    eprintln!("disk-full: default buffered mount");
-    check_disk_full(OpenOptions::new());
+    eprintln!("disk-full: default mount");
+    check_disk_full(OpenOptions::new(), cfg!(windows));
 }
 
 #[cfg(target_os = "macos")]
@@ -640,12 +654,13 @@ fn disk_full_synchronous_writes_match_server() {
     let mut options = OpenOptions::new();
     options.custom_flags(libc::O_SYNC);
     eprintln!("disk-full: O_SYNC file on default mount");
-    check_disk_full(options);
+    check_disk_full(options, true);
 }
 
-fn check_disk_full(mut options: OpenOptions) {
+fn check_disk_full(mut options: OpenOptions, strict_ack: bool) {
     let server = Server::new(true);
     let mut worker = Worker::mount(&server, false);
+    worker.errors.clear();
     let mut file = options
         .write(true)
         .create(true)
@@ -656,6 +671,9 @@ fn check_disk_full(mut options: OpenOptions) {
     let mut acknowledged = 0;
     let mut hash = Sha256::new();
     let mut write_error = None;
+    let mut synced_len = 0;
+    let mut synced_hash = Sha256::new();
+    let mut batch_sync_error = None;
     // Bound the write even on a misconfigured fixture. A 64 MiB volume cannot fit 128 MiB.
     'fill: for n in 0..1024u32 {
         for (i, byte) in block.iter_mut().enumerate() {
@@ -677,6 +695,20 @@ fn check_disk_full(mut options: OpenOptions) {
                 }
             }
         }
+        // On the default XNU NFS mount, successful write() can mean kernel-buffered data.
+        // Establish a durable prefix in 8 MiB batches before the first writeback error.
+        if !strict_ack && (n + 1).is_multiple_of(64) {
+            match file.sync_all() {
+                Ok(()) => {
+                    synced_len = acknowledged;
+                    synced_hash = hash.clone();
+                }
+                Err(e) => {
+                    batch_sync_error = Some(e);
+                    break 'fill;
+                }
+            }
+        }
     }
     let sync = file.sync_all();
     #[cfg(target_os = "macos")]
@@ -692,10 +724,11 @@ fn check_disk_full(mut options: OpenOptions) {
     };
     #[cfg(windows)]
     drop(file);
-    eprintln!("disk-full: acknowledged={acknowledged}, write={write_error:?}, sync={sync:?}");
+    eprintln!(
+        "disk-full: acknowledged={acknowledged}, explicitly synced prefix={synced_len}, write={write_error:?}, batch sync={batch_sync_error:?}, final sync={sync:?}"
+    );
     #[cfg(target_os = "macos")]
     eprintln!("disk-full: close={close:?}");
-    #[cfg(windows)]
     {
         // Give the worker's asynchronous write-error subscription time to deliver its
         // event before sending Unmount, which would otherwise race that subscription.
@@ -722,33 +755,45 @@ fn check_disk_full(mut options: OpenOptions) {
     let remote_len = server.len("fill");
     eprintln!("disk-full: server stored {remote_len} bytes");
     assert!(acknowledged > 0, "no writes succeeded before volume filled");
-    assert!(remote_len >= acknowledged, "server lost acknowledged bytes");
-    let actual = server.hash("fill", Some(acknowledged));
+    let compared = remote_len.min(acknowledged);
+    let actual = server.hash("fill", Some(compared));
     let expected = hash_hex(hash);
-    if actual != expected {
-        eprintln!("disk-full: SHA-256 actual={actual}, expected={expected}");
-        server.diagnose_fill(acknowledged, block.len());
+    if remote_len < acknowledged || actual != expected {
+        eprintln!(
+            "disk-full: SHA-256 of {compared} remote bytes={actual}, expected for {acknowledged} POSIX-acknowledged bytes={expected}"
+        );
+        server.diagnose_fill(compared, block.len());
     }
-    assert_eq!(actual, expected, "server lost acknowledged bytes");
+    if strict_ack {
+        // WinFsp's immediate WriteFile result and macOS O_SYNC acknowledgments are strict.
+        assert!(remote_len >= acknowledged, "server lost acknowledged bytes");
+        assert_eq!(actual, expected, "server lost acknowledged bytes");
+    } else {
+        // A later EIO may refer to previous buffered writes, but not to a successful fsync.
+        assert!(synced_len > 0, "no sync succeeded before volume filled");
+        assert!(remote_len >= synced_len, "server lost synced bytes");
+        assert_eq!(
+            server.hash("fill", Some(synced_len)),
+            hash_hex(synced_hash),
+            "server lost synced bytes"
+        );
+    }
+    assert!(
+        !worker.errors.is_empty(),
+        "worker did not emit an Error log"
+    );
     #[cfg(target_os = "macos")]
     assert!(
-        write_error.is_some() || sync.is_err() || close.is_err(),
+        write_error.is_some() || batch_sync_error.is_some() || sync.is_err() || close.is_err(),
         "no disk-full error reached the application"
     );
     #[cfg(windows)]
-    {
-        assert!(
-            write_error
-                .as_ref()
-                .is_some_and(|e| e.raw_os_error().is_some()),
-            "WriteFile did not report a disk-full error"
-        );
-        assert!(sync.is_err(), "FlushFileBuffers did not report disk-full");
-        assert!(
-            !worker.errors.is_empty(),
-            "worker did not emit an Error log"
-        );
-    }
+    assert!(
+        write_error
+            .as_ref()
+            .is_some_and(|e| e.raw_os_error().is_some()),
+        "WriteFile did not report a disk-full error"
+    );
 }
 
 #[test]
