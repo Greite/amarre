@@ -49,7 +49,7 @@ cd spikes/gpui-tray && cargo run                # GPUI + tray spike, with its ow
 
 ## Gotchas
 
-- Toolchain: the root pins 1.97, but GPUI needs ≥ 1.100. The spike has its own `rust-toolchain.toml`; plan 2 bumps the repo toolchain.
+- Toolchain: the root pins 1.100 (GPUI needs ≥ 1.100, for `str::trim_prefix`).
 - Without Docker, the engine integration tests panic at `docker build`. Docker is not available on the macOS and Windows runners: CI runs `--lib`, the real mounts and the E2E against the local sshd there.
 - The E2E write until `AMARRE_TEST_SMALL_VOLUME` is full. It must point to a disposable disk image (`hdiutil` or VHD), never a real disk. They run with `--test-threads=1`.
 - `mount_nfs`: `locallocks` alone. Adding `nolocks`, in any order, makes every lock fail with `ENOTSUP`.

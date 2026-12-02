@@ -27,7 +27,7 @@ use crate::ssh::{
     ConnectOptions, Prompter, Reconnector, SecretKind, Session, SessionConfig, connect, reconnect,
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Mount(Uuid),
     Test(Uuid),
