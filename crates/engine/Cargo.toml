@@ -16,10 +16,15 @@ ssh2-config = "0.9"
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa", "flate2"] }
 tokio = { version = "1", features = ["full"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
+tracing = "0.1"
 
 [target.'cfg(unix)'.dependencies]
 nfs3_server = "0.11.1"
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+winfsp-ffi = { path = "../winfsp-ffi" }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Wdk_Storage_FileSystem"] }
 
 [dev-dependencies]
 tempfile = "3"

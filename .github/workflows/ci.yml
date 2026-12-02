@@ -42,6 +42,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --lib
       - run: cargo test -p winfsp-ffi
+      - run: cargo test -p engine --test winfsp_mount -- --include-ignored
 
   spike-winfsp:
     runs-on: windows-latest

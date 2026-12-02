@@ -48,6 +48,12 @@ pub const EXCLUSIVE_CREATE_PERM: u16 = 0o600;
 pub const MOUNT_NFS_OPTIONS: &str =
     "locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5";
 
+// ponytail: synchronous callbacks; use STATUS_PENDING and FspFileSystemSendResponse
+// only if Plan 3 profiling shows saturated dispatcher threads.
+pub const WINFSP_DISPATCHER_THREADS: u32 = 16;
+/// Upper bound for the total bytes served in one WinFsp Read callback.
+pub const WINFSP_READ_MAX: u32 = 8 * 1024 * 1024;
+
 /// SFTP session settings.
 #[derive(Clone, Copy, Debug)]
 pub struct SessionConfig {

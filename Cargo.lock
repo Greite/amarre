@@ -533,7 +533,10 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tracing",
  "uuid",
+ "windows-sys 0.101.0",
+ "winfsp-ffi",
 ]
 
 [[package]]
