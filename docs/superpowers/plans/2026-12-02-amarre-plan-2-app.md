@@ -20,7 +20,7 @@
 - `import` ;
 - `instance`.
 
-Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Windows. Le supervisor lance le binaire courant en `--mount <id>` ou `--test <id>` et lit son stdout sur un thread dédié par worker. Ce thread pousse dans un canal non borné, que GPUI draine au premier plan. L'entité GPUI `AppState` porte la config, le supervisor, la file des prompts et les résultats de test ; toutes les vues l'observent. Le moteur ne change qu'à la Task 2 (deux événements du protocole et le dossier de logs).
+Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Windows. Le supervisor lance le binaire courant en `--mount <id>` ou `--test <id>` et lit son stdout sur un thread dédié par worker. Ce thread pousse dans un canal non borné, que GPUI draine au premier plan. L'entité GPUI `AppState` porte la config, le supervisor, la file des prompts et les résultats de test ; toutes les vues l'observent. Le moteur ne change qu'aux Tasks 2 (deux événements du protocole et le dossier de logs) et 3 (masquage facultatif des fichiers `._*` et `.DS_Store`).
 
 **Tech Stack:**
 - Rust 1.100 (édition 2024).
@@ -61,7 +61,7 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
     - sur macOS et Windows, `gpui-kit` avec la feature `test-support`, et `gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }`. L'alias est nécessaire : la macro `#[gpui_kit::test]` émet des chemins `gpui::` littéraux.
   - Rien d'autre sans l'accord du contrôleur.
   - Licences interdites : GPL, LGPL, AGPL. Le MPL-2.0 est accepté tant que les fichiers ne sont pas modifiés.
-  - La Task 17 vérifie l'arbre complet.
+  - La Task 18 vérifie l'arbre complet.
 - **Linux.** Pas de GPUI, de tray, de lancement au login ni de magasin de coffre sur Linux. `ui` et `login` sont `#[cfg(any(target_os = "macos", windows))]`. Sur Linux, le binaire sans argument affiche l'usage et sort en 2. Le job CI `linux` compile et teste le reste.
 - **Protocole worker.** Le supervisor lit le stdout de chaque worker **en continu**, sur un `std::thread` qui n'attend jamais l'UI : l'émission des événements est bloquante côté worker (`Output::emit`). L'UI ignore `Event::Log` : le worker a son propre fichier de log.
 - **Secrets.** Ils transitent par stdin seulement :
@@ -73,11 +73,11 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
 - **Chemins.** Un chemin non UTF-8 (point de montage, clé) est refusé à la frontière du formulaire et du sélecteur de fichiers : `engine::worker::protocol::encode` panique dessus.
 - **UI.** Spec §6, avec les règles suivantes :
   - **Textes.**
-    - Chaque texte affiché passe par `t!`, avec une clé présente dans `locales/en.toml` et `locales/fr.toml` (test de parité, Task 4).
+    - Chaque texte affiché passe par `t!`, avec une clé présente dans `locales/en.toml` et `locales/fr.toml` (test de parité, Task 5).
     - Aucun texte d'erreur brut : on passe par `ErrorKind::i18n_key()`.
     - Les textes par défaut de gpui-component n'existent pas en français, donc chaque dialogue, liste et select reçoit ses propres libellés (`ok_text`, `cancel_text`, `search_placeholder`, `placeholder`).
   - **Apparence.**
-    - Couleurs par tokens `cx.theme()` seulement (`success`, `warning`, `danger`, `muted_foreground`, `primary`…), jamais de hex dans `ui/`. Le tray (Task 9) dessine son icône en RGBA : c'est la seule exception.
+    - Couleurs par tokens `cx.theme()` seulement (`success`, `warning`, `danger`, `muted_foreground`, `primary`…), jamais de hex dans `ui/`. Le tray (Task 10) dessine son icône en RGBA : c'est la seule exception.
     - Icônes Lucide (`gpui_kit::assets::IconName` ou `gpui_kit::component::IconName`), jamais d'emoji. Les icônes absentes de `gpui_kit::assets::Assets` sont ajoutées par `icon_assets!`, pas par `AllAssets`.
     - Un seul élément animé : le `Spinner` (états de connexion), statique quand `cx.reduce_motion()`. `gpui_kit::init` lit le réglage de l'OS. Aucune transition ailleurs : les dialogues et les toasts sont créés avec leur transition désactivée si l'API le permet (`entrance`), sinon le contrôleur tranche.
   - **Raccourcis.** `cmd-` sur macOS, `ctrl-` sur Windows, choisis par `cfg!(target_os = "macos")`. `KeyBinding::new` ne connaît pas `secondary-`.
@@ -95,39 +95,40 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
   - `cargo test -p amarre --lib <module>` ; les modules `ui::…` seulement sur macOS ou Windows.
   - `cargo test -p amarre --test <fichier>` pour les tests d'intégration.
   - À la fin de chaque tâche : `cargo clippy --workspace --all-targets -- -D warnings` et `cargo fmt --check`.
-  - Les tests Docker (`tests/support`, Task 6) tournent sur le job `linux` et en local avec Docker.
+  - Les tests Docker (`tests/support`, Task 7) tournent sur le job `linux` et en local avec Docker.
 - **Étapes qu'un agent ne peut pas observer** (clics, menus du tray, dialogues, Dock, notifications) :
   - l'implémenteur lance l'app (`cargo run -p amarre`), en fait une capture (`screencapture -x`) quand c'est utile, et rapporte le reste « non vérifié par l'implémenteur » ;
-  - chaque étape va dans `docs/ui-checklist.md` (créé à la Task 8, complété par chaque tâche UI) ;
-  - le contrôleur fait dérouler cette checklist par l'utilisateur à deux portes : après la Task 9 (coquille et tray) et à la Task 17 (tout, macOS et Windows).
+  - chaque étape va dans `docs/ui-checklist.md` (créé à la Task 9, complété par chaque tâche UI) ;
+  - le contrôleur fait dérouler cette checklist par l'utilisateur à deux portes : après la Task 10 (coquille et tray) et à la Task 18 (tout, macOS et Windows).
 - Dans le shell des agents, `perl` est un builtin factice : appeler `/usr/bin/perl` explicitement.
 
 ## Review Focus
 
-1. **Instance unique avant tout nettoyage d'orphelins.** Une seconde instance ne doit jamais démonter les volumes vivants de la première. Le verrou est pris avant tout appel à `cleanup_orphan`, sinon l'app sort. Tests : Task 8 `second_lock_is_refused` ; lecture de l'ordre dans `ui::run`.
-2. **Drainage continu du stdout.** Un worker qui émet beaucoup d'événements pendant que l'UI ne lit pas le canal finit quand même (pas de blocage sur un pipe plein). Test : Task 6 `unread_events_never_block_worker`.
+1. **Instance unique avant tout nettoyage d'orphelins.** Une seconde instance ne doit jamais démonter les volumes vivants de la première. Le verrou est pris avant tout appel à `cleanup_orphan`, sinon l'app sort. Tests : Task 9 `second_lock_is_refused` ; lecture de l'ordre dans `ui::run`.
+2. **Drainage continu du stdout.** Un worker qui émet beaucoup d'événements pendant que l'UI ne lit pas le canal finit quand même (pas de blocage sur un pipe plein). Test : Task 7 `unread_events_never_block_worker`.
 3. **Secrets.**
    - Jamais sur argv, dans l'environnement, dans `config.toml` ou dans un log.
    - Écrits seulement après un succès avec « Mémoriser ».
    - Effacés avec le profil, et après un `AuthRejected` obtenu avec un secret lu au coffre.
    - Jamais envoyés à un autre hôte : un brouillon testé ou un profil modifié (A → B) ne reçoit pas le secret de A, et un effet tardif d'un run de A n'écrit ni n'efface rien une fois le profil passé à B.
 
-   Tests : Task 3 `toml_never_holds_secrets`, Task 5, Task 6 `remembered_only_after_success` et `stale_vault_secret_is_forgotten`, Task 7 `delete_profile_forgets_secrets`, `draft_of_other_host_never_reads_vault`, `identity_change_forgets_old_secret`, `late_effects_of_old_identity_are_dropped` (Test et Mount).
-4. **Quitter.** Le stdin de chaque worker est fermé, l'attente est bornée à `QUIT_GRACE`, puis les survivants sont tués ; l'app ne reste jamais bloquée. Test : Task 6 `shutdown_ends_connecting_worker`.
+   Tests : Task 4 `toml_never_holds_secrets`, Task 6, Task 7 `remembered_only_after_success` et `stale_vault_secret_is_forgotten`, Task 8 `delete_profile_forgets_secrets`, `draft_of_other_host_never_reads_vault`, `identity_change_forgets_old_secret`, `late_effects_of_old_identity_are_dropped` (Test et Mount).
+4. **Quitter.** Le stdin de chaque worker est fermé, l'attente est bornée à `QUIT_GRACE`, puis les survivants sont tués ; l'app ne reste jamais bloquée. Test : Task 7 `shutdown_ends_connecting_worker`.
 5. **Clé d'hôte changée.**
    - Le bouton par défaut est Annuler.
    - Ni Entrée ni Échap ne remplacent la clé ; seul un clic sur « Remplacer la clé » répond `Accept`.
 
-   Vérifications : Task 13 `changed_host_key_enter_rejects`, plus la checklist manuelle.
+   Vérifications : Task 14 `changed_host_key_enter_rejects`, plus la checklist manuelle.
 6. **Routage des prompts.**
    - Une réponse part au worker et à l'`id` du prompt affiché, jamais à un autre.
    - Les prompts sont servis un par un, dans l'ordre.
    - Un worker qui meurt ferme ses prompts en attente.
 
-   Tests : Task 6 `exit_closes_prompts`, Task 7 `prompts_are_served_in_order`.
-7. **Chemins non UTF-8.** Ils sont refusés par le formulaire et par le sélecteur, sans panique. Test : Task 11 `non_utf8_paths_are_rejected` (Unix).
-8. **`config.toml` illisible.** Il est mis de côté, jamais écrasé en silence. Test : Task 3 `invalid_file_is_set_aside`.
-9. **État jamais signalé par la seule couleur.** La forme et le texte suffisent sans couleur ; l'anneau est la seule animation, statique sous « réduire les animations ». Test : Task 10 `status_text_and_shape`, plus la checklist.
+   Tests : Task 7 `exit_closes_prompts`, Task 8 `prompts_are_served_in_order`.
+7. **Chemins non UTF-8.** Ils sont refusés par le formulaire et par le sélecteur, sans panique. Test : Task 12 `non_utf8_paths_are_rejected` (Unix).
+8. **`config.toml` illisible.** Il est mis de côté, jamais écrasé en silence. Test : Task 4 `invalid_file_is_set_aside`.
+9. **État jamais signalé par la seule couleur.** La forme et le texte suffisent sans couleur ; l'anneau est la seule animation, statique sous « réduire les animations ». Test : Task 11 `status_text_and_shape`, plus la checklist.
+10. **Masquage des fichiers macOS.** Il ne touche que les noms exacts `.DS_Store` et `._*`, et seulement si l'option du profil est active. Désactivée, rien ne change par rapport au plan 1. Le nettoyage avant `rmdir` n'efface que ces noms, jamais un autre fichier. Tests : Task 3 `hidden_names_rule`, `rmdir_removes_only_hidden_leftovers`, `disabled_option_changes_nothing`.
 
 ---
 
@@ -152,7 +153,7 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
 - `main.rs`
   - Porte `#![cfg_attr(windows, windows_subsystem = "windows")]` : sous Windows, une console s'ouvrirait, et sa fermeture tuerait l'app.
   - N'est plus `#[tokio::main]`. `Worker` construit un runtime multi-thread (`tokio::runtime::Runtime::new()`) et sort par `std::process::exit(rt.block_on(run(mode)))`.
-  - `App` et `Invalid` affichent l'usage sur stderr et sortent en 2. `App` sera branché sur `ui::run` à la Task 8.
+  - `App` et `Invalid` affichent l'usage sur stderr et sortent en 2. `App` sera branché sur `ui::run` à la Task 9.
 
 - [ ] **Step 1 : tests** (`cli.rs`)
 
@@ -207,7 +208,68 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
   - CI verte.
 - [ ] **Step 5 : commit** — `feat(engine): structured unmount and write failure events`
 
-### Task 3 : `config.toml` : profils et réglages
+### Task 3 : masquage facultatif de `._*` et `.DS_Store`
+
+Décision de l'utilisateur (relecture du plan 2) : option par profil, désactivée par défaut, à la manière de `noappledouble` de macFUSE.
+
+**Files:**
+- Modify: `crates/engine/src/profile.rs`, `crates/engine/src/fs/mod.rs` (et les fichiers de `fs/` touchés), `crates/engine/src/worker/run.rs`
+- Modify: chaque appel de `RemoteFs::new` (tests compris)
+- Create: `crates/engine/tests/remote_fs_hidden.rs`
+- Modify: `crates/app/tests/e2e_mount.rs`
+- Modify: `docs/superpowers/specs/2026-12-01-amarre-design.md` (§1 : retirer le filtrage du hors-périmètre et ajouter l'option aux fonctionnalités v1 ; §3 : la règle ; §12 : retirer la ligne AppleDouble)
+
+**Interfaces:**
+- Produces :
+  ```rust
+  // profile.rs
+  pub struct Profile { /* champs existants */ #[serde(default)] pub hide_macos_metadata: bool }
+  // fs/mod.rs
+  /// `.DS_Store`, ou un nom qui commence par `._` (octets exacts, sans normalisation).
+  pub fn is_macos_metadata(name: &[u8]) -> bool;
+  impl RemoteFs {
+      pub fn new(session: Arc<Session>, root: Vec<u8>, follow_symlinks: bool, hide_macos_metadata: bool) -> Arc<RemoteFs>;
+  }
+  ```
+- **Avec l'option active**, pour un nom où `is_macos_metadata` est vrai :
+  - `readdir` ne liste pas l'entrée ;
+  - `lookup` (donc `lookup_path`) renvoie `NotFound` sans requête SFTP ;
+  - `create`, `mkdir`, `symlink` et `rename` vers ce nom renvoient `PermissionDenied`, sans requête SFTP ;
+  - `rename` **depuis** ce nom renvoie `NotFound` ;
+  - `rmdir` qui échoue en `NotEmpty` : relister le dossier distant ; si toutes les entrées restantes sont des métadonnées macOS, les supprimer, puis refaire `rmdir` une fois. Sinon, `NotEmpty`. Sans ce nettoyage, supprimer depuis le Finder un dossier qui contient des `._*` cachés échouerait.
+- **Désactivée**, aucun changement. Le worker passe `profile.hide_macos_metadata` à `RemoteFs::new`.
+- L'UI expose l'option à la Task 12.
+
+- [ ] **Step 1 : tests**
+
+```rust
+// fs/mod.rs
+#[test] fn hidden_names_rule() { /* ".DS_Store", "._a", "._" → vrai ; ".DS_Store2", "a._b", "_.a", ".ds_store" → faux */ }
+// tests/remote_fs_hidden.rs (Docker)
+#[tokio::test] async fn hidden_entries_are_invisible() { /* côté serveur : a, ._a, .DS_Store ; readdir → [a] ; lookup("._a") → NotFound */ }
+#[tokio::test] async fn creating_hidden_names_is_refused() { /* create("._x"), mkdir(".DS_Store"), rename(a → "._a") → PermissionDenied ; rien côté serveur */ }
+#[tokio::test] async fn rmdir_removes_only_hidden_leftovers() {
+    /* d/ avec seulement ._f et .DS_Store → rmdir Ok, d absent côté serveur ;
+       e/ avec ._f et g → rmdir NotEmpty, ._f et g toujours là */ }
+#[tokio::test] async fn disabled_option_changes_nothing() { /* même arbre, option désactivée : readdir liste les trois, create("._x") Ok */ }
+// tests/e2e_mount.rs (macOS)
+#[cfg(target_os = "macos")] #[test] fn finder_style_copy_with_hidden_metadata() {
+    /* profil avec hide_macos_metadata ; fichier local avec un xattr (`xattr -w com.example.k v f`) ;
+       `cp f <montage>/f` → code 0, contenu identique côté serveur, aucun "._f" côté serveur ;
+       `rm -r` d'un dossier du montage qui contient des ._* créés côté serveur → code 0 */ }
+```
+
+- [ ] **Step 2 : vérifier l'échec** — `cargo test -p engine --lib fs` → échec de compilation.
+- [ ] **Step 3 : implémenter.**
+  - **Porte.** Si `finder_style_copy_with_hidden_metadata` échoue parce que macOS ne tolère pas le refus de `._f` : s'arrêter et le rapporter, sans contourner. Le contrôleur tranche, par exemple entre `PermissionDenied` et `Unsupported`.
+  - Mettre à jour la spec.
+- [ ] **Step 4 : vérifier**
+  - `cargo test -p engine --lib fs` → PASS.
+  - `cargo test -p engine --test remote_fs_hidden` → PASS (Docker).
+  - Localement sur macOS : `cargo test -p amarre --test e2e_mount -- --include-ignored --test-threads=1` → PASS.
+- [ ] **Step 5 : commit** — `feat(engine): optional hiding of macOS metadata files`
+
+### Task 4 : `config.toml` : profils et réglages
 
 **Files:**
 - Create: `crates/app/src/config.rs`
@@ -234,7 +296,7 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
   - le renommer en `config.invalid-<secondes unix>.toml`, dans le même dossier ;
   - renvoyer `Recovered` avec une config par défaut.
 
-  L'UI le signale à la Task 7.
+  L'UI le signale à la Task 8.
 
 - [ ] **Step 1 : tests** (avec `tempfile`)
 
@@ -251,7 +313,7 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
 - [ ] **Step 4 : vérifier** — `cargo test -p amarre --lib config` → PASS.
 - [ ] **Step 5 : commit** — `feat(app): profiles and settings in config.toml`
 
-### Task 4 : i18n (fr, en)
+### Task 5 : i18n (fr, en)
 
 **Files:**
 - Create: `crates/app/src/i18n.rs`, `crates/app/locales/en.toml`, `crates/app/locales/fr.toml`, `crates/app/build.rs`
@@ -289,7 +351,7 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
 - [ ] **Step 4 : vérifier** — `cargo test -p amarre --lib i18n` → PASS.
 - [ ] **Step 5 : commit** — `feat(app): French and English locales`
 
-### Task 5 : coffre des secrets
+### Task 6 : coffre des secrets
 
 **Files:**
 - Create: `crates/app/src/vault.rs`
@@ -335,7 +397,7 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
 - [ ] **Step 4 : vérifier** — `cargo test -p amarre --lib vault` → PASS.
 - [ ] **Step 5 : commit** — `feat(app): OS credential vault for secrets`
 
-### Task 6 : supervisor : processus et machine d'états
+### Task 7 : supervisor : processus et machine d'états
 
 **Files:**
 - Create: `crates/app/src/supervisor.rs`, `crates/app/tests/supervisor.rs`
@@ -374,7 +436,7 @@ Le module `ui` (GPUI, tray, lancement au login) n'existe que sur macOS et Window
       pub fn start(&mut self, run: Run, profile: &Profile, vault_secret: Option<Secret>) -> std::io::Result<()>;
       /// Sans worker pour ce Key (mort entre-temps, ou tests sans processus) : « Mémoriser » est quand même
       /// enregistré et l'écriture ignorée. Sous #[cfg(test)], la dernière réponse est gardée dans
-      /// `last_reply: Option<(Key, u32, PromptAnswer, bool)>` pour les tests de l'UI (Tasks 7 et 13).
+      /// `last_reply: Option<(Key, u32, PromptAnswer, bool)>` pour les tests de l'UI (Tasks 8 et 14).
       pub fn reply(&mut self, key: Key, prompt: u32, answer: PromptAnswer, remember: bool);
       pub fn unmount(&mut self, id: Uuid, force: bool);
       pub fn status(&self, id: Uuid) -> Status;          // Unmounted par défaut
@@ -447,13 +509,13 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
   - `cargo test -p amarre --test supervisor` → PASS (Docker en local, sinon job `linux`).
 - [ ] **Step 5 : commit** — `feat(app): worker supervisor`
 
-### Task 7 : `AppState`, l'entité GPUI au-dessus du supervisor
+### Task 8 : `AppState`, l'entité GPUI au-dessus du supervisor
 
 **Files:**
 - Create: `crates/app/src/ui/mod.rs` (déclarations seulement), `crates/app/src/ui/state.rs`
 
 **Interfaces:**
-- Consumes : `Config` (Task 3), `vault` (Task 5), `Supervisor` (Task 6).
+- Consumes : `Config` (Task 4), `vault` (Task 6), `Supervisor` (Task 7).
 - Produces :
   ```rust
   /// `can_remember` : l'identité du run est celle du profil enregistré ; sinon la case « Mémoriser » est masquée.
@@ -506,9 +568,9 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
   - `delete_profile` d'un profil monté : `unmount(id, false)` et `pending_delete`. La suppression (config sauvée, `vault::forget`) a lieu au statut Unmounted.
   - `save_profile` et `add_profiles` sauvent la config tout de suite.
   - `save_profile` d'un profil existant dont l'`Identity` change : `vault::forget(id)` **avant** la sauvegarde. Le montage en cours garde ses identifiants en mémoire (worker) ; le prochain montage redemandera le secret.
-  - Un `Loaded::Recovered` au démarrage produit un `Notify`, émis par la Task 8.
+  - Un `Loaded::Recovered` au démarrage produit un `Notify`, émis par la Task 9.
 
-- [ ] **Step 1 : tests** (`#[gpui_kit::test]` avec `TestAppContext`, et le magasin mock de la Task 5). Ces tests ne lancent pas de processus : ils appellent `handle`.
+- [ ] **Step 1 : tests** (`#[gpui_kit::test]` avec `TestAppContext`, et le magasin mock de la Task 6). Ces tests ne lancent pas de processus : ils appellent `handle`.
 
 ```rust
 #[gpui_kit::test] fn prompts_are_served_in_order(cx: &mut TestAppContext) {
@@ -535,7 +597,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
 - [ ] **Step 4 : vérifier** — `cargo test -p amarre --lib ui::state` → PASS (macOS).
 - [ ] **Step 5 : commit** — `feat(app): GPUI app state over the supervisor`
 
-### Task 8 : coquille de l'app : instance unique, fenêtre, Dock, démarrage, quitter
+### Task 9 : coquille de l'app : instance unique, fenêtre, Dock, démarrage, quitter
 
 **Files:**
 - Create: `crates/app/src/instance.rs`, `crates/app/src/ui/app.rs`, `crates/app/src/ui/window.rs`, `docs/ui-checklist.md`
@@ -569,7 +631,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
     - Si la capture montre un texte illisible ou un contraste sous 4,5:1, revenir à `Opaque` et le noter dans `docs/spikes.md`.
   - Sur macOS : `cx.set_activation_policy(ActivationPolicy::Regular)` puis `cx.activate(true)` à l'ouverture. Un `on_window_closed` repasse en `Accessory` quand `cx.windows()` est vide.
   - Thème : `ThemeChoice::System` → `Theme::sync_system_appearance`, plus `observe_window_appearance`. `Light`/`Dark` → `Theme::change`.
-- **Squelette de la fenêtre** (`window.rs`) : `TitleBar::new()`, puis `h_resizable` avec la barre latérale (240 px, de 180 à 400) et le détail. Les Tasks 10 et 11 les remplissent ; d'ici là, deux panneaux vides.
+- **Squelette de la fenêtre** (`window.rs`) : `TitleBar::new()`, puis `h_resizable` avec la barre latérale (240 px, de 180 à 400) et le détail. Les Tasks 11 et 12 les remplissent ; d'ici là, deux panneaux vides.
 - **Actions** (`actions!(amarre, [...])`, liées au contexte de la fenêtre) :
   - `Filter` : ⌘F ;
   - `NewProfile` : ⌘N ;
@@ -601,7 +663,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
     - `--background` n'ouvre pas de fenêtre.
 - [ ] **Step 5 : commit** — `feat(app): app shell with single instance, window and startup sequence`
 
-### Task 9 : tray
+### Task 10 : tray
 
 **Files:**
 - Create: `crates/app/src/ui/tray.rs`
@@ -650,9 +712,9 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
     - badge visible pendant une reconnexion (couper le Wi-Fi) ;
     - « Quitter » démonte tout et retire l'icône.
 - [ ] **Step 5 : commit** — `feat(app): tray menu with per-profile state and badge`
-- [ ] **Step 6 : porte manuelle n° 1.** Le contrôleur fait dérouler à l'utilisateur la checklist des Tasks 8 et 9 sur macOS. Les échecs sont corrigés avant la Task 10.
+- [ ] **Step 6 : porte manuelle n° 1.** Le contrôleur fait dérouler à l'utilisateur la checklist des Tasks 9 et 10 sur macOS. Les échecs sont corrigés avant la Task 11.
 
-### Task 10 : barre latérale
+### Task 11 : barre latérale
 
 **Files:**
 - Create: `crates/app/src/ui/status.rs`, `crates/app/src/ui/sidebar.rs`
@@ -685,7 +747,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
   - En bas : « Nouvelle connexion » (⌘N) et un bouton d'icône Réglages (`IconName::Settings`, infobulle).
 - **Écran vide (aucun profil).**
   - « Aucune connexion ».
-  - « Importer N hôtes depuis ~/.ssh/config », si `import::candidates` (Task 14) en compte au moins un. D'ici la Task 14, le bouton est masqué.
+  - « Importer N hôtes depuis ~/.ssh/config », si `import::candidates` (Task 15) en compte au moins un. D'ici la Task 15, le bouton est masqué.
   - « Nouvelle connexion ».
 - **Sélection.** La sélection initiale est le premier profil. Elle survit au filtrage tant que le profil reste visible.
 
@@ -713,7 +775,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
     - anneau statique avec « Réduire les animations » (Réglages système → Accessibilité).
 - [ ] **Step 5 : commit** — `feat(app): sidebar with filter, state shapes and empty state`
 
-### Task 11 : détail : formulaire et validation
+### Task 12 : détail : formulaire et validation
 
 **Files:**
 - Create: `crates/app/src/form.rs`, `crates/app/src/ui/profile_form.rs`
@@ -728,7 +790,8 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
   pub enum AuthChoice { Agent, Key(String), Password }
   #[derive(Clone, Debug, PartialEq)]
   pub struct Draft { pub name: String, pub host: String, pub port: String, pub user: String,
-                     pub remote_path: String, pub mount: MountChoice, pub auth: AuthChoice, pub auto_mount: bool }
+                     pub remote_path: String, pub mount: MountChoice, pub auth: AuthChoice, pub auto_mount: bool,
+                     pub hide_macos_metadata: bool }
   #[derive(Clone, Copy, Debug, PartialEq, Eq)]
   pub enum Field { Name, Host, Port, User, RemotePath, MountPoint, KeyPath }
   pub struct Context<'a> {
@@ -765,6 +828,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
     - Windows : `RadioGroup` Lettre/Dossier, avec un `Select` des lettres libres ou un dossier.
   - Authentification : `RadioGroup` Agent/Clé/Mot de passe, et pour la clé un chemin avec « Choisir… ».
   - `Switch` « Monter au lancement ».
+  - `Switch` « Masquer les fichiers macOS (._*, .DS_Store) », avec une description : « Le Finder ne laisse plus ces fichiers sur le serveur. Les métadonnées étendues (tags, commentaires) ne sont plus copiées. »
   - Les erreurs s'affichent sous chaque champ, en `danger`, au fil de la saisie.
   - « Enregistrer » (⌘S) est désactivé tant que le brouillon égale le profil enregistré ou qu'il y a une erreur. Après l'enregistrement d'un profil monté : « Appliqué au prochain montage ».
   - « Supprimer » : `AlertDialog` de confirmation, puis `delete_profile`.
@@ -795,7 +859,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
     - suppression confirmée.
 - [ ] **Step 5 : commit** — `feat(app): profile form with inline validation`
 
-### Task 12 : détail : carte d'état, Tester, Ouvrir
+### Task 13 : détail : carte d'état, Tester, Ouvrir
 
 **Files:**
 - Create: `crates/app/src/ui/detail.rs`
@@ -809,12 +873,12 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
   ```
 - **En-tête.** Le nom, puis `user@host:path` en monospace.
 - **Carte d'état.**
-  - Forme et texte (Task 10), point de montage en monospace, durée depuis `since`.
+  - Forme et texte (Task 11), point de montage en monospace, durée depuis `since`.
   - Rafraîchissement toutes les 30 s par une tâche `cx.spawn` ; la tâche vit avec la vue.
   - Bouton principal : « Monter », ou « Démonter » (`toggle`).
   - « Ouvrir » (⌘O), actif si Mounted : `cx.open_with_system(path)`.
 - **Tester.** En bas, à côté d'« Enregistrer ».
-  - Valide le brouillon puis appelle `AppState::test(profile)`. Un brouillon d'une autre identité que le profil enregistré est testé sans le coffre (Task 7) : le secret est demandé, sans « Mémoriser ».
+  - Valide le brouillon puis appelle `AppState::test(profile)`. Un brouillon d'une autre identité que le profil enregistré est testé sans le coffre (Task 8) : le secret est demandé, sans « Mémoriser ».
   - Le résultat s'affiche en ligne sous le formulaire : `Spinner` pendant `Running`, puis « Connexion réussie » (`success`), ou l'erreur traduite (`danger`) avec ce qu'il faut faire.
 - **Erreurs d'un échec de montage.** La carte affiche le message traduit complet et un bouton « Réessayer » (= `mount`).
 
@@ -836,7 +900,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
     - Démonter.
 - [ ] **Step 5 : commit** — `feat(app): detail view with state card, test and open`
 
-### Task 13 : dialogues des prompts et confirmations
+### Task 14 : dialogues des prompts et confirmations
 
 **Files:**
 - Create: `crates/app/src/ui/prompts.rs`
@@ -868,7 +932,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
 #[gpui_kit::test] async fn prompt_opens_and_closes_dialog(cx: &mut TestAppContext) {
     /* handle(Prompt HostKey) → dialogue trouvé (id "prompt-dialog") ; handle(Exited) → dialogue fermé */ }
 #[gpui_kit::test] async fn changed_host_key_enter_rejects(cx: &mut TestAppContext) {
-    /* Prompt HostKey { previous: Some(..) } ; press "enter" → la file est vide et `last_reply` (Task 6) vaut Reject */ }
+    /* Prompt HostKey { previous: Some(..) } ; press "enter" → la file est vide et `last_reply` (Task 7) vaut Reject */ }
 #[gpui_kit::test] async fn secret_prompt_sends_remember(cx: &mut TestAppContext) {
     /* Prompt Password ; saisir "pw", cocher Mémoriser, Entrée → reply Secret("pw"), remember = true */ }
 ```
@@ -884,7 +948,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
     - dossier ouvert dans le Terminal puis Démonter → confirmation de forçage.
 - [ ] **Step 5 : commit** — `feat(app): modal dialogs for worker prompts and force unmount`
 
-### Task 14 : import de `~/.ssh/config`
+### Task 15 : import de `~/.ssh/config`
 
 **Files:**
 - Create: `crates/app/src/import.rs`, `crates/app/src/ui/import_dialog.rs`
@@ -902,7 +966,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
   /// avec le nom de l'alias, une lettre distincte par profil sous Windows.
   pub fn to_profiles(hosts: &[ImportedHost], existing: &[Profile]) -> Vec<Profile>;
   ```
-- **Dialogue.** Une `Checkbox` par candidat, toutes cochées, avec l'alias et `user@host:port` en monospace. « Importer N » appelle `add_profiles`. Il est ouvert par l'écran vide (Task 10) et par un bouton « Importer depuis ~/.ssh/config » des réglages (Task 15).
+- **Dialogue.** Une `Checkbox` par candidat, toutes cochées, avec l'alias et `user@host:port` en monospace. « Importer N » appelle `add_profiles`. Il est ouvert par l'écran vide (Task 11) et par un bouton « Importer depuis ~/.ssh/config » des réglages (Task 16).
 - `// ponytail:` les fichiers `Include` sont lus par `ssh2-config`, et leurs blocs `Match` ne sont pas neutralisés (plan 1, revue finale). C'est une copie unique, relue par l'utilisateur dans le dialogue.
 
 - [ ] **Step 1 : tests**
@@ -923,11 +987,11 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
     - un second import ne propose plus ces hôtes.
 - [ ] **Step 5 : commit** — `feat(app): import hosts from ssh config`
 
-### Task 15 : réglages, lancement au login, À propos
+### Task 16 : réglages, lancement au login, À propos
 
 **Files:**
 - Create: `crates/app/src/ui/login.rs`, `crates/app/src/ui/settings.rs`, `crates/app/src/ui/about.rs`
-- Create: `crates/app/assets/notices/<crate>.txt`, un fichier par dépendance BSD-3-Clause du binaire macOS ou Windows (au moins `nfs3_server` 0.11.1) : licence et avis de copyright copiés depuis le crate publié. La liste vient de `cargo metadata` ; la Task 17 la recoupe.
+- Create: `crates/app/assets/notices/<crate>.txt`, un fichier par dépendance BSD-3-Clause du binaire macOS ou Windows (au moins `nfs3_server` 0.11.1) : licence et avis de copyright copiés depuis le crate publié. La liste vient de `cargo metadata` ; la Task 18 la recoupe.
 
 **Interfaces:**
 - Produces :
@@ -973,13 +1037,13 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
     - À propos.
 - [ ] **Step 5 : commit** — `feat(app): settings, launch at login and about`
 
-### Task 16 : notifications
+### Task 17 : notifications
 
 **Files:**
-- Create: `crates/app/src/ui/notifications.rs`
+- Create: `crates/app/src/ui/notifications.rs`, `scripts/macos-dev-bundle.sh`
 
 **Interfaces:**
-- Consumes : `AppEvent::Notify(Notice)` (Task 7).
+- Consumes : `AppEvent::Notify(Notice)` (Task 8).
 - Produces :
   ```rust
   /// Notice → SystemNotification { tag, title, body, actions: vec![] }.
@@ -992,8 +1056,18 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
   - Le `tag` remplace la notification précédente du même profil : pas de rafale pendant un disque plein.
   - Un clic sur la notification système (`on_system_notification_response`) ouvre la fenêtre sur ce profil.
 - **Limites, à noter dans `docs/spikes.md`.**
-  - Sur macOS, GPUI ignore les notifications système hors d'un bundle `.app`. Ce cas n'est vérifiable qu'au plan 3 : jusque-là, la checklist macOS vérifie le toast dans la fenêtre.
+  - Sur macOS, GPUI ignore les notifications système hors d'un bundle `.app`. Décision de l'utilisateur : les vérifier dès ce plan, avec un bundle de développement (ci-dessous).
   - Sous Windows, `set_app_identity` enregistre un AUMID à la volée : la notification système est vérifiable dès maintenant.
+- **Bundle de développement macOS** : `scripts/macos-dev-bundle.sh [--release]`.
+  - Il lance `cargo build -p amarre` et crée `target/<profil>/Amarre.app`, avec `Contents/MacOS/amarre` (copie) et un `Contents/Info.plist` :
+    - `CFBundleIdentifier` = `io.github.greite.amarre` ;
+    - `CFBundleName` = `Amarre` ;
+    - `CFBundleExecutable` = `amarre` ;
+    - `CFBundlePackageType` = `APPL` ;
+    - `CFBundleShortVersionString` = la version du crate.
+  - Il signe le bundle ad hoc (`codesign --force --sign -`).
+  - Il n'est ni distribué ni notarié : le packaging reste au plan 3.
+  - La checklist macOS lance l'app par `open target/debug/Amarre.app` pour les notifications et pour le lancement au login. Le worker part de `current_exe()`, donc depuis le bundle.
 
 - [ ] **Step 1 : tests**
 
@@ -1007,10 +1081,11 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
 - [ ] **Step 4 : vérifier**
   - `cargo test -p amarre --lib ui::notifications` → PASS.
   - Checklist Windows : la panne « disque plein » du plan 1 (VHD de 64 MiB, `WriteFile` + `CloseHandle` sans flush) fait apparaître la notification de l'app (spec §9).
-  - Checklist macOS : toast dans la fenêtre sur la même panne.
+  - Checklist macOS, avec le bundle de développement : sur la même panne, notification système (après l'autorisation demandée la première fois) et toast dans la fenêtre ; un clic sur la notification ouvre la fenêtre sur le profil.
+- [ ] **Step 4b : bundle.** `bash scripts/macos-dev-bundle.sh` → `plutil -lint target/debug/Amarre.app/Contents/Info.plist` OK et `codesign --verify target/debug/Amarre.app` OK.
 - [ ] **Step 5 : commit** — `feat(app): in-app and system notifications for mount failures`
 
-### Task 17 : CI, checklist, nettoyage et intégration
+### Task 18 : CI, checklist, nettoyage et intégration
 
 **Files:**
 - Delete: `spikes/gpui-tray/`
@@ -1019,7 +1094,7 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
   - Ajouter `cargo test -p amarre --lib` aux jobs `macos` et `windows`.
   - Relever les `timeout-minutes` si un build GPUI les dépasse.
 - Modify: `README.md` (lancer l'app, emplacement de `config.toml` et des logs), `docs/ui-checklist.md`, `docs/spikes.md`
-- Modify: `docs/superpowers/specs/2026-12-01-amarre-design.md`, selon la décision de l'utilisateur sur AppleDouble (§1, §12)
+- Modify: `docs/superpowers/specs/2026-12-01-amarre-design.md` : §7 déjà fait (Task 7) ; §10, préciser que la liste complète des licences tierces arrive au plan 3 avec le packaging
 
 - [ ] **Step 1 : licences.** Lister les licences de l'arbre (`cargo metadata --format-version 1` filtré par `jq` sur `.packages[].license`). Aucune GPL, LGPL ou AGPL hors d'une branche `OR` permissive ; le MPL-2.0 est accepté sans modification. Consigner le résultat dans `docs/spikes.md`.
 - [ ] **Step 2 : CI.** Pousser la branche (avec l'accord de l'utilisateur), puis attendre les 4 jobs verts.
@@ -1033,13 +1108,14 @@ Les tests d'intégration lisent le canal avec un délai de 30 s : `futures::exec
 
 | Spec | Tâches |
 |---|---|
-| §1 fonctionnalités v1 : profils, auth, coffre, known_hosts dans l'UI, import, tray, auto-mount, login | 3, 5, 9, 11, 13, 14, 15 |
-| §2 protocole (événements structurés), cycle de vie (stdin fermé, orphelins) | 2, 6, 8 |
-| §5 profils TOML, secrets, clés d'hôte, agent, import | 3, 5, 11, 13, 14 |
-| §6 direction, fenêtre, états, barre des menus, clavier, comportements, accessibilité | 8 à 16 |
-| §7 supervisor | 6, 7, 8 |
-| §8 messages d'erreur traduits, journal de l'app, dossier des logs | 4, 8, 15 |
-| §9 UI : machine d'états du supervisor, validation du formulaire (`TestAppContext`) ; notification de l'E2E Windows | 6, 7, 11, 16 |
-| §10 mentions WinFsp et BSD-3-Clause dans « À propos » | 15 ; liste complète → plan 3 |
-| §11 jalon 4 | 1 à 17 |
-| §12 AppleDouble | décision de l'utilisateur à la relecture du plan, appliquée à la Task 17 |
+| §1 fonctionnalités v1 : profils, auth, coffre, known_hosts dans l'UI, import, tray, auto-mount, login ; masquage `._*` | 3, 4, 6, 10, 12, 14, 15, 16 |
+| §2 protocole (événements structurés), cycle de vie (stdin fermé, orphelins) | 2, 7, 9 |
+| §3 masquage facultatif des métadonnées macOS | 3 |
+| §5 profils TOML, secrets, clés d'hôte, agent, import | 4, 6, 12, 14, 15 |
+| §6 direction, fenêtre, états, barre des menus, clavier, comportements, accessibilité | 9 à 17 |
+| §7 supervisor | 7, 8, 9 |
+| §8 messages d'erreur traduits, journal de l'app, dossier des logs | 5, 9, 16 |
+| §9 UI : machine d'états du supervisor, validation du formulaire (`TestAppContext`) ; notification de l'E2E Windows | 7, 8, 12, 17 |
+| §10 mentions WinFsp et BSD-3-Clause dans « À propos » | 16 ; liste complète → plan 3 |
+| §11 jalon 4 | 1 à 18 |
+| §12 AppleDouble | tranché : option par profil, Task 3 |
