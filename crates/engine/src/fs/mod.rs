@@ -27,6 +27,24 @@ use crate::config::{CACHE_TTL, HANDLE_CACHE_CAP, HANDLE_IDLE, WRITE_ERROR_BACKLO
 use crate::error::{Error, ErrorKind, Result};
 use crate::ssh::{Extensions, Session, SftpChannels};
 
+// One deadline for a filesystem operation, including a queued Win32 handle lock and
+// nested calls (size-dependent mutations, path lookups, retries). A spawned read-ahead
+// task starts its own operation.
+tokio::task_local! {
+    static OPERATION: (tokio::time::Instant, bool);
+}
+
+async fn operation_scope<T>(
+    start: impl FnOnce() -> (tokio::time::Instant, bool),
+    f: impl Future<Output = T>,
+) -> T {
+    if OPERATION.try_with(|_| ()).is_ok() {
+        f.await
+    } else {
+        OPERATION.scope(start(), f).await
+    }
+}
+
 struct State {
     inodes: InodeTable,
     attrs: TtlCache<Ino, Attr>,
@@ -144,11 +162,25 @@ impl RemoteFs {
         self.state.lock().unwrap()
     }
 
+    pub(crate) fn operation_deadline(&self) -> tokio::time::Instant {
+        OPERATION
+            .try_with(|(deadline, _)| *deadline)
+            .unwrap_or_else(|_| self.session.reconnect_deadline())
+    }
+
+    pub(crate) async fn with_operation<T>(&self, f: impl Future<Output = T>) -> T {
+        operation_scope(
+            || (self.session.reconnect_deadline(), self.session.is_up()),
+            f,
+        )
+        .await
+    }
+
     /// The session's channels. A new session's make the previous one's handles go, dropped
     /// and never closed (the new server may give their ids to other files), and the read-ahead
     /// buffers with them.
     async fn channels(&self) -> Result<Arc<SftpChannels>> {
-        self.channels_until(self.session.reconnect_deadline()).await
+        self.channels_until(self.operation_deadline()).await
     }
 
     /// `channels`, waiting for a reconnection until `deadline` at most.
@@ -169,26 +201,39 @@ impl RemoteFs {
     /// generation. Not when `op` started during a reconnection, which it already waited for.
     /// The retry waits for the reconnection until `reconnect_window` after the start: one
     /// window per operation, as NFS timeouts expect (spec §3).
-    // ponytail: the retried `op`'s own waits start a window anew, only if the new session is
-    // lost too; pass the deadline down to every `channels` if that matters.
+    /// Nested operations keep the entry deadline, even across the retry's own channel waits.
     async fn run<T, F>(&self, retry: bool, op: impl Fn() -> F) -> Result<T>
     where
         F: Future<Output = Result<T>>,
     {
-        let deadline = self.session.reconnect_deadline();
-        let mut generation = self.session.generation();
-        let mut retry = retry && self.session.is_up();
-        loop {
-            let r = op().await;
-            if !matches!(r, Err(Error::SessionLost)) {
-                return r;
+        self.with_operation(async {
+            let (deadline, started_up) = OPERATION.get();
+            let mut generation = self.session.generation();
+            let mut retry = retry && started_up && self.session.is_up();
+            loop {
+                let r = op().await;
+                if !matches!(r, Err(Error::SessionLost)) {
+                    return r;
+                }
+                self.session.lost(generation);
+                if !std::mem::take(&mut retry) {
+                    return r;
+                }
+                generation = self.channels_until(deadline).await?.generation;
             }
-            self.session.lost(generation);
-            if !std::mem::take(&mut retry) {
-                return r;
-            }
-            generation = self.channels_until(deadline).await?.generation;
-        }
+        })
+        .await
+    }
+
+    async fn run_serial<T, F>(&self, retry: bool, op: impl Fn() -> F) -> Result<T>
+    where
+        F: Future<Output = Result<T>>,
+    {
+        self.with_operation(async {
+            let _serial = self.serial_io().await?;
+            self.run(retry, op).await
+        })
+        .await
     }
 
     fn remote(&self, rel: &[u8]) -> Vec<u8> {
@@ -344,6 +389,28 @@ impl RemoteFs {
         self.run(true, || self.getattr_once(ino)).await
     }
 
+    /// Size-sensitive WinFsp operations must bypass the attribute cache.
+    #[cfg(windows)]
+    pub(crate) async fn getattr_fresh(&self, ino: Ino) -> Result<Attr> {
+        self.run(true, || async {
+            let rel = self.path_of(ino)?;
+            self.load(&rel).await
+        })
+        .await
+    }
+
+    /// Actual type of a file, even when the mount follows symlinks. Do not cache this in
+    /// the followed attribute cache. WinFsp uses it to select unlink vs rmdir.
+    #[cfg(windows)]
+    pub(crate) async fn lstat_kind(&self, ino: Ino) -> Result<FileKind> {
+        self.run(true, || async {
+            let rel = self.path_of(ino)?;
+            let attr = self.lstat_remote(&self.remote(&rel)).await?;
+            Ok(Attr::from_sftp(ino, &attr).kind)
+        })
+        .await
+    }
+
     async fn getattr_once(&self, ino: Ino) -> Result<Attr> {
         if let Some(a) = self.state().attrs.get(&ino, Instant::now()) {
             return Ok(a);
@@ -353,8 +420,7 @@ impl RemoteFs {
     }
 
     pub async fn readdir(&self, ino: Ino) -> Result<Arc<Listing>> {
-        let _serial = self.serial_io().await;
-        self.run(true, || self.readdir_once(ino)).await
+        self.run_serial(true, || self.readdir_once(ino)).await
     }
 
     async fn readdir_once(&self, ino: Ino) -> Result<Arc<Listing>> {
@@ -454,8 +520,7 @@ impl RemoteFs {
     }
 
     pub async fn setattr(&self, ino: Ino, set: SetAttr) -> Result<Attr> {
-        let _serial = self.serial_io().await;
-        self.run(true, || self.setattr_once(ino, set)).await
+        self.run_serial(true, || self.setattr_once(ino, set)).await
     }
 
     async fn setattr_once(&self, ino: Ino, set: SetAttr) -> Result<Attr> {
@@ -493,8 +558,7 @@ impl RemoteFs {
         exclusive: bool,
         truncate: bool,
     ) -> Result<Attr> {
-        let _serial = self.serial_io().await;
-        self.run(false, || {
+        self.run_serial(false, || {
             self.create_once(parent, name, perm, exclusive, truncate)
         })
         .await
@@ -567,8 +631,7 @@ impl RemoteFs {
     }
 
     pub async fn mkdir(&self, parent: Ino, name: &[u8], perm: u16) -> Result<Attr> {
-        let _serial = self.serial_io().await;
-        self.run(false, || self.mkdir_once(parent, name, perm))
+        self.run_serial(false, || self.mkdir_once(parent, name, perm))
             .await
     }
 
@@ -590,8 +653,7 @@ impl RemoteFs {
     }
 
     pub async fn symlink(&self, parent: Ino, name: &[u8], target: &[u8]) -> Result<Attr> {
-        let _serial = self.serial_io().await;
-        self.run(false, || self.symlink_once(parent, name, target))
+        self.run_serial(false, || self.symlink_once(parent, name, target))
             .await
     }
 
@@ -611,8 +673,8 @@ impl RemoteFs {
     }
 
     pub async fn remove(&self, parent: Ino, name: &[u8]) -> Result<()> {
-        let _serial = self.serial_io().await;
-        self.run(false, || self.remove_once(parent, name)).await
+        self.run_serial(false, || self.remove_once(parent, name))
+            .await
     }
 
     async fn remove_once(&self, parent: Ino, name: &[u8]) -> Result<()> {
@@ -625,8 +687,8 @@ impl RemoteFs {
     }
 
     pub async fn rmdir(&self, parent: Ino, name: &[u8]) -> Result<()> {
-        let _serial = self.serial_io().await;
-        self.run(false, || self.rmdir_once(parent, name)).await
+        self.run_serial(false, || self.rmdir_once(parent, name))
+            .await
     }
 
     async fn rmdir_once(&self, parent: Ino, name: &[u8]) -> Result<()> {
@@ -667,8 +729,7 @@ impl RemoteFs {
         to_parent: Ino,
         to_name: &[u8],
     ) -> Result<()> {
-        let _serial = self.serial_io().await;
-        self.run(false, || {
+        self.run_serial(false, || {
             self.rename_once(from_parent, from_name, to_parent, to_name)
         })
         .await
@@ -740,5 +801,35 @@ impl RemoteFs {
         }
         drop(st);
         r
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+    use tokio::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn nested_operation_cannot_restart_expired_lock_budget() {
+        let lock = tokio::sync::Mutex::new(());
+        let held = lock.lock().await;
+        // A reconnect wait already consumed the original deadline. A nested op
+        // starting now must not give itself another window while the lock is busy.
+        let expired = Instant::now() - Duration::from_secs(1);
+        operation_scope(|| (expired, true), async {
+            operation_scope(|| (Instant::now() + Duration::from_secs(10), true), async {
+                let (deadline, _) = OPERATION.get();
+                // An independent watchdog keeps this test fast even if scope resets.
+                let result = tokio::time::timeout(
+                    Duration::from_millis(100),
+                    tokio::time::timeout_at(deadline, lock.lock()),
+                )
+                .await;
+                assert!(matches!(result, Ok(Err(_))));
+            })
+            .await;
+        })
+        .await;
+        drop(held);
     }
 }

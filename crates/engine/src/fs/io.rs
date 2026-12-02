@@ -231,7 +231,7 @@ impl RemoteFs {
                 }
             };
             let Some(done) = pending else { break };
-            let _ = done.await;
+            let _ = tokio::time::timeout_at(self.operation_deadline(), done).await;
             waited = true;
         }
         let mut eof = false;
@@ -295,10 +295,13 @@ impl RemoteFs {
     }
 
     async fn read_at(&self, ino: Ino, r: Range<u64>) -> Result<(Vec<Vec<u8>>, bool)> {
-        let _serial = self.serial_io().await;
-        let ch = self.channels().await?;
-        let h = self.handle(&ch, ino, OpenMode::Read).await?;
-        self.read_range(&ch, &h, r).await
+        self.with_operation(async {
+            let _serial = self.serial_io().await?;
+            let ch = self.channels().await?;
+            let h = self.handle(&ch, ino, OpenMode::Read).await?;
+            self.read_range(&ch, &h, r).await
+        })
+        .await
     }
 
     /// Reads `r` with `read_len` requests, `READ_INFLIGHT` at a time; returns the DATA
@@ -357,7 +360,23 @@ impl RemoteFs {
     /// A failure is also published on `on_write_error`, once the retry failed too: a write
     /// replayed on a new session raises no false alarm.
     pub async fn write(&self, ino: Ino, offset: u64, data: &[u8]) -> Result<Attr> {
-        let _serial = self.serial_io().await;
+        self.with_operation(async {
+            let _serial = match self.serial_io().await {
+                Ok(lock) => lock,
+                Err(e) => {
+                    // No write was issued, but a caller still needs the write-error event.
+                    if let Ok(rel) = self.path_of(ino) {
+                        let _ = self.write_errors.send((rel.to_vec(), e.kind()));
+                    }
+                    return Err(e);
+                }
+            };
+            self.write_serialized(ino, offset, data).await
+        })
+        .await
+    }
+
+    async fn write_serialized(&self, ino: Ino, offset: u64, data: &[u8]) -> Result<Attr> {
         let rel = self.path_of(ino)?;
         // Generation of the session the first chunks went to: a replayed write keeps it, the
         // cautious choice, since some may have been acknowledged there.
@@ -460,8 +479,7 @@ impl RemoteFs {
     /// never a success without a real fsync. `Io`, once, when acknowledged writes are from an
     /// older session: the server may have lost them (also published on `on_write_error`).
     pub async fn fsync(&self, ino: Ino) -> Result<()> {
-        let _serial = self.serial_io().await;
-        self.run(true, || self.fsync_once(ino)).await
+        self.run_serial(true, || self.fsync_once(ino)).await
     }
 
     async fn fsync_once(&self, ino: Ino) -> Result<()> {
@@ -573,14 +591,29 @@ impl RemoteFs {
     }
 
     async fn close_idle(&self) {
-        let _serial = self.serial_io().await;
-        self.sweep_idle().await;
+        self.with_operation(async {
+            let Ok(_serial) = self.serial_io().await else {
+                return;
+            };
+            self.sweep_idle().await;
+        })
+        .await;
     }
 
-    pub(super) async fn serial_io(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+    pub(super) async fn serial_io(&self) -> Result<Option<tokio::sync::MutexGuard<'_, ()>>> {
         match &self.restricted_io {
-            Some(lock) => Some(lock.lock().await),
-            None => None,
+            Some(lock) => tokio::time::timeout_at(self.operation_deadline(), lock.lock())
+                .await
+                .map(Some)
+                .map_err(|_| {
+                    if self.session.is_up() {
+                        // A busy lock alone is not evidence of a lost SSH transport.
+                        Error::Io("waiting for serialized SFTP operation timed out".into())
+                    } else {
+                        Error::SessionLost
+                    }
+                }),
+            None => Ok(None),
         }
     }
 

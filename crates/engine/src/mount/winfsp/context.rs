@@ -13,10 +13,9 @@ use crate::fs::inodes::Ino;
 use crate::fs::{Attr, FileKind};
 
 /// One open handle (`UM_FILE_CONTEXT_IS_USER_CONTEXT2`): boxed by `Open`/`Create`, freed by
-/// `Close`. Paths come from WinFsp on each call that needs one: the ino survives renames.
+/// `Close` or by adapter teardown. The ino survives renames, unlike a stored path.
 pub(super) struct FileContext {
     pub ino: Ino,
-    pub is_dir: bool,
     pub dir_buffer: DirBuffer,
 }
 
@@ -24,7 +23,6 @@ impl FileContext {
     pub fn new(api: &'static Api, attr: &Attr) -> FileContext {
         FileContext {
             ino: attr.ino,
-            is_dir: attr.kind == FileKind::Dir,
             dir_buffer: DirBuffer {
                 api,
                 buf: UnsafeCell::new(std::ptr::null_mut()),
@@ -67,6 +65,38 @@ pub(super) unsafe fn wide<'a>(p: PWSTR) -> &'a [u16] {
     unsafe { std::slice::from_raw_parts(p, n) }
 }
 
+/// A remote component that a Windows caller can round-trip through a Win32 path.
+pub(super) fn windows_component(s: &str) -> bool {
+    if s.is_empty()
+        || s.ends_with(['.', ' '])
+        || s.chars().any(|c| {
+            c < '\u{20}' || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
+        || s.encode_utf16().count() > NAME_MAX
+    {
+        return false;
+    }
+    // DOS device names are reserved even with an extension. Windows recognizes ¹²³
+    // as digits in COM/LPT device names as well.
+    let stem = s.split('.').next().unwrap().trim_end_matches(' ');
+    if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
+        .iter()
+        .any(|d| stem.eq_ignore_ascii_case(d))
+    {
+        return false;
+    }
+    if let Some(prefix) = stem.get(..3)
+        && (prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
+        && matches!(
+            &stem[3..],
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        )
+    {
+        return false;
+    }
+    true
+}
+
 /// `\a\b` → `a/b`, relative to the mount root (`\` → empty). `.` and `..` are resolved here,
 /// never passed to `RemoteFs`.
 pub(super) fn remote_path(name: &[u16]) -> Result<Vec<u8>, NTSTATUS> {
@@ -78,7 +108,7 @@ pub(super) fn remote_path(name: &[u16]) -> Result<Vec<u8>, NTSTATUS> {
             ".." => {
                 parts.pop();
             }
-            c if c.contains('/') => return Err(STATUS_OBJECT_NAME_INVALID),
+            c if !windows_component(c) => return Err(STATUS_OBJECT_NAME_INVALID),
             c => parts.push(c),
         }
     }

@@ -2,8 +2,9 @@
 
 mod support;
 
-use std::fs::{self, File};
-use std::os::windows::fs::symlink_file;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::os::windows::fs::{symlink_dir, symlink_file};
 use std::path::PathBuf;
 
 use engine::error::Error;
@@ -25,6 +26,10 @@ fn mounted_filesystem() {
     let tmp = tempfile::tempdir_in(std::env::home_dir().unwrap()).unwrap();
     fs::write(tmp.path().join("link-target"), b"follow me").unwrap();
     symlink_file(tmp.path().join("link-target"), tmp.path().join("link")).unwrap();
+    fs::create_dir(tmp.path().join("dir-target")).unwrap();
+    fs::write(tmp.path().join("dir-target").join("child"), b"keep me").unwrap();
+    symlink_dir(tmp.path().join("dir-target"), tmp.path().join("dir-link")).unwrap();
+    fs::write(tmp.path().join("append"), b"one").unwrap();
     let remote_path = format!("/{}", tmp.path().to_str().unwrap().replace('\\', "/"));
     let letter = first_free_drive_letter(|c| check_drive_free(c).is_err()).expect("free drive");
     let target = MountTarget::Drive(letter);
@@ -90,6 +95,30 @@ fn mounted_filesystem() {
     let root = PathBuf::from(format!("{letter}:\\"));
     assert_eq!(fs::metadata(root.join("link")).unwrap().len(), 9);
     assert_eq!(fs::read(root.join("link")).unwrap(), b"follow me");
+    assert!(fs::metadata(root.join("dir-link")).unwrap().is_dir());
+    fs::remove_dir(root.join("dir-link")).unwrap();
+    assert!(!root.join("dir-link").exists());
+    assert_eq!(
+        fs::read(root.join("dir-target").join("child")).unwrap(),
+        b"keep me"
+    );
+
+    // Cache the old size, then append outside the mount before appending through it.
+    let mut file = OpenOptions::new()
+        .append(true)
+        .open(root.join("append"))
+        .unwrap();
+    assert_eq!(file.metadata().unwrap().len(), 3);
+    OpenOptions::new()
+        .append(true)
+        .open(tmp.path().join("append"))
+        .unwrap()
+        .write_all(b"two")
+        .unwrap();
+    file.write_all(b"three").unwrap();
+    file.sync_all().unwrap();
+    drop(file);
+    assert_eq!(fs::read(root.join("append")).unwrap(), b"onetwothree");
 
     let dir = root.join("directory");
     fs::create_dir(&dir).unwrap();
@@ -121,7 +150,13 @@ fn mounted_filesystem() {
     assert_eq!(names, ["b", "c", "d"]);
     fs::remove_dir_all(&dir).unwrap();
     assert!(!dir.exists());
+    // Outstanding contexts may not receive Close when WinFsp stops its queue.
+    let file = File::open(root.join("link")).unwrap();
+    let mut listing = fs::read_dir(&root).unwrap();
+    assert!(listing.next().unwrap().is_ok());
     mount.stop();
+    drop(file);
+    drop(listing);
     check_drive_free(letter).unwrap();
     assert!(!tmp.path().join("directory").exists());
 }

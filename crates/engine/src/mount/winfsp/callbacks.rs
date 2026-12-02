@@ -15,12 +15,13 @@ use winfsp_ffi::sys::*;
 
 use super::context::{
     DirInfo, FileContext, attributes, file_info, remote_path, split, system_time, wide,
+    windows_component,
 };
 use super::{WinFspAdapter, to_ntstatus};
 use crate::config::{DEFAULT_DIR_PERM, DEFAULT_FILE_PERM, WINFSP_READ_MAX};
 use crate::error::{Error, ErrorKind};
 use crate::fs::inodes::{Ino, ROOT};
-use crate::fs::{Attr, SetAttr};
+use crate::fs::{Attr, FileKind, SetAttr};
 
 type Status = Result<(), NTSTATUS>;
 
@@ -62,8 +63,25 @@ impl WinFspAdapter {
         self.block(self.fs.getattr(ino)).map_err(nt)
     }
 
+    /// Keep size-dependent decisions atomic with respect to other app writes and resizes.
+    /// ponytail: volume-wide lock; shard by ino if profiling shows contention.
+    /// SFTP v3 has no atomic constrained write or conditional truncate, and APPEND cannot
+    /// safely be replayed after a lost acknowledgment. Other remote clients can still race.
+    fn mutate<T>(
+        &self,
+        f: impl Future<Output = crate::error::Result<T>>,
+    ) -> crate::error::Result<T> {
+        self.block(self.fs.with_operation(async {
+            let _lock =
+                tokio::time::timeout_at(self.fs.operation_deadline(), self.mutations.lock())
+                    .await
+                    .map_err(|_| Error::Io("waiting for WinFsp mutation timed out".into()))?;
+            f.await
+        }))
+    }
+
     fn setattr(&self, ino: Ino, set: SetAttr) -> Result<Attr, NTSTATUS> {
-        self.block(self.fs.setattr(ino, set)).map_err(nt)
+        self.mutate(self.fs.setattr(ino, set)).map_err(nt)
     }
 
     /// The driver does not enforce `READ_ONLY_VOLUME` (it only reports it): we do.
@@ -101,7 +119,12 @@ impl WinFspAdapter {
             add(Some(".."), &self.getattr(parent)?)?;
         }
         for e in &listing.entries {
-            add(std::str::from_utf8(&e.name).ok(), &e.attr)?;
+            add(
+                std::str::from_utf8(&e.name)
+                    .ok()
+                    .filter(|n| windows_component(n)),
+                &e.attr,
+            )?;
         }
         if omitted > 0 {
             tracing::warn!(
@@ -141,8 +164,10 @@ unsafe fn path(name: PWSTR) -> Result<Vec<u8>, NTSTATUS> {
 /// # Safety
 /// `pctx` and `info` are the callback's valid out-pointers.
 unsafe fn opened(a: &WinFspAdapter, attr: &Attr, pctx: *mut PVOID, info: *mut FSP_FSCTL_FILE_INFO) {
+    let mut contexts = a.contexts.lock().unwrap();
     let ctx = Box::into_raw(Box::new(FileContext::new(a.api, attr)));
-    // SAFETY: see above; `Close` frees the box.
+    contexts.insert(ctx as usize);
+    // SAFETY: see above; Close or adapter teardown frees the box.
     unsafe {
         *pctx = ctx.cast();
         *info = file_info(attr);
@@ -303,11 +328,13 @@ unsafe extern "C" fn cleanup(fs: *mut FSP_FILE_SYSTEM, ctx: PVOID, name: PWSTR, 
             return Ok(());
         }
         let (parent, leaf) = split(&path)?;
-        let r = match a.block(a.fs.lookup_path(parent)) {
-            Ok(p) if c.is_dir => a.block(a.fs.rmdir(p.ino, leaf)),
-            Ok(p) => a.block(a.fs.remove(p.ino, leaf)),
-            Err(e) => Err(e),
-        };
+        let r = a.block(async {
+            let parent = a.fs.lookup_path(parent).await?;
+            match a.fs.lstat_kind(c.ino).await? {
+                FileKind::Dir => a.fs.rmdir(parent.ino, leaf).await,
+                _ => a.fs.remove(parent.ino, leaf).await,
+            }
+        });
         if let Err(e) = r {
             tracing::warn!(path = %shown, "delete on cleanup failed: {e}");
         }
@@ -315,10 +342,15 @@ unsafe extern "C" fn cleanup(fs: *mut FSP_FILE_SYSTEM, ctx: PVOID, name: PWSTR, 
     });
 }
 
-unsafe extern "C" fn close(_fs: *mut FSP_FILE_SYSTEM, ctx: PVOID) {
+unsafe extern "C" fn close(fs: *mut FSP_FILE_SYSTEM, ctx: PVOID) {
     let _ = guard(|| {
-        // SAFETY: `ctx` was boxed by `opened`; `Close` is its last callback.
-        drop(unsafe { Box::from_raw(ctx.cast::<FileContext>()) });
+        // SAFETY: callback contract.
+        let a = unsafe { adapter(fs) };
+        if a.contexts.lock().unwrap().remove(&(ctx as usize)) {
+            // SAFETY: `ctx` was boxed by `opened` and removed from the ownership set;
+            // `Close` is its last callback.
+            drop(unsafe { Box::from_raw(ctx.cast::<FileContext>()) });
+        }
         Ok(())
     });
 }
@@ -368,25 +400,36 @@ unsafe extern "C" fn write(
         // SAFETY: callback contract.
         let (a, c) = unsafe { (adapter(fs), file(ctx)) };
         a.writable()?;
-        let (mut offset, mut len) = (offset, u64::from(length));
-        if write_to_end != 0 || constrained_io != 0 {
-            let size = a.block(a.fs.getattr(c.ino)).map_err(write_err)?.size;
-            if write_to_end != 0 {
-                offset = size;
-            }
-            // Constrained I/O never extends the file.
-            if constrained_io != 0 {
-                len = len.min(size.saturating_sub(offset));
-            }
-        }
-        let attr = if len == 0 {
-            a.block(a.fs.getattr(c.ino))
+        let data = if length == 0 {
+            &[]
         } else {
-            // SAFETY: `buffer` holds `length` ≥ `len` bytes.
-            let data = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), len as usize) };
-            a.block(a.fs.write(c.ino, offset, data))
-        }
-        .map_err(write_err)?;
+            // SAFETY: `buffer` holds `length` bytes until this callback returns.
+            unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), length as usize) }
+        };
+        let (attr, len) = a
+            .mutate(async {
+                let (mut offset, mut data) = (offset, data);
+                if write_to_end != 0 || constrained_io != 0 {
+                    // Not the five-second attribute cache: external changes may have changed EOF.
+                    let cur = a.fs.getattr_fresh(c.ino).await?;
+                    if write_to_end != 0 {
+                        offset = cur.size;
+                    }
+                    if constrained_io != 0 {
+                        data = &data
+                            [..(data.len() as u64).min(cur.size.saturating_sub(offset)) as usize];
+                    }
+                    if data.is_empty() {
+                        return Ok((cur, 0));
+                    }
+                }
+                if data.is_empty() {
+                    Ok((a.fs.getattr(c.ino).await?, 0))
+                } else {
+                    Ok((a.fs.write(c.ino, offset, data).await?, data.len()))
+                }
+            })
+            .map_err(write_err)?;
         // SAFETY: WinFsp's out-pointers.
         unsafe {
             *transferred = len as ULONG;
@@ -482,16 +525,19 @@ unsafe extern "C" fn set_file_size(
         };
         // An allocation size below the file size truncates it; above, nothing to do
         // (winfsp.h:550-560).
-        let attr = if set_allocation_size == 0 {
-            a.setattr(c.ino, truncate)?
-        } else {
-            let cur = a.getattr(c.ino)?;
-            if new_size < cur.size {
-                a.setattr(c.ino, truncate)?
-            } else {
-                cur
-            }
-        };
+        let attr = a
+            .mutate(async {
+                if set_allocation_size == 0 {
+                    return a.fs.setattr(c.ino, truncate).await;
+                }
+                let cur = a.fs.getattr_fresh(c.ino).await?;
+                if new_size < cur.size {
+                    a.fs.setattr(c.ino, truncate).await
+                } else {
+                    Ok(cur)
+                }
+            })
+            .map_err(nt)?;
         // SAFETY: WinFsp's out-pointer.
         unsafe { *info = file_info(&attr) };
         Ok(())
@@ -575,7 +621,9 @@ unsafe extern "C" fn set_delete(
             return Ok(());
         }
         // Only checked here: `Cleanup` deletes (`CLEANUP_DELETE`).
-        if c.is_dir && !a.block(a.fs.readdir(c.ino)).map_err(nt)?.entries.is_empty() {
+        if a.block(a.fs.lstat_kind(c.ino)).map_err(nt)? == FileKind::Dir
+            && !a.block(a.fs.readdir(c.ino)).map_err(nt)?.entries.is_empty()
+        {
             return Err(STATUS_DIRECTORY_NOT_EMPTY);
         }
         Ok(())

@@ -4,11 +4,12 @@
 mod callbacks;
 mod context;
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use windows_sys::Win32::Foundation::{
     STATUS_ACCESS_DENIED, STATUS_DIRECTORY_NOT_EMPTY, STATUS_NOT_SUPPORTED,
@@ -23,6 +24,7 @@ use crate::config::{CACHE_TTL, WINFSP_DISPATCHER_THREADS};
 use crate::error::{Error, ErrorKind, Result};
 use crate::fs::RemoteFs;
 use crate::profile::MountTarget;
+use context::FileContext;
 
 /// Sector and allocation unit size of the volume.
 const SECTOR_SIZE: u16 = 4096;
@@ -106,6 +108,11 @@ struct WinFspAdapter {
     /// At most `LABEL_MAX` units.
     label: Vec<u16>,
     read_only: bool,
+    /// Outstanding raw boxes owned by this adapter: Close may not be delivered on unmount.
+    /// Addresses are exposed pointers from Box::into_raw and reconstructed only by their owner.
+    contexts: Mutex<HashSet<usize>>,
+    /// Serializes the adapter's app writes, truncation and allocation-size decisions.
+    mutations: tokio::sync::Mutex<()>,
 }
 
 /// A mounted WinFsp volume; dropping it unmounts.
@@ -162,6 +169,8 @@ impl WinFspMount {
             rt,
             label: label.encode_utf16().take(LABEL_MAX).collect(),
             read_only,
+            contexts: Mutex::default(),
+            mutations: tokio::sync::Mutex::default(),
         }));
         let mut device = wide(OsStr::new(DISK_DEVICE_NAME));
         let mut fsp = std::ptr::null_mut();
@@ -230,6 +239,22 @@ impl Drop for WinFspMount {
     }
 }
 
+impl Drop for WinFspAdapter {
+    fn drop(&mut self) {
+        // WinFsp may discard queued Close requests on shutdown. Only the remaining boxes
+        // are ours, and no callback can hold a reference after StopDispatcher.
+        for addr in self
+            .contexts
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .drain()
+        {
+            // SAFETY: this address came from Box::into_raw and has not been removed by Close.
+            drop(unsafe { Box::from_raw(addr as *mut FileContext) });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, UNIX_EPOCH};
@@ -237,6 +262,7 @@ mod tests {
     use windows_sys::Win32::Foundation::STATUS_OBJECT_NAME_INVALID;
 
     use super::callbacks::guard;
+    use super::context::windows_component;
     use super::context::{filetime, remote_path};
     use super::*;
 
@@ -353,5 +379,32 @@ mod tests {
             filetime(UNIX_EPOCH + Duration::from_secs(1)),
             116_444_736_000_000_000 + 10_000_000
         );
+    }
+
+    #[test]
+    fn unrepresentable_names_are_omitted() {
+        for name in [
+            "a\\b",
+            "a/b",
+            "a:b",
+            "a*b",
+            "a?b",
+            "a<b",
+            "a>b",
+            "a\"b",
+            "a|b",
+            "a\u{1F}b",
+            "trailing.",
+            "trailing ",
+            "CON",
+            "nul.txt",
+            "COM1",
+            "LPT³.txt",
+        ] {
+            assert!(!windows_component(name), "{name:?}");
+        }
+        for name in ["résumé.txt", "a.b", ".hidden", "COM0", "normal space", "a²"] {
+            assert!(windows_component(name), "{name:?}");
+        }
     }
 }
