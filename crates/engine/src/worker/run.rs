@@ -349,7 +349,7 @@ pub async fn run(mode: Mode) -> i32 {
 #[cfg(any(target_os = "macos", windows))]
 mod mounted {
     use super::*;
-    use crate::config::{UNMOUNT_GRACE, UNMOUNT_RETRY};
+    use crate::config::{UNMOUNT_GRACE, UNMOUNT_RETRY, WRITE_ERROR_BACKLOG};
     use crate::{fs::RemoteFs, mount, profile::MountTarget, ssh::SessionState};
     use tokio::{sync::broadcast, task::JoinHandle, time::Instant};
 
@@ -515,15 +515,11 @@ mod mounted {
         tracing::error!(path = %String::from_utf8_lossy(&path), ?kind, "remote write failed");
     }
 
-    fn finish(
-        output: &Output,
-        writes: &mut WriteErrors,
-        end: Option<End>,
-        result: Result<()>,
-    ) -> i32 {
-        // The kernel/dispatcher can publish write errors as it flushes during unmount.
-        // Consume the tail before publishing the terminal state.
-        loop {
+    fn drain_write_errors(writes: &mut WriteErrors) {
+        // Forced teardown can fail while callbacks keep publishing. Bound the drain to
+        // the pending snapshot, with at most the retained buffer plus one lag indication.
+        let pending = writes.len().min(WRITE_ERROR_BACKLOG + 1);
+        for _ in 0..pending {
             match writes.try_recv() {
                 Ok((path, kind)) => log_write_error(path, kind),
                 Err(broadcast::error::TryRecvError::Lagged(count)) => {
@@ -534,6 +530,17 @@ mod mounted {
                 ) => break,
             }
         }
+    }
+
+    fn finish(
+        output: &Output,
+        writes: &mut WriteErrors,
+        end: Option<End>,
+        result: Result<()>,
+    ) -> i32 {
+        // The kernel/dispatcher can publish write errors as it flushes during unmount.
+        // Consume the tail before publishing the terminal state.
+        drain_write_errors(writes);
         match end {
             Some(End::Invalid) => {
                 if let Err(e) = result {
@@ -677,6 +684,34 @@ mod mounted {
             if terminal.is_some() && attempt.is_none() && retry_at.is_none() {
                 attempt = Some(volume.begin_unmount(false));
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn terminal_drain_does_not_chase_new_write_errors() {
+            struct NewWrite(broadcast::Sender<(Vec<u8>, ErrorKind)>, AtomicBool);
+            impl<S: tracing::Subscriber> Layer<S> for NewWrite {
+                fn on_event(&self, _: &tracing::Event<'_>, _: Context<'_, S>) {
+                    if !self.1.swap(true, Ordering::Relaxed) {
+                        self.0.send((b"late".to_vec(), ErrorKind::Io)).unwrap();
+                    }
+                }
+            }
+
+            let (tx, mut writes) = broadcast::channel(4);
+            tx.send((b"pending".to_vec(), ErrorKind::Io)).unwrap();
+            let subscriber =
+                tracing_subscriber::registry().with(NewWrite(tx, AtomicBool::new(false)));
+            // Deterministically publish another error while the first pending error is logged.
+            tracing::subscriber::with_default(subscriber, || drain_write_errors(&mut writes));
+            assert_eq!(
+                writes.try_recv().unwrap(),
+                (b"late".to_vec(), ErrorKind::Io)
+            );
         }
     }
 }
