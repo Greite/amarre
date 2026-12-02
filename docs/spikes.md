@@ -48,7 +48,7 @@ umount ~/Mounts/spike
 
 ## WinFsp
 
-Spike du 2026-12-01 sur le runner `windows-latest` (aucune machine Windows en local), job `spike-winfsp` de la CI. Crate `winfsp` `=0.13.2` (WinFsp 2.1), WinFsp installé par `choco install winfsp -y`. Le spike `spikes/winfsp-hello` monte sur `X:` un volume en lecture seule à un seul fichier, `hello.txt` (`hello`), via `FileSystemHost::new_async`, avec `case_sensitive_search(true)`, `file_info_timeout(T)` et `flush_and_purge_on_cleanup(true)`.
+Spike du 2026-12-01 sur le runner `windows-latest` (aucune machine Windows en local), ancien job `spike-winfsp` de la CI. Crate `winfsp` `=0.13.2` (WinFsp 2.1), WinFsp installé par `choco install winfsp -y`. Le spike `spikes/winfsp-hello` montait sur `X:` un volume en lecture seule à un seul fichier, `hello.txt` (`hello`), via `FileSystemHost::new_async`, avec `case_sensitive_search(true)`, `file_info_timeout(T)` et `flush_and_purge_on_cleanup(true)`. Le spike et son job sont retirés après validation des vrais montages E2E ([run 46783965226](https://github.com/Greite/amarre/actions/runs/46783965226)).
 
 Run de référence : https://github.com/Greite/amarre/actions/runs/46711788491 (job `spike-winfsp` vert ; mesures ci-dessous).
 
@@ -76,6 +76,26 @@ Points de friction de la crate :
 - Les types de `winfsp-sys` (`FILE_ACCESS_RIGHTS`) ne sont pas réexportés ; ce sont des alias de `u32`. Les erreurs s'écrivent `FspError::NTSTATUS(…)`, sans dépendre de la crate `windows`.
 - Dates à 0 : `dir` affiche `01/01/1601`. Sans importance pour le spike.
 - **Licence.** `winfsp` 0.13.2 et `winfsp-sys` 0.12.1 sont publiés sous `license = "GPL-3.0"` ; le README de winfsp-rs annonce la GPLv3, sans exception. WinFsp lui-même est sous GPLv3 avec exception FLOSS.
+
+## Sémantique des écritures
+
+Mesures E2E du 2026-12-02, avec OpenSSH local et une image disque jetable de 64 MiB (APFS sur macOS, NTFS sur Windows). Chaque écriture positive, même courte, est comptabilisée et hachée ; le SHA-256 du préfixe est vérifié directement côté serveur après démontage.
+
+| Run CI | Mode | Octets acceptés par l'application | Octets côté serveur | Erreur d'écriture | `fsync` / `sync_all` | `close` | Préfixe accepté identique |
+|---|---|---:|---:|---|---|---|---|
+| [46780789458](https://github.com/Greite/amarre/actions/runs/46780789458) | macOS NFS, buffered | 65 142 784 | 65 142 784 | EIO (5) | OK | OK | Non (SHA-256 différent) |
+| [46781912655](https://github.com/Greite/amarre/actions/runs/46781912655) | macOS NFS, buffered | 66 191 360 | 65 011 712 | EIO (5) | EIO (5) | OK | Non (1 179 648 octets manquants) |
+| [46782599033](https://github.com/Greite/amarre/actions/runs/46782599033) | macOS NFS, buffered | 65 273 856 | 65 273 856 | EIO (5) | OK | OK | Non (780 235 octets différents, tous à zéro ; premier à l'offset 64 224 256) |
+| [46782599033](https://github.com/Greite/amarre/actions/runs/46782599033) | macOS NFS, fichier `O_SYNC` | 64 356 352 | 64 356 352 | EIO (5) | EIO (5) | OK | **Oui** |
+| [46782599033](https://github.com/Greite/amarre/actions/runs/46782599033) | Windows WinFsp, `FileInfoTimeout=5000` | 53 608 448 | 53 608 448 | Win32 1117 (`ERROR_IO_DEVICE`) | OK | — | **Oui** |
+| [46783965226](https://github.com/Greite/amarre/actions/runs/46783965226) | macOS NFS, buffered, `fsync` par lots de 8 MiB | 66 322 432 | 65 011 712 | EIO (5) | EIO (5) | OK | Préfixe synchronisé de 58 720 256 octets **identique** ; 1 310 720 octets buffered manquants |
+| [46783965226](https://github.com/Greite/amarre/actions/runs/46783965226) | macOS NFS, fichier `O_SYNC` | 64 356 352 | 64 356 352 | EIO (5) | EIO (5) | OK | **Oui** |
+| [46783965226](https://github.com/Greite/amarre/actions/runs/46783965226) | Windows WinFsp, `FileInfoTimeout=5000` | 53 608 448 | 53 608 448 | Win32 1117 (`ERROR_IO_DEVICE`) | OK | — | **Oui** |
+
+- **macOS :** l'erreur de disque plein a été remontée à `write()` dans les essais ci-dessus, et parfois aussi à `fsync()` ; `close()` a réussi dans tous ces essais. Le client NFS de XNU peut accepter des écritures POSIX dans son cache avant que le RPC ne réussisse. Une erreur de writeback (`NWRITEERR`) est consommée par un appel ultérieur, qui peut être `write`, `fsync` ou `close` ; le `fsync` suivant peut donc réussir sans reconstituer les données perdues. Ce comportement est cohérent avec le code source Apple ([`nfs_vnops.c`](https://github.com/apple-oss-distributions/NFS/blob/main/kext/nfs_vnops.c), [`nfs_bio.c`](https://github.com/apple-oss-distributions/NFS/blob/main/kext/nfs_bio.c)). La stricte correspondance de tous les octets acquittés est observée avec `O_SYNC`, qui emprunte le chemin `IO_SYNC` / NFS `FILE_SYNC`. Le montage par défaut reste buffered ; le test vérifie la remontée de l'erreur, l'événement `Log` de niveau Error et le préfixe explicitement synchronisé avec succès avant la première erreur. Les octets seulement acceptés dans le cache sont mesurés séparément. Sur le dernier run, le test du préfixe synchronisé et celui de `O_SYNC` sont tous les deux verts.
+- **Windows :** le résultat attendu du spike en lecture seule est confirmé pour l'écriture : l'appel `WriteFile` lui-même échoue, le worker émet un `Log` de niveau Error et tous les octets déclarés écrits sont identiques côté serveur. Le `FlushFileBuffers` qui suit réussit : l'écriture refusée a déjà été signalée, le `fsync` peut rendre durables les données qui ont réellement été acquittées. On ne demande pas que la même erreur soit artificiellement répétée par le flush. Aucun lazy writer n'a masqué l'erreur dans cet essai à `FileInfoTimeout = 5000`. Le Cache Manager (`u32::MAX`) reste reporté au plan 3.
+
+Le run 46783965226 valide les deux jobs complets : 8 E2E macOS et 6 E2E Windows verts, y compris la copie de 1 GiB et le clone de 2 000 fichiers sur chacun des montages.
 
 ## GPUI + tray
 
