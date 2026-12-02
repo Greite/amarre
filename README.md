@@ -1,0 +1,80 @@
+# Amarre
+
+Mount a remote SSH/SFTP folder as a local volume on macOS and Windows, without installing `sshfs` or macFUSE.
+
+Amarre combines the client (like `sshfs`) and the connection manager (like `sshfs-win-manager`) in a single Rust application:
+
+- **macOS**: a small embedded NFSv3 server, mounted with `mount_nfs` over loopback. No kernel extension, no administrator rights.
+- **Windows**: [WinFsp](https://github.com/winfsp/winfsp), mounted on a drive letter or a folder.
+
+> **Status: pre-alpha.** The engine and the command-line mount work and are tested in CI on macOS and Windows. The graphical interface (window, menu bar, profiles, keychain) does not exist yet. No release is published.
+
+## What works today
+
+- SSH connection through the agent, a private key (with passphrase) or a password; host keys checked against `~/.ssh/known_hosts`.
+- Read and write, create, rename, delete, symbolic links.
+- Metadata caches (5 s), sequential read-ahead up to 8 MiB, several SFTP channels in parallel.
+- Automatic reconnection after a network drop or sleep, without unmounting.
+- Read-only mount when the server cannot make writes durable (no `fsync@openssh.com`).
+- Tested in CI against OpenSSH on macOS and Windows: 1 GiB copy, `git clone` of 2,000 files, full remote disk.
+
+## Requirements
+
+- macOS (arm64 or x86_64) or Windows x64.
+- Windows: [WinFsp](https://winfsp.dev/rel/) 2.1 or later.
+- An OpenSSH server with the SFTP subsystem.
+- To build: Rust (the version is pinned by `rust-toolchain.toml`).
+
+## Try it from the command line
+
+Until the interface lands, the `amarre` binary runs as a worker: it reads JSON commands (one per line) on stdin and writes events on stdout.
+
+```bash
+cargo build --release
+./target/release/amarre --mount 0b6f3a52-8f0e-4b8e-9a51-3c2d1e0f4a7b
+```
+
+Then paste the `start` command on a single line. The profile `id` must match the argument, and the mount point must be an absolute path, missing or empty (Windows: `{"kind":"drive","value":"Z"}` for a drive letter).
+
+```json
+{"type":"start","secret":null,"profile":{"id":"0b6f3a52-8f0e-4b8e-9a51-3c2d1e0f4a7b","name":"server","host":"example.org","port":22,"user":"me","remote_path":"/srv/data","mount_point":{"kind":"path","value":"/Users/me/Mounts/server"},"auth":{"kind":"agent"},"auto_mount":false}}
+```
+
+The worker answers with events:
+
+- `{"type":"state","state":{"mounted":{"path":"…","read_only":false}}}`: the volume is mounted.
+- `{"type":"prompt","id":1,"kind":{"host_key":{…}}}`: unknown host key; answer `{"type":"prompt_reply","id":1,"answer":"accept"}` or `"reject"`.
+- For a passphrase or a password: `{"type":"prompt_reply","id":1,"answer":{"secret":{"value":"…"}}}`.
+
+To unmount, send `{"type":"unmount","force":false}` or close stdin (Ctrl-D). `--test <id>` connects and checks the remote path without mounting.
+
+Secrets only travel through stdin, never on the command line.
+
+## Known limitations
+
+- **Buffered writes on macOS.** The macOS NFS client can accept a write before sending it. If the remote disk is full, the error reaches a later call, and part of the data already accepted can be missing. `O_SYNC` writes and successful `fsync`s do guarantee the content on the server. On Windows, the error reaches `WriteFile` immediately.
+- **Shared Mac.** The NFS server listens on loopback only and serves only your UID, but NFSv3 does not strongly authenticate local processes. Do not use Amarre on a Mac shared with untrusted local accounts.
+- **Permissions of new folders (macOS).** The mode requested when creating a folder is ignored: it is created as 0755 minus the remote umask. Run `chmod` afterwards if needed.
+- **Non-atomic rename** on a server without `posix-rename@openssh.com`: the target is deleted before the rename.
+- **After a reconnection**, the first `fsync` of a file that had unsynced writes fails once: the server may have restarted in between.
+- macOS writes `._*` and `.DS_Store` files to the server, as with `sshfs`.
+- No Linux, no Windows arm64, no ProxyJump or two-factor authentication yet.
+
+## Roadmap
+
+1. ~~SSH/SFTP engine, macOS and Windows mounts, write-failure tests~~
+2. Application: window, menu bar, profiles, keychain, `~/.ssh/config` import, auto-mount
+3. Performance: 20 ms latency bench, warm `git status` on 10,000 files under 2 s
+4. Distribution: signed installers, notarization, automatic updates
+
+The detailed design is in [`docs/superpowers/specs/2026-12-01-amarre-design.md`](docs/superpowers/specs/2026-12-01-amarre-design.md), the measurements in [`docs/spikes.md`](docs/spikes.md) (both in French).
+
+## Contributing
+
+See [`AGENTS.md`](AGENTS.md) for commands and conventions, and [`WATCHDOG.md`](WATCHDOG.md) for review priorities.
+
+## Licence
+
+Amarre is licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+
+On Windows, Amarre uses WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos ([github.com/winfsp/winfsp](https://github.com/winfsp/winfsp)), licensed under GPLv3 with a FLOSS exception. Amarre loads the WinFsp DLL installed on the machine at runtime.
