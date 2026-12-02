@@ -7,6 +7,7 @@ use nfs3_server::nfs3_types::nfs3::{
     Nfs3Option, createverf3, fattr3, filename3, ftype3, nfspath3, nfsstat3, nfstime3, sattr3,
     set_atime, set_mtime, specdata3, stable_how,
 };
+use nfs3_server::nfs3_types::rpc::auth_unix;
 use nfs3_server::tcp::{NFSTcp, NFSTcpListener};
 use nfs3_server::vfs::{
     DirEntryPlus, FileHandleU64, NextResult, NfsFileSystem, NfsReadFileSystem, ReadDirPlusIterator,
@@ -177,6 +178,11 @@ impl ReadDirPlusIterator<FileHandleU64> for DirIter {
 
 impl NfsReadFileSystem for NfsAdapter {
     type Handle = FileHandleU64;
+
+    // AUTH_SYS is a UID filter, not strong authentication of local peers.
+    fn authorize(&self, auth: Option<&auth_unix>) -> bool {
+        auth.is_some_and(|a| a.uid == self.uid || a.uid == 0)
+    }
 
     fn root_dir(&self) -> FileHandleU64 {
         FileHandleU64::new(ROOT)

@@ -6,6 +6,7 @@ use engine::fs::RemoteFs;
 use engine::fs::inodes::ROOT;
 use engine::nfs::{NfsAdapter, to_nfsstat};
 use nfs3_server::nfs3_types::nfs3::{fattr3, ftype3, nfsstat3};
+use nfs3_server::nfs3_types::rpc::auth_unix;
 use nfs3_server::vfs::{
     DirEntryPlus, FileHandleU64, NextResult, NfsReadFileSystem, ReadDirPlusIterator,
 };
@@ -15,6 +16,24 @@ async fn adapter(server: &TestServer) -> NfsAdapter {
     let session = open_session(server).await;
     let root = session.resolve_root("/home/test").await.unwrap();
     NfsAdapter::new(RemoteFs::new(session, root, false))
+}
+
+#[tokio::test]
+async fn authorization_requires_owner_or_root() {
+    let server = TestServer::start();
+    let a = adapter(&server).await;
+    // SAFETY: getuid cannot fail and touches no memory.
+    let uid = unsafe { libc::getuid() };
+    let mut auth = auth_unix {
+        uid,
+        ..auth_unix::default()
+    };
+    assert!(a.authorize(Some(&auth)));
+    auth.uid = 0;
+    assert!(a.authorize(Some(&auth)));
+    auth.uid = if uid == 1 { 2 } else { 1 };
+    assert!(!a.authorize(Some(&auth)));
+    assert!(!a.authorize(None));
 }
 
 async fn list(

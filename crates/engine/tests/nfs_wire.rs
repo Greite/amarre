@@ -19,6 +19,7 @@ use nfs3_server::nfs3_types::nfs3::{
     WRITE3resok, cookieverf3, createhow3, createverf3, diropargs3, filename3, nfs_fh3, nfsstat3,
     sattr3, stable_how, writeverf3,
 };
+use nfs3_server::nfs3_types::rpc::{auth_unix, opaque_auth};
 use nfs3_server::nfs3_types::xdr_codec::Opaque;
 use support::{TestServer, open_reconnecting, open_session, open_session_with};
 
@@ -44,10 +45,18 @@ async fn serve_session(session: Arc<Session>) -> Conn {
     let root = session.resolve_root("/home/test").await.unwrap();
     let adapter = NfsAdapter::new(RemoteFs::new(session, root, false));
     let (port, _task) = serve(adapter, EXPORT, GENERATION).await.unwrap();
+    // SAFETY: getuid/getgid cannot fail and touch no memory.
+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    let credential = opaque_auth::auth_unix(&auth_unix {
+        uid,
+        gid,
+        ..auth_unix::default()
+    });
     Nfs3ConnectionBuilder::new(TokioConnector, "127.0.0.1", format!("/{EXPORT}"))
         .mount_port(port)
         .nfs3_port(port)
         .connect_from_privileged_port(false)
+        .credential(credential)
         .mount()
         .await
         .unwrap()

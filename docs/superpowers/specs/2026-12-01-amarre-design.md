@@ -88,6 +88,7 @@ Le mode `--test` fait le même parcours (connexion, authentification, `stat` du 
 Règles :
 - Les secrets passent **uniquement par stdin**, jamais par argv ni par l'environnement.
 - Le worker ne lit jamais le coffre. C'est l'UI qui le lit et qui répond aux `Prompt`.
+- Le supervisor du plan 2 doit drainer stdout en continu, même pendant le démontage : l'émission des événements est bloquante. Il doit définir un événement structuré pour l'échec de démontage non terminal (point occupé), sans analyser le texte des logs.
 
 ### Cycle de vie
 
@@ -140,7 +141,8 @@ Règle : **l'adaptateur ne déclare jamais une écriture réussie avant que le s
 - **Serveur sans `fsync@openssh.com`** (extension non annoncée) : rien ne peut être rendu durable, donc **le montage se fait en lecture seule**. L'état passe en `Mounted { read_only: true }` et un `Log` d'avertissement en donne la raison. Un serveur qui annonce l'extension mais refuse la requête fait échouer l'opération concernée (`NFS3ERR_IO`, ou une erreur de `FlushFileBuffers`).
 - **Continuité entre écriture et `fsync`.** Une écriture acquittée vit dans le cache de pages du serveur. Si la session SSH a changé depuis (reconnexion), le serveur a pu redémarrer et perdre ce cache sans que rien ne le signale : un `fsync` réussirait alors sur l'ancien contenu. Règle : `RemoteFs` note, par fichier, la génération de session de la plus ancienne écriture non stabilisée. Si cette génération n'est plus la génération courante, le `fsync` suivant **échoue** (`Io`, avec un `Log` d'erreur et le chemin), puis la marque est effacée : l'erreur est rapportée une fois, comme une erreur d'écriture différée en POSIX. Ce cas couvre `COMMIT`, les `WRITE` stables et `FlushFileBuffers`. Coût : une reconnexion sans perte réelle donne aussi cette erreur pour les fichiers qui avaient des écritures en attente.
 - Une écriture en échec est aussi signalée dans l'UI (`Log` de niveau erreur, avec le chemin du fichier), parce que certains chemins de l'OS ne peuvent pas la remonter à l'application (§4, Windows).
-- `rename` utilise `posix-rename@openssh.com` (écrasement atomique) quand le serveur l'annonce. Sinon : `remove` de la cible, puis `rename`.
+- L'erreur de continuité est signalée une seule fois par fichier : le premier `fsync` ou `WRITE` stable concerné consomme la marque, même s'il précède un `COMMIT`.
+- `rename` utilise `posix-rename@openssh.com` (écrasement atomique) quand le serveur l'annonce. Sinon : `remove` de la cible, puis `rename`, repli non atomique qui peut laisser la cible absente si le second appel échoue.
 
 ### Sémantique
 
@@ -167,6 +169,7 @@ Règle : **l'adaptateur ne déclare jamais une écriture réussie avant que le s
 - Verifier d'écriture : `bind_with_generation(addr, fs, generation)`, avec `generation` = nanosecondes de `SystemTime::now()` au démarrage du worker. Dans `nfs3_server`, ce nombre sert à la fois de verifier et de préfixe des file handles : le changer à une reconnexion rendrait tous les handles `STALE`. Il reste donc constant. La perte possible de données non stabilisées pendant une reconnexion est traitée en refusant le `COMMIT` (règle de continuité, §3) et non en changeant de verifier.
 - Lecture seule (serveur sans `fsync@openssh.com`) : `capabilities()` renvoie `ReadOnly` sur le listener de `bind_with_generation` (pour garder le verifier constant), une seule garde partagée refuse chaque procédure d'écriture, `COMMIT` compris (`NFS3ERR_ROFS`), et `getattr`/READDIRPLUS retirent les bits d'écriture (`mode & !0o222`). Montage avec l'option `rdonly` en plus.
 - Le client NFS de macOS peut accepter une écriture POSIX tamponnée avant son envoi au serveur. Sur disque plein, une erreur de writeback peut être remontée à un `write()` ultérieur, à `fsync()` ou à `close()` ; un appel suivant peut réussir après consommation de cette erreur. Les tests réels du jalon 3 ont observé des plages manquantes dans le préfixe accepté par le noyau, alors que le préfixe des écritures `O_SYNC` réussies était identique côté serveur. La garantie de durabilité concerne les écritures stables et les synchronisations réussies avant une erreur, pas les écritures tamponnées simplement acceptées par le noyau. Le montage reste tamponné par défaut.
+- Limitation de `nfs3_server` 0.11.1 : `MKDIR` ne transmet pas les attributs demandés à l'adaptateur. Le dossier est créé en 0755 moins l'umask distant ; un mode privé demandé (0700) peut ne pas être honoré. Appliquer un `chmod` après création si nécessaire ; cela ne protège pas l'intervalle entre création et changement de mode. Pas de changement du mode par défaut ni de fork.
 - Le serveur écoute sur `127.0.0.1:0` : un port aléatoire par worker.
 - Montage :
   `mount_nfs -o vers=3,tcp,port=P,mountport=P,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5 localhost:/<export> <point>`, où `<export>` = les 8 premiers caractères de l'id du profil.
@@ -212,6 +215,10 @@ stateDiagram-v2
 Vérifications avant `Connecting` : lettre de lecteur déjà prise, dossier non vide (un `.DS_Store` seul, déposé par le Finder, ne compte pas) ou déjà monté. Elles échouent immédiatement avec un message explicite.
 
 ## 5. Données et sécurité
+
+### Frontière locale macOS
+
+Le serveur NFS écoute uniquement sur loopback et filtre les identités AUTH_SYS au niveau RPC. AUTH_SYS n'est pas une authentification forte : les identités sont déclarées par le client. Le nom d'export est visible dans la table des montages et n'est pas un secret. Le montage est destiné à un environnement local de confiance, pas à un Mac partagé avec des comptes locaux non fiables.
 
 ### Profils
 
