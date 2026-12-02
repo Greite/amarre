@@ -628,9 +628,30 @@ fn copy_1gib_matches_hash() {
 #[test]
 #[ignore]
 fn disk_full_reports_error_to_app() {
+    eprintln!("disk-full: default buffered mount");
+    check_disk_full(OpenOptions::new());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore]
+fn disk_full_synchronous_writes_match_server() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = OpenOptions::new();
+    options.custom_flags(libc::O_SYNC);
+    eprintln!("disk-full: O_SYNC file on default mount");
+    check_disk_full(options);
+}
+
+fn check_disk_full(mut options: OpenOptions) {
     let server = Server::new(true);
     let mut worker = Worker::mount(&server, false);
-    let mut file = File::create(worker.path.join("fill")).unwrap();
+    let mut file = options
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(worker.path.join("fill"))
+        .unwrap();
     let mut block = vec![0; 128 * 1024];
     let mut acknowledged = 0;
     let mut hash = Sha256::new();
