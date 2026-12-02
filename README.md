@@ -71,7 +71,7 @@ The detailed design is in [`docs/superpowers/specs/2026-12-01-amarre-design.md`]
 
 ## Contributing
 
-See [`AGENTS.md`](AGENTS.md) for commands and conventions, and [`WATCHDOG.md`](WATCHDOG.md) for review priorities.
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) to report a bug or propose a change, [`AGENTS.md`](AGENTS.md) for commands and conventions, and [`WATCHDOG.md`](WATCHDOG.md) for review priorities.
 
 ## Licence
 

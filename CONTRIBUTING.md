@@ -1,0 +1,76 @@
+# Contributing
+
+Thanks for your interest in Amarre. The project is pre-alpha: the engine and the command-line mount work, the graphical app is being built. Bug reports from real servers and real workloads are the most useful contribution right now.
+
+## Reporting a bug
+
+Open an [issue](https://github.com/Greite/amarre/issues) with:
+
+- OS and version (macOS version, or Windows build and WinFsp version), and the Amarre commit.
+- The SSH server: OpenSSH version and platform (`ssh -V` on the server, or the banner).
+- What you did, what you expected, what happened.
+- The worker log, from `~/Library/Application Support/amarre/logs/` (macOS) or `%APPDATA%\amarre\logs\` (Windows), and the JSON events printed on stdout.
+
+Logs and events hold host names, user names and paths: replace them before posting. Never post a password, a passphrase or a private key.
+
+For a security problem (exposure of a secret, of a mount, or of files to another local user), do not post the details in a public issue: open an issue asking for a private contact, without details.
+
+## Proposing a change
+
+Open an issue first for anything beyond a small fix, so we can agree on the approach before you write code. The design spec (`docs/superpowers/specs/2026-12-01-amarre-design.md`, in French) is the reference: a change that departs from it updates it in the same pull request.
+
+## Development setup
+
+- Rust: `rust-toolchain.toml` pins the version; `rustup` installs it on the first `cargo` call.
+- Docker: the engine integration tests run against OpenSSH in a container.
+- Windows: [WinFsp](https://winfsp.dev/rel/) to run real mounts (not needed to build).
+
+```bash
+git clone https://github.com/Greite/amarre.git
+cd amarre
+cargo build
+```
+
+[`AGENTS.md`](AGENTS.md) maps the code, lists every test command (unit, integration, real mounts, end-to-end) and the gotchas that already cost time.
+
+## Checks
+
+These must pass before a pull request is merged; the Linux CI job runs the same commands:
+
+```bash
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+CI also runs real mounts and end-to-end tests on macOS and Windows runners. Run them locally only against a disposable disk image: they fill `AMARRE_TEST_SMALL_VOLUME` on purpose (see `AGENTS.md`).
+
+## Tests
+
+- A bug fix comes with a test that fails without it.
+- Integration tests talk to a real OpenSSH server (the Docker bench in `crates/engine/tests/fixtures/sshd`), never to a mocked SFTP.
+- A test that needs the environment (local sshd, disk image) is `#[ignore]` and panics with a clear message when its variables are missing; it never skips silently.
+- A claim about writes or durability is checked by comparing bytes on the server, not by a return code.
+
+## Pull requests
+
+1. Fork, then branch off `main`: `feature/<topic>` or `fix/<topic>`.
+2. Keep the branch up to date by rebasing on `main`; no merge commits.
+3. One topic per pull request. Every commit builds on its own: `main` stays bisectable.
+4. Describe what changed and how you verified it, on which OS.
+
+Maintainers merge with a fast-forward, so the history stays linear. Review priorities are in [`WATCHDOG.md`](WATCHDOG.md): data written and reported as done must really be on the server, and secrets never leave stdin.
+
+## Commits
+
+[Conventional Commits](https://www.conventionalcommits.org/) in English: `feat(engine): …`, `fix(worker): …`, `docs: …`, `test: …`, `ci: …`. The subject says what changes, in the imperative; the body says why.
+
+No personal data in files or commit messages: no host name, private address or real user name. Examples use `example.org`.
+
+## Dependencies
+
+Only permissively licensed dependencies (MIT, Apache-2.0, BSD, ISC, Zlib and similar). GPL, LGPL and AGPL crates are refused, including through a transitive dependency. Say why a new dependency is needed and what it costs in build time.
+
+## License
+
+Amarre is licensed under either MIT or Apache-2.0, at your option. Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Amarre by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
