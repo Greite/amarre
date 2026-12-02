@@ -59,18 +59,21 @@ pub fn check_drive_free(letter: char) -> Result<()> {
     let letter = letter.to_ascii_uppercase();
     // SAFETY: no precondition.
     let drives = unsafe { GetLogicalDrives() };
-    if letter.is_ascii_uppercase() && drives & (1 << (letter as u32 - 'A' as u32)) == 0 {
+    if drives != 0
+        && letter.is_ascii_uppercase()
+        && drives & (1 << (letter as u32 - 'A' as u32)) == 0
+    {
         Ok(())
     } else {
         Err(Error::MountPointBusy(format!("{letter}:")))
     }
 }
 
-/// WinFsp mounts on a directory it creates: the parent must exist, an empty directory is
-/// removed, anything else at `target` is `MountPointBusy`.
+/// WinFsp mounts on an absolute directory it creates: the parent must exist, an empty directory
+/// is removed, anything else at `target` is `MountPointBusy`.
 pub fn prepare_dir_target(target: &Path) -> Result<()> {
     let busy = || Error::MountPointBusy(target.display().to_string());
-    if !target.parent().is_some_and(Path::is_dir) {
+    if !target.is_absolute() || !target.parent().is_some_and(Path::is_dir) {
         return Err(busy());
     }
     match std::fs::symlink_metadata(target) {
@@ -278,6 +281,14 @@ mod tests {
         assert!(file.exists());
 
         assert!(busy(&t.path().join("x").join("y")));
+
+        let relative = tempfile::tempdir_in(".").unwrap();
+        let path = Path::new(".").join(relative.path().file_name().unwrap());
+        assert!(busy(&path));
+        assert!(
+            path.is_dir(),
+            "unmountable relative target must not be removed"
+        );
     }
 
     #[test]
