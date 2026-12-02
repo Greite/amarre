@@ -65,6 +65,10 @@ fn wide(s: &OsStr) -> Vec<u16> {
 // The transmute target is the `Api` field type, inferred at each `sym!` use.
 #[allow(clippy::missing_transmute_annotations)]
 pub fn load_from(install_dir: &Path) -> Result<Api, LoadError> {
+    if !install_dir.is_absolute() {
+        // A relative path would go through the DLL search path.
+        return Err(LoadError::NotInstalled);
+    }
     let dll = wide(install_dir.join("bin").join(DLL_NAME).as_os_str());
     // SAFETY: `dll` is a NUL-terminated wide string.
     let module = unsafe { LoadLibraryW(dll.as_ptr()) };
@@ -118,8 +122,8 @@ fn install_dir() -> Option<PathBuf> {
     if rc != ERROR_SUCCESS {
         return None;
     }
-    // `size` counts the terminating NUL, which RRF_RT_REG_SZ guarantees.
-    let len = (size as usize / 2).saturating_sub(1);
+    // Up to the first NUL (RRF_RT_REG_SZ guarantees one).
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     Some(std::ffi::OsString::from_wide(&buf[..len]).into())
 }
 

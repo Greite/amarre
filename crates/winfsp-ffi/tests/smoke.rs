@@ -21,6 +21,14 @@ fn bogus_install_dir_is_dll_not_found() {
 }
 
 #[test]
+fn relative_install_dir_is_not_installed() {
+    assert_eq!(
+        load_from(Path::new("WinFsp")).unwrap_err(),
+        LoadError::NotInstalled
+    );
+}
+
+#[test]
 fn create_and_delete_without_mount() {
     let api = api().expect("WinFsp installed");
     // SAFETY: plain-old-data C structs; all-zero is their documented default.
@@ -49,6 +57,8 @@ fn create_and_delete_without_mount() {
         let st = (api.FspFileSystemCreate)(device.as_mut_ptr(), &params, &iface, &mut fs);
         assert_eq!(st, 0, "FspFileSystemCreate: {st:#x}");
         assert!(!fs.is_null());
+        assert!((*fs).Interface == &raw const iface);
+        assert_eq!((*fs).UmFileContextIsUserContext2, 1);
         let marker = 0x5eed_usize as PVOID;
         (*fs).UserContext = marker;
         assert_eq!((*fs).UserContext, marker);

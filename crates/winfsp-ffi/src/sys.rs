@@ -14,7 +14,8 @@ pub type SIZE_T = usize;
 pub type PWSTR = *mut u16;
 pub type PVOID = *mut c_void;
 
-/// Untyped slot of a C function-pointer table (`NTSTATUS (*)()`).
+/// Untyped C function pointer: a table slot Amarre never sets or calls (any signature,
+/// `NTSTATUS`- or `VOID`-returning).
 pub type RawFn = Option<unsafe extern "C" fn()>;
 
 // winfsp v2.1, fsctl.h:52
