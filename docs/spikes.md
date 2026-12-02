@@ -97,6 +97,8 @@ Mesures E2E du 2026-12-02, avec OpenSSH local et une image disque jetable de 64 
 
 Le run 46783965226 valide les deux jobs complets : 8 E2E macOS et 6 E2E Windows verts, y compris la copie de 1 GiB et le clone de 2 000 fichiers sur chacun des montages.
 
+Pour exécuter ces tests localement, `AMARRE_TEST_SSH=<user>@127.0.0.1:22` et `AMARRE_TEST_SSH_KEY=<clé privée autorisée>` doivent désigner un sshd déjà configuré de la machine locale. `AMARRE_TEST_SMALL_VOLUME` doit désigner la racine d'une image jetable de 64 MiB montée en écriture (`/Volumes/amarre-small` ou `S:\` dans la CI), jamais un disque réel. Lancer `cargo test -p amarre --test e2e_mount -- --include-ignored --test-threads=1 --nocapture`, puis détacher uniquement cette image.
+
 ## GPUI + tray
 
 Spike du 2026-12-01 : `spikes/gpui-tray`, une fenêtre GPUI (`Label` avec un compteur, `Input`, `Button` de gpui-component, barre de titre transparente, thème clair/sombre suivant l'OS) et une icône de tray avec un menu à deux entrées, « Incrémenter » (compteur + 1, rouvre la fenêtre si elle a été fermée) et « Quitter ». Fermer la fenêtre laisse l'app vivante dans le tray.

@@ -42,7 +42,7 @@ jobs:
         if: always() && env.AMARRE_TEST_SMALL_IMAGE != ''
         run: |
           # Resolve the attached device from our newly created image, not a volume name.
-          device=$(hdiutil info -plist | python3 -c 'import os, plistlib, sys; images = plistlib.load(sys.stdin.buffer)["images"]; print(next((e["dev-entry"] for i in images if i.get("image-path") == os.environ["AMARRE_TEST_SMALL_IMAGE"] for e in i["system-entities"] if "dev-entry" in e), ""))')
+          device=$(hdiutil info -plist | python3 -c 'import os, plistlib, sys; images = plistlib.loads(sys.stdin.buffer.read())["images"]; wanted = os.path.realpath(os.environ["AMARRE_TEST_SMALL_IMAGE"]); print(next((e["dev-entry"] for i in images if os.path.realpath(i.get("image-path", "")) == wanted for e in i["system-entities"] if "dev-entry" in e), ""))')
           if [ -n "$device" ]; then hdiutil detach "$device"; fi
 
   windows:

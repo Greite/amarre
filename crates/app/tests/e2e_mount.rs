@@ -784,7 +784,8 @@ fn check_disk_full(mut options: OpenOptions, strict_ack: bool) {
     }
     assert!(
         worker.errors.iter().any(|msg| is_fill_error(msg)),
-        "worker did not emit a remote write failure for fill: {:?}", worker.errors
+        "worker did not emit a remote write failure for fill: {:?}",
+        worker.errors
     );
     #[cfg(target_os = "macos")]
     assert!(
