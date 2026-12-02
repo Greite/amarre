@@ -406,6 +406,9 @@ unsafe extern "C" fn write(
             // SAFETY: `buffer` holds `length` bytes until this callback returns.
             unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), length as usize) }
         };
+        // RemoteFs::write publishes its own failures; report every preparation
+        // failure here instead (mutex timeout, fresh size or zero-length getattr).
+        let mut entered_write = false;
         let (attr, len) = a
             .mutate(async {
                 let (mut offset, mut data) = (offset, data);
@@ -426,7 +429,13 @@ unsafe extern "C" fn write(
                 if data.is_empty() {
                     Ok((a.fs.getattr(c.ino).await?, 0))
                 } else {
+                    entered_write = true;
                     Ok((a.fs.write(c.ino, offset, data).await?, data.len()))
+                }
+            })
+            .inspect_err(|e| {
+                if !entered_write {
+                    a.fs.report_write_error(c.ino, e);
                 }
             })
             .map_err(write_err)?;

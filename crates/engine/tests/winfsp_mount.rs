@@ -32,6 +32,8 @@ fn mounted_filesystem() {
     symlink_dir(tmp.path().join("dir-target"), tmp.path().join("dir-link")).unwrap();
     fs::write(tmp.path().join("append"), b"one").unwrap();
     fs::write(tmp.path().join("allocate"), b"one").unwrap();
+    fs::write(tmp.path().join("vanished-append"), b"one").unwrap();
+    fs::write(tmp.path().join("vanished-write"), b"one").unwrap();
     let remote_path = format!("/{}", tmp.path().to_str().unwrap().replace('\\', "/"));
     let letter = first_free_drive_letter(|c| check_drive_free(c).is_err()).expect("free drive");
     let target = MountTarget::Drive(letter);
@@ -93,6 +95,7 @@ fn mounted_filesystem() {
         remote.fsync(a.ino).await.unwrap();
         remote.remove(ROOT, b"concurrent").await.unwrap();
     });
+    let mut errors = remote.on_write_error();
     let mount = WinFspMount::start(remote, rt.handle().clone(), &target, "amarre").unwrap();
     let root = PathBuf::from(format!("{letter}:\\"));
     assert_eq!(fs::metadata(root.join("link")).unwrap().len(), 9);
@@ -131,6 +134,27 @@ fn mounted_filesystem() {
     file.sync_all().unwrap();
     drop(file);
     assert_eq!(fs::read(root.join("append")).unwrap(), b"onetwothree");
+
+    // WinFsp Open is metadata-only. Remove the backing file behind an open
+    // handle so both append preparation and ordinary remote writes can fail.
+    // Each failed Write must report exactly one path-bearing error.
+    for (name, append) in [("vanished-append", true), ("vanished-write", false)] {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .append(append)
+            .open(root.join(name))
+            .unwrap();
+        fs::remove_file(tmp.path().join(name)).unwrap();
+        assert!(file.write_all(b"two").is_err());
+        assert_eq!(
+            errors.try_recv().unwrap(),
+            (name.as_bytes().to_vec(), engine::error::ErrorKind::NotFound)
+        );
+        assert!(matches!(
+            errors.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+    }
 
     // Allocation-size requests shrink only if the requested allocation is below
     // fresh EOF. External growth must not be mistaken for growth of allocation.

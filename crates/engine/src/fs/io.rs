@@ -364,10 +364,7 @@ impl RemoteFs {
             let _serial = match self.serial_io().await {
                 Ok(lock) => lock,
                 Err(e) => {
-                    // No write was issued, but a caller still needs the write-error event.
-                    if let Ok(rel) = self.path_of(ino) {
-                        let _ = self.write_errors.send((rel.to_vec(), e.kind()));
-                    }
+                    self.report_write_error(ino, &e);
                     return Err(e);
                 }
             };
@@ -442,7 +439,9 @@ impl RemoteFs {
         };
         match cached {
             Some(a) => Ok(a),
-            None => self.getattr(ino).await,
+            None => self.getattr(ino).await.inspect_err(|e| {
+                let _ = self.write_errors.send((rel.to_vec(), e.kind()));
+            }),
         }
     }
 
@@ -522,6 +521,13 @@ impl RemoteFs {
     /// Failed writes: path relative to the root, and why.
     pub fn on_write_error(&self) -> broadcast::Receiver<(Vec<u8>, ErrorKind)> {
         self.write_errors.subscribe()
+    }
+
+    /// A write rejected before reaching the SFTP write path still needs its event.
+    pub(crate) fn report_write_error(&self, ino: Ino, error: &Error) {
+        if let Ok(rel) = self.path_of(ino) {
+            let _ = self.write_errors.send((rel.to_vec(), error.kind()));
+        }
     }
 
     /// Cached handle of `ino` in `mode`, else opened on the inode's data channel and cached.
