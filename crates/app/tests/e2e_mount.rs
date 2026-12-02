@@ -212,6 +212,7 @@ struct Worker {
     #[cfg(target_os = "macos")]
     home: Option<TempDir>,
     errors: Vec<String>,
+    write_failures: Vec<String>,
 }
 
 impl Worker {
@@ -296,6 +297,7 @@ impl Worker {
             #[cfg(target_os = "macos")]
             home: Some(home),
             errors: Vec::new(),
+            write_failures: Vec::new(),
         };
         worker.send(Command::Start {
             profile,
@@ -340,12 +342,13 @@ impl Worker {
             .recv_timeout(EVENT_TIMEOUT)
             .expect("worker event timed out or stdout closed");
         eprintln!("worker: {event:?}");
-        if let Event::Log {
-            level: LogLevel::Error,
-            msg,
-        } = &event
-        {
-            self.errors.push(msg.clone());
+        match &event {
+            Event::Log {
+                level: LogLevel::Error,
+                msg,
+            } => self.errors.push(msg.clone()),
+            Event::WriteFailed { path, .. } => self.write_failures.push(path.clone()),
+            _ => {}
         }
         event
     }
@@ -354,7 +357,7 @@ impl Worker {
         loop {
             match self.next() {
                 Event::State { state } => return state,
-                Event::Log { .. } => {}
+                Event::Log { .. } | Event::WriteFailed { .. } => {}
                 event => panic!("unexpected worker event: {event:?}"),
             }
         }
@@ -369,6 +372,7 @@ impl Worker {
                     msg,
                 }) => self.errors.push(msg),
                 Ok(event @ Event::Log { .. }) => eprintln!("worker: {event:?}"),
+                Ok(Event::WriteFailed { path, .. }) => self.write_failures.push(path),
                 Ok(event) => panic!("unexpected event after unmount: {event:?}"),
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(e) => panic!("worker did not exit: {e}"),
@@ -750,6 +754,7 @@ fn check_disk_full(mut options: OpenOptions, strict_ack: bool) {
                     worker.errors.push(msg);
                 }
                 Ok(Event::Log { .. }) => {}
+                Ok(Event::WriteFailed { path, .. }) => worker.write_failures.push(path),
                 Ok(event) => panic!("unexpected event after the disk-full write: {event:?}"),
                 Err(_) => break,
             }
@@ -786,6 +791,11 @@ fn check_disk_full(mut options: OpenOptions, strict_ack: bool) {
         worker.errors.iter().any(|msg| is_fill_error(msg)),
         "worker did not emit a remote write failure for fill: {:?}",
         worker.errors
+    );
+    assert!(
+        worker.write_failures.iter().any(|path| path == "fill"),
+        "worker did not emit WriteFailed for fill: {:?}",
+        worker.write_failures
     );
     #[cfg(target_os = "macos")]
     assert!(

@@ -104,6 +104,8 @@ fn init_logging(id: Uuid, output: Arc<Output>) -> Result<()> {
     let dir = dirs::data_dir()
         .ok_or_else(|| Error::Io("no data directory".into()))?
         .join("amarre/logs");
+    // tracing_appender prunes old files before creating the directory.
+    std::fs::create_dir_all(&dir).map_err(|e| Error::Io(format!("worker log: {e}")))?;
     let file = tracing_appender::rolling::Builder::new()
         .rotation(tracing_appender::rolling::Rotation::DAILY)
         .filename_prefix(id.to_string())
@@ -511,17 +513,19 @@ mod mounted {
 
     type WriteErrors = broadcast::Receiver<(Vec<u8>, ErrorKind)>;
 
-    fn log_write_error(path: Vec<u8>, kind: ErrorKind) {
-        tracing::error!(path = %String::from_utf8_lossy(&path), ?kind, "remote write failed");
+    fn log_write_error(output: &Output, path: Vec<u8>, kind: ErrorKind) {
+        let path = String::from_utf8_lossy(&path).into_owned();
+        tracing::error!(%path, ?kind, "remote write failed");
+        output.emit(Event::WriteFailed { path, error: kind });
     }
 
-    fn drain_write_errors(writes: &mut WriteErrors) {
+    fn drain_write_errors(output: &Output, writes: &mut WriteErrors) {
         // Forced teardown can fail while callbacks keep publishing. Bound the drain to
         // the pending snapshot, with at most the retained buffer plus one lag indication.
         let pending = writes.len().min(WRITE_ERROR_BACKLOG + 1);
         for _ in 0..pending {
             match writes.try_recv() {
-                Ok((path, kind)) => log_write_error(path, kind),
+                Ok((path, kind)) => log_write_error(output, path, kind),
                 Err(broadcast::error::TryRecvError::Lagged(count)) => {
                     tracing::error!(count, "remote write errors lost")
                 }
@@ -540,7 +544,7 @@ mod mounted {
     ) -> i32 {
         // The kernel/dispatcher can publish write errors as it flushes during unmount.
         // Consume the tail before publishing the terminal state.
-        drain_write_errors(writes);
+        drain_write_errors(output, writes);
         match end {
             Some(End::Invalid) => {
                 if let Err(e) = result {
@@ -652,6 +656,8 @@ mod mounted {
                             tracing::warn!(error = %e, "unmount failed");
                             if terminal.is_some() {
                                 retry_at = Some(Instant::now() + UNMOUNT_RETRY);
+                            } else {
+                                output.emit(Event::UnmountFailed { error: e.kind(), detail: e.to_string() });
                             }
                         }
                     }
@@ -676,7 +682,7 @@ mod mounted {
                     attempt = Some(volume.begin_unmount(false));
                 },
                 error = writes.recv() => match error {
-                    Ok((path, kind)) => log_write_error(path, kind),
+                    Ok((path, kind)) => log_write_error(output, path, kind),
                     Err(broadcast::error::RecvError::Lagged(count)) => tracing::error!(count, "remote write errors lost"),
                     Err(broadcast::error::RecvError::Closed) => unreachable!("RemoteFs is held by the worker"),
                 }
@@ -706,8 +712,15 @@ mod mounted {
             tx.send((b"pending".to_vec(), ErrorKind::Io)).unwrap();
             let subscriber =
                 tracing_subscriber::registry().with(NewWrite(tx, AtomicBool::new(false)));
+            // Lost output: the drain writes nothing to the test's stdout.
+            let output = Output {
+                lost: AtomicBool::new(true),
+                commands: mpsc::unbounded_channel().0,
+            };
             // Deterministically publish another error while the first pending error is logged.
-            tracing::subscriber::with_default(subscriber, || drain_write_errors(&mut writes));
+            tracing::subscriber::with_default(subscriber, || {
+                drain_write_errors(&output, &mut writes)
+            });
             assert_eq!(
                 writes.try_recv().unwrap(),
                 (b"late".to_vec(), ErrorKind::Io)

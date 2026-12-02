@@ -51,6 +51,7 @@ impl Worker {
             .env("XDG_DATA_HOME", home.path().join("data"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            .stderr(std::fs::File::create(home.path().join("stderr")).unwrap())
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -87,10 +88,14 @@ impl Worker {
         loop {
             match self.next() {
                 Event::State { state } => return state,
-                Event::Log { .. } => {}
+                Event::Log { .. } | Event::WriteFailed { .. } => {}
                 event => panic!("unexpected event: {event:?}"),
             }
         }
+    }
+
+    fn stderr(&self) -> String {
+        std::fs::read_to_string(self.home.path().join("stderr")).unwrap_or_default()
     }
 
     fn host_key(&mut self) {
@@ -145,6 +150,9 @@ impl Drop for Worker {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if std::thread::panicking() {
+            eprint!("worker stderr:\n{}", self.stderr());
+        }
     }
 }
 
@@ -182,6 +190,11 @@ fn test_mode_missing_remote_path() {
         }
     ));
     w.finish(1);
+    let stderr = w.stderr();
+    assert!(
+        !stderr.contains("Error reading the log directory"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -518,6 +531,11 @@ fn eof_forces_busy_unmount_within_grace() {
             .unwrap();
         match decode_event(&line).unwrap() {
             Event::Log { .. } => (),
+            // `umount` can fail on the open file before EOF reaches the worker.
+            Event::UnmountFailed {
+                error: ErrorKind::MountPointBusy,
+                ..
+            } => (),
             Event::State {
                 state: MountState::Unmounted,
             } => break,
@@ -565,12 +583,22 @@ fn busy_unmount_then_eof() {
     assert!(
         matches!(w.next(), Event::Log { level: LogLevel::Warn, msg } if msg.contains("mount point busy"))
     );
+    // Non-terminal: the next event is the failure itself, never a State.
+    assert!(matches!(
+        w.next(),
+        Event::UnmountFailed {
+            error: ErrorKind::MountPointBusy,
+            ..
+        }
+    ));
     let mut contents = String::new();
     file.read_to_string(&mut contents).unwrap();
     assert_eq!(contents, "hello");
+    // Keep the file open: only a forced unmount can detach the volume now.
+    w.send(Command::Unmount { force: true });
+    assert_eq!(w.state(), MountState::Unmounted);
     drop(file);
     drop(w.child.stdin.take());
-    assert_eq!(w.state(), MountState::Unmounted);
     w.finish(0);
     assert!(
         !read_mount_table()

@@ -82,13 +82,15 @@ Worker → UI :
 - `State(Connecting | Mounted { path, read_only } | Reconnecting { attempt } | Tested | Unmounted | Failed { error, detail })`
 - `Prompt { id, kind: HostKey { host, fingerprint, previous: Option<fingerprint> } | Passphrase { key_path } | Password }`
 - `Log { level, msg }`
+- `UnmountFailed { error, detail }` : échec non terminal d'un `Unmount` (point occupé) ; le volume reste monté, l'état reste `Mounted`. macOS seulement : sous Windows, l'échec du démontage est terminal.
+- `WriteFailed { path, error }` : une écriture distante est perdue ; `path` est relatif à la racine distante (UTF-8 avec pertes).
 
 Le mode `--test` fait le même parcours (connexion, authentification, `stat` du chemin distant) sans monter, puis émet `State(Tested)` ou `Failed`.
 
 Règles :
 - Les secrets passent **uniquement par stdin**, jamais par argv ni par l'environnement.
 - Le worker ne lit jamais le coffre. C'est l'UI qui le lit et qui répond aux `Prompt`.
-- Le supervisor du plan 2 doit drainer stdout en continu, même pendant le démontage : l'émission des événements est bloquante. Il doit définir un événement structuré pour l'échec de démontage non terminal (point occupé), sans analyser le texte des logs.
+- Le supervisor du plan 2 doit drainer stdout en continu, même pendant le démontage : l'émission des événements est bloquante. Il réagit aux événements structurés (`State`, `Prompt`, `UnmountFailed`, `WriteFailed`) et ignore `Log`, sans jamais analyser le texte des logs.
 
 ### Cycle de vie
 
@@ -139,8 +141,8 @@ Règle : **l'adaptateur ne déclare jamais une écriture réussie avant que le s
 - Un acquittement SFTP signifie que `sftp-server` a fait son `write(2)` : la donnée est dans le cache de pages du serveur. Elle survit à la perte du réseau, du worker ou du client, mais pas à une coupure de courant du serveur.
 - Durabilité sur disque : `fsync@openssh.com` sur le handle ouvert. Il est déclenché par un `WRITE` NFS demandé en `DATA_SYNC` ou `FILE_SYNC`, par `COMMIT` (NFS) et par `flush` (WinFsp, c'est-à-dire `FlushFileBuffers`). Son erreur est renvoyée à l'appelant ; on ne déclare jamais un niveau de stabilité plus fort que celui obtenu (RFC 1813 §3.3.7 et §3.3.21).
 - **Serveur sans `fsync@openssh.com`** (extension non annoncée) : rien ne peut être rendu durable, donc **le montage se fait en lecture seule**. L'état passe en `Mounted { read_only: true }` et un `Log` d'avertissement en donne la raison. Un serveur qui annonce l'extension mais refuse la requête fait échouer l'opération concernée (`NFS3ERR_IO`, ou une erreur de `FlushFileBuffers`).
-- **Continuité entre écriture et `fsync`.** Une écriture acquittée vit dans le cache de pages du serveur. Si la session SSH a changé depuis (reconnexion), le serveur a pu redémarrer et perdre ce cache sans que rien ne le signale : un `fsync` réussirait alors sur l'ancien contenu. Règle : `RemoteFs` note, par fichier, la génération de session de la plus ancienne écriture non stabilisée. Si cette génération n'est plus la génération courante, le `fsync` suivant **échoue** (`Io`, avec un `Log` d'erreur et le chemin), puis la marque est effacée : l'erreur est rapportée une fois, comme une erreur d'écriture différée en POSIX. Ce cas couvre `COMMIT`, les `WRITE` stables et `FlushFileBuffers`. Coût : une reconnexion sans perte réelle donne aussi cette erreur pour les fichiers qui avaient des écritures en attente.
-- Une écriture en échec est aussi signalée dans l'UI (`Log` de niveau erreur, avec le chemin du fichier), parce que certains chemins de l'OS ne peuvent pas la remonter à l'application (§4, Windows).
+- **Continuité entre écriture et `fsync`.** Une écriture acquittée vit dans le cache de pages du serveur. Si la session SSH a changé depuis (reconnexion), le serveur a pu redémarrer et perdre ce cache sans que rien ne le signale : un `fsync` réussirait alors sur l'ancien contenu. Règle : `RemoteFs` note, par fichier, la génération de session de la plus ancienne écriture non stabilisée. Si cette génération n'est plus la génération courante, le `fsync` suivant **échoue** (`Io`, signalé par un `WriteFailed` avec le chemin), puis la marque est effacée : l'erreur est rapportée une fois, comme une erreur d'écriture différée en POSIX. Ce cas couvre `COMMIT`, les `WRITE` stables et `FlushFileBuffers`. Coût : une reconnexion sans perte réelle donne aussi cette erreur pour les fichiers qui avaient des écritures en attente.
+- Une écriture en échec est aussi signalée dans l'UI (`WriteFailed`, avec le chemin du fichier), parce que certains chemins de l'OS ne peuvent pas la remonter à l'application (§4, Windows).
 - L'erreur de continuité est signalée une seule fois par fichier : le premier `fsync` ou `WRITE` stable concerné consomme la marque, même s'il précède un `COMMIT`.
 - `rename` utilise `posix-rename@openssh.com` (écrasement atomique) quand le serveur l'annonce. Sinon : `remove` de la cible, puis `rename`, repli non atomique qui peut laisser la cible absente si le second appel échoue.
 

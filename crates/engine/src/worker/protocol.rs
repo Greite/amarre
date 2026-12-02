@@ -32,9 +32,27 @@ pub enum PromptAnswer {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
-    State { state: MountState },
-    Prompt { id: u32, kind: PromptKind },
-    Log { level: LogLevel, msg: String },
+    State {
+        state: MountState,
+    },
+    Prompt {
+        id: u32,
+        kind: PromptKind,
+    },
+    Log {
+        level: LogLevel,
+        msg: String,
+    },
+    /// Non-terminal: the volume stays mounted (macOS only).
+    UnmountFailed {
+        error: ErrorKind,
+        detail: String,
+    },
+    /// A remote write was lost; `path` is relative to the remote root, lossy UTF-8.
+    WriteFailed {
+        path: String,
+        error: ErrorKind,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -154,6 +172,29 @@ mod tests {
                 state: MountState::Reconnecting { attempt: 2 }
             }
         );
+    }
+
+    #[test]
+    fn new_events_round_trip() {
+        for (event, line) in [
+            (
+                Event::UnmountFailed {
+                    error: ErrorKind::MountPointBusy,
+                    detail: "busy".into(),
+                },
+                r#"{"type":"unmount_failed","error":"mount_point_busy","detail":"busy"}"#,
+            ),
+            (
+                Event::WriteFailed {
+                    path: "dir/fill".into(),
+                    error: ErrorKind::Io,
+                },
+                r#"{"type":"write_failed","path":"dir/fill","error":"io"}"#,
+            ),
+        ] {
+            assert_eq!(encode(&event), line);
+            assert_eq!(decode_event(line).unwrap(), event);
+        }
     }
 
     #[test]
