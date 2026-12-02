@@ -478,7 +478,9 @@ impl RemoteFs {
     /// never a success without a real fsync. `Io`, once, when acknowledged writes are from an
     /// older session: the server may have lost them (also published on `on_write_error`).
     pub async fn fsync(&self, ino: Ino) -> Result<()> {
-        self.run_serial(true, || self.fsync_once(ino)).await
+        self.run_serial(true, || self.fsync_once(ino))
+            .await
+            .inspect_err(|e| self.report_write_error(ino, e))
     }
 
     async fn fsync_once(&self, ino: Ino) -> Result<()> {
@@ -494,11 +496,6 @@ impl RemoteFs {
             match st.unsynced.get(&ino) {
                 Some(u) if u.generation != ch.generation => {
                     st.unsynced.remove(&ino);
-                    let rel = st.inodes.path(ino);
-                    drop(st);
-                    if let Some(rel) = rel {
-                        let _ = self.write_errors.send((rel.to_vec(), ErrorKind::Io));
-                    }
                     return Err(Error::Io(
                         "writes not made durable before a reconnection: content not guaranteed"
                             .into(),
@@ -523,7 +520,7 @@ impl RemoteFs {
         self.write_errors.subscribe()
     }
 
-    /// A write rejected before reaching the SFTP write path still needs its event.
+    /// Report a failed write or durability operation with its resolved relative path.
     pub(crate) fn report_write_error(&self, ino: Ino, error: &Error) {
         if let Ok(rel) = self.path_of(ino) {
             let _ = self.write_errors.send((rel.to_vec(), error.kind()));

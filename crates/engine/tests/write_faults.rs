@@ -123,22 +123,40 @@ async fn sshd_killed_beyond_window_fails() {
 async fn fsync_unadvertised_is_unsupported() {
     let server = TestServer::start_with_sftp_flags("-P fsync");
     let fs = mount(&server).await;
+    let mut errors = fs.on_write_error();
     assert!(!fs.can_fsync());
     let ino = fs.create(ROOT, b"f", 0o644, false, true).await.unwrap().ino;
     fs.write(ino, 0, b"x").await.unwrap();
     let e = fs.fsync(ino).await.unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Unsupported);
+    assert_eq!(
+        errors.try_recv().unwrap(),
+        (b"f".to_vec(), ErrorKind::Unsupported)
+    );
+    assert!(matches!(
+        errors.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
 }
 
 #[tokio::test]
 async fn fsync_refused_is_io_error() {
     let server = TestServer::start();
     let fs = mount(&server).await;
+    let mut errors = fs.on_write_error();
     let ino = fs.lookup(ROOT, b"nullf").await.unwrap().ino;
     fs.write(ino, 0, b"x").await.unwrap();
     // fsync(2) on /dev/null: EINVAL, which sftp-server reports as a failure status.
     let e = fs.fsync(ino).await.unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Io);
+    assert_eq!(
+        errors.try_recv().unwrap(),
+        (b"nullf".to_vec(), ErrorKind::Io)
+    );
+    assert!(matches!(
+        errors.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
 }
 
 /// Pipelined chunks of a failed write may have landed: nothing cached may hide them.
