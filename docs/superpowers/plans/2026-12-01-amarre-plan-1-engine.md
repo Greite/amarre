@@ -1179,7 +1179,7 @@ Les tests de panne utilisent un second profil dont `remote_path` est ce volume.
     /* second profil (racine = volume de 64 MiB) ;
        macOS : montage tamponné par défaut, synchroniser explicitement un préfixe puis écrire jusqu'à erreur ; write, close ou sync_all renvoie Err, et Event::Log { level: Error } est émis. Vérifier le préfixe synchronisé côté serveur ; taille/hash des écritures POSIX tamponnées acceptées par le noyau sont des diagnostics, pas une preuve de durabilité ;
        Windows : WriteFile renvoie immédiatement Err et Event::Log { level: Error } est émis ; comparer le préfixe complet des écritures réussies côté serveur. sync_all peut réussir après cette erreur déjà remontée. */ }
-#[cfg(target_os = "macos")] #[test] fn disk_full_sync_preserves_acknowledged_prefix() {
+#[cfg(target_os = "macos")] #[test] fn disk_full_synchronous_writes_match_server() {
     /* même panne avec O_SYNC ; erreur remontée et préfixe complet des écritures réussies identique côté serveur. */ }
 #[test] fn stdin_eof_unmounts() { /* fermer stdin → Unmounted, puis sortie avec le code 0 */ }
 #[cfg(target_os = "macos")] #[tokio::test] async fn killed_worker_is_cleaned_up() {
@@ -1190,8 +1190,8 @@ Les tests de panne utilisent un second profil dont `remote_path` est ce volume.
 
 - [ ] **Step 3 : vérifier**
 
-Localement sur macOS, avec `AMARRE_TEST_SSH=$USER@127.0.0.1:22`, `AMARRE_TEST_SSH_KEY=<clé privée sans passphrase autorisée pour ce compte>` et la session à distance activée :
-`cargo test -p amarre --test e2e_mount -- --include-ignored` → PASS.
+Localement sur macOS, avec `AMARRE_TEST_SSH=$USER@127.0.0.1:22`, `AMARRE_TEST_SSH_KEY=<clé privée sans passphrase autorisée pour ce compte>`, `AMARRE_TEST_SMALL_VOLUME=/Volumes/amarre-small` (volume de test jetable de l'étape 1) et la session à distance activée :
+`cargo test -p amarre --test e2e_mount -- --include-ignored --test-threads=1 --nocapture` → PASS.
 
 - [ ] **Step 4 : brancher la CI**
 

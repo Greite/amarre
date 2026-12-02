@@ -111,21 +111,28 @@ impl Server {
         let actual = self.ssh(&format!("cat {}", self.quoted(name)));
         #[cfg(windows)]
         let actual = {
-            // Win32 OpenSSH's cached write handle excludes an independent NTFS reader.
-            // Only direct server verification may wait for idle-handle expiry; mounted I/O may not.
-            use engine::config::{HANDLE_IDLE, HANDLE_SWEEP};
-            let path = self.path(name);
-            let deadline = Instant::now() + HANDLE_IDLE + HANDLE_SWEEP * 2;
-            loop {
-                match fs::read(&path) {
-                    Err(e) if e.raw_os_error() == Some(32) && Instant::now() < deadline => {
-                        std::thread::sleep(Duration::from_millis(50));
-                    }
-                    result => break result.unwrap(),
-                }
-            }
+            let mut bytes = Vec::new();
+            self.open(name).read_to_end(&mut bytes).unwrap();
+            bytes
         };
         assert_eq!(actual, expected, "server file {name}");
+    }
+
+    #[cfg(windows)]
+    fn open(&self, name: &str) -> File {
+        // Win32 OpenSSH's cached write handle excludes an independent NTFS reader.
+        // Only direct server verification may wait for idle-handle expiry; mounted I/O may not.
+        use engine::config::{HANDLE_IDLE, HANDLE_SWEEP};
+        let path = self.path(name);
+        let deadline = Instant::now() + HANDLE_IDLE + HANDLE_SWEEP * 2;
+        loop {
+            match File::open(&path) {
+                Err(e) if e.raw_os_error() == Some(32) && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                result => return result.unwrap(),
+            }
+        }
     }
 
     fn assert_absent(&self, name: &str) {
@@ -153,7 +160,7 @@ impl Server {
         }
         #[cfg(windows)]
         {
-            fs::metadata(self.path(name)).unwrap().len()
+            self.open(name).metadata().unwrap().len()
         }
     }
 
@@ -174,7 +181,7 @@ impl Server {
         }
         #[cfg(windows)]
         {
-            let mut file = File::open(self.path(name)).unwrap();
+            let mut file = self.open(name);
             match prefix {
                 Some(n) => hash_reader(file.take(n)),
                 None => hash_reader(&mut file),
@@ -194,10 +201,7 @@ impl Server {
             assert!(ssh.wait().unwrap().success());
         }
         #[cfg(windows)]
-        diagnose_pattern(
-            File::open(self.path("fill")).unwrap().take(acknowledged),
-            block_len,
-        );
+        diagnose_pattern(self.open("fill").take(acknowledged), block_len);
     }
 }
 
@@ -733,7 +737,7 @@ fn check_disk_full(mut options: OpenOptions, strict_ack: bool) {
         // Give the worker's asynchronous write-error subscription time to deliver its
         // event before sending Unmount, which would otherwise race that subscription.
         let deadline = Instant::now() + Duration::from_secs(10);
-        while worker.errors.is_empty() {
+        while !worker.errors.iter().any(|msg| is_fill_error(msg)) {
             match worker
                 .events
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -779,8 +783,8 @@ fn check_disk_full(mut options: OpenOptions, strict_ack: bool) {
         );
     }
     assert!(
-        !worker.errors.is_empty(),
-        "worker did not emit an Error log"
+        worker.errors.iter().any(|msg| is_fill_error(msg)),
+        "worker did not emit a remote write failure for fill: {:?}", worker.errors
     );
     #[cfg(target_os = "macos")]
     assert!(
@@ -789,11 +793,13 @@ fn check_disk_full(mut options: OpenOptions, strict_ack: bool) {
     );
     #[cfg(windows)]
     assert!(
-        write_error
-            .as_ref()
-            .is_some_and(|e| e.raw_os_error().is_some()),
-        "WriteFile did not report a disk-full error"
+        write_error.as_ref().and_then(std::io::Error::raw_os_error) == Some(1117),
+        "WriteFile did not report ERROR_IO_DEVICE: {write_error:?}"
     );
+}
+
+fn is_fill_error(msg: &str) -> bool {
+    msg.contains("remote write failed") && msg.contains("path=fill")
 }
 
 #[test]

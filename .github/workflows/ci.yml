@@ -18,6 +18,7 @@ jobs:
 
   macos:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - name: Probe sshd
@@ -30,6 +31,7 @@ jobs:
         run: |
           test ! -e /Volumes/amarre-small
           hdiutil create -size 64m -fs APFS -volname amarre-small "$RUNNER_TEMP/amarre-small.dmg"
+          echo "AMARRE_TEST_SMALL_IMAGE=$RUNNER_TEMP/amarre-small.dmg" >> "$GITHUB_ENV"
           hdiutil attach -nobrowse "$RUNNER_TEMP/amarre-small.dmg"
           test -d /Volumes/amarre-small
           echo 'AMARRE_TEST_SMALL_VOLUME=/Volumes/amarre-small' >> "$GITHUB_ENV"
@@ -37,11 +39,15 @@ jobs:
       - name: End-to-end mount tests
         run: cargo test -p amarre --test e2e_mount -- --include-ignored --test-threads=1 --nocapture
       - name: Detach disposable APFS volume
-        if: always() && env.AMARRE_TEST_SMALL_VOLUME != ''
-        run: hdiutil detach "$AMARRE_TEST_SMALL_VOLUME"
+        if: always() && env.AMARRE_TEST_SMALL_IMAGE != ''
+        run: |
+          # Resolve the attached device from our newly created image, not a volume name.
+          device=$(hdiutil info -plist | python3 -c 'import os, plistlib, sys; images = plistlib.load(sys.stdin.buffer)["images"]; print(next((e["dev-entry"] for i in images if i.get("image-path") == os.environ["AMARRE_TEST_SMALL_IMAGE"] for e in i["system-entities"] if "dev-entry" in e), ""))')
+          if [ -n "$device" ]; then hdiutil detach "$device"; fi
 
   windows:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - run: choco install winfsp -y
@@ -62,6 +68,7 @@ jobs:
           if (Get-PSDrive S -ErrorAction SilentlyContinue) { throw 'S: is already in use' }
           $vhd = Join-Path $env:RUNNER_TEMP 'amarre-small.vhd'
           if (Test-Path $vhd) { throw 'Disposable VHD already exists' }
+          "AMARRE_TEST_SMALL_IMAGE=$vhd" | Add-Content -Encoding utf8 $env:GITHUB_ENV
           $script = Join-Path $env:RUNNER_TEMP 'create-small-disk.txt'
           @"
           create vdisk file="$vhd" maximum=64
@@ -77,17 +84,19 @@ jobs:
       - name: End-to-end mount tests
         run: cargo test -p amarre --test e2e_mount -- --include-ignored --test-threads=1 --nocapture
       - name: Detach disposable NTFS volume
-        if: always() && env.AMARRE_TEST_SMALL_VOLUME != ''
+        if: always() && env.AMARRE_TEST_SMALL_IMAGE != ''
         shell: pwsh
         run: |
-          $vhd = Join-Path $env:RUNNER_TEMP 'amarre-small.vhd'
+          $vhd = $env:AMARRE_TEST_SMALL_IMAGE
+          if (-not (Test-Path $vhd)) { return }
           $script = Join-Path $env:RUNNER_TEMP 'detach-small-disk.txt'
           @"
           select vdisk file="$vhd"
           detach vdisk
           "@ | Set-Content -Encoding ascii $script
           diskpart /s $script
-          if ($LASTEXITCODE -ne 0 -or (Test-Path S:\)) { throw 'Failed to detach disposable VHD' }
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to detach disposable VHD' }
+          if ($env:AMARRE_TEST_SMALL_VOLUME -and (Test-Path $env:AMARRE_TEST_SMALL_VOLUME)) { throw 'Disposable VHD drive remains mounted' }
 
   spike-gpui-windows:
     runs-on: windows-latest
