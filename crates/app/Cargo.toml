@@ -1,0 +1,16 @@
+[package]
+name = "amarre"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+engine = { path = "../engine" }
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+engine = { path = "../engine" }
+tempfile = "3"
+dirs = "7"

@@ -101,8 +101,10 @@ async fn open_channel(
     handle: &SshHandle,
     cfg: &SessionConfig,
 ) -> Result<(RawSftpSession, russh_sftp::protocol::Version)> {
-    // ponytail: russh's error text is dropped (SessionLost has no payload); log it once tracing lands (Task 21).
-    let lost = |_| Error::SessionLost;
+    let lost = |e: russh::Error| {
+        tracing::warn!(error = %e, "opening SFTP channel");
+        Error::SessionLost
+    };
     let channel = handle.channel_open_session().await.map_err(lost)?;
     channel
         .request_subsystem(true, "sftp")
@@ -184,7 +186,10 @@ impl Session {
                         self.lost(ch.generation);
                     }
                     SessionState::Reconnecting { .. } => {}
-                    SessionState::Dead(_) => return Err(Error::SessionLost),
+                    SessionState::Dead(kind) => {
+                        tracing::warn!(?kind, "session is dead");
+                        return Err(Error::SessionLost);
+                    }
                 }
                 // The sender lives as long as `self`; every way out of `Up` changes the state.
                 let _ = rx.changed().await;
@@ -192,7 +197,10 @@ impl Session {
         };
         tokio::time::timeout_at(deadline, wait)
             .await
-            .unwrap_or(Err(Error::SessionLost))
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "waiting for reconnection timed out");
+                Err(Error::SessionLost)
+            })
     }
 
     /// Without a watch receiver, for the paths taken on every operation.
@@ -226,6 +234,7 @@ impl Session {
             current
         });
         if start {
+            tracing::warn!(generation, "SSH session lost; reconnecting");
             tokio::spawn(Self::reconnect(self.me.clone()));
         }
     }
@@ -239,6 +248,7 @@ impl Session {
             let Some(s) = me.upgrade() else { return };
             let cfg = &s.cfg;
             if attempt > cfg.max_attempts {
+                tracing::warn!("reconnection attempts exhausted");
                 s.state
                     .send_replace(SessionState::Dead(ErrorKind::SessionLost));
                 return;
@@ -262,10 +272,14 @@ impl Session {
                     | Error::HostKeyUnknown { .. }
                     | Error::HostKeyChanged { .. }),
                 ) => {
+                    tracing::warn!(error = %e, "terminal reconnection failure");
                     s.state.send_replace(SessionState::Dead(e.kind()));
                     return;
                 }
-                Err(_) => attempt += 1,
+                Err(e) => {
+                    tracing::warn!(attempt, error = %e, "reconnection failed");
+                    attempt += 1;
+                }
             }
         }
     }
@@ -280,7 +294,10 @@ impl Session {
             Ok::<_, Error>((handle, channels))
         })
         .await
-        .unwrap_or(Err(Error::SessionLost))?;
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "reconnection timed out");
+            Err(Error::SessionLost)
+        })?;
         let channels = Arc::new(channels);
         *self.conn.lock().unwrap() = Conn { handle, channels };
         self.state.send_replace(SessionState::Up);
@@ -306,7 +323,16 @@ impl Session {
             .next()
             .ok_or_else(|| Error::Io("empty realpath reply".into()))?
             .filename;
-        ch.meta.stat(path.clone()).await.map_err(missing)?;
+        if !ch
+            .meta
+            .stat(path.clone())
+            .await
+            .map_err(missing)?
+            .attrs
+            .is_dir()
+        {
+            return Err(Error::RemotePathMissing(remote_path.to_owned()));
+        }
         Ok(path.into_bytes())
     }
 }

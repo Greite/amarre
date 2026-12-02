@@ -362,7 +362,10 @@ async fn agent_auth(h: &mut SshHandle, user: &str, sock: Option<&Path>) -> Resul
             Ok(r) if r.success() => return Ok(true),
             // The agent may decline one key (e.g. confirmation refused): try the next.
             Ok(_) | Err(russh::AgentAuthError::Key(_)) => {}
-            Err(russh::AgentAuthError::Send(_)) => return Err(Error::SessionLost),
+            Err(russh::AgentAuthError::Send(e)) => {
+                tracing::warn!(error = %e, "SSH agent authentication transport failed");
+                return Err(Error::SessionLost);
+            }
         }
     }
     Ok(false)

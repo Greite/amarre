@@ -42,6 +42,13 @@ pub const DEFAULT_DIR_PERM: u16 = 0o755;
 /// meanwhile.
 pub const EXCLUSIVE_CREATE_PERM: u16 = 0o600;
 
+/// Worker log retention (daily rotation).
+pub const LOG_FILES: usize = 7;
+/// Time to allow a clean unmount on EOF or terminal session loss.
+pub const UNMOUNT_GRACE: Duration = Duration::from_secs(10);
+/// Retry a busy clean unmount during the grace period.
+pub const UNMOUNT_RETRY: Duration = Duration::from_secs(1);
+
 /// `mount_nfs` options after `vers=3,tcp,port=P,mountport=P`. `locallocks` alone: the only
 /// variant where `flock`/`lockf` do not end in `ENOTSUP` (docs/spikes.md). Never `nordirplus`.
 /// `rsize`/`wsize` match `NFS_IO_MAX`.

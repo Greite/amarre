@@ -102,12 +102,14 @@ pub async fn mount(port: u16, export: &str, target: &Path, read_only: bool) -> R
 pub async fn unmount(target: &Path, force: bool) -> Result<()> {
     let out = if force {
         tokio::process::Command::new("/usr/sbin/diskutil")
+            .kill_on_drop(true)
             .args(["unmount", "force"])
             .arg(target)
             .output()
             .await
     } else {
         tokio::process::Command::new("/sbin/umount")
+            .kill_on_drop(true)
             .arg(target)
             .output()
             .await

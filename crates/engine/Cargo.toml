@@ -17,6 +17,9 @@ russh = { version = "0.65", default-features = false, features = ["ring", "rsa",
 tokio = { version = "1", features = ["full"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
 tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+dirs = "7"
 
 [target.'cfg(unix)'.dependencies]
 nfs3_server = "0.11.1"

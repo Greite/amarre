@@ -110,7 +110,8 @@ impl From<SftpError> for Error {
                 // Failure stays Io here; RemoteFs refines it to AlreadyExists/NotEmpty.
                 _ => Error::Io(format!("{}: {}", s.status_code, s.error_message)),
             },
-            SftpError::IO(_) | SftpError::Timeout | SftpError::UnexpectedBehavior(_) => {
+            e @ (SftpError::IO(_) | SftpError::Timeout | SftpError::UnexpectedBehavior(_)) => {
+                tracing::warn!(error = %e, "SFTP session lost");
                 Error::SessionLost
             }
             SftpError::Limited(m) => Error::Io(m),
