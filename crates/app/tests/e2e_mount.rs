@@ -170,12 +170,14 @@ struct Worker {
     child: Child,
     events: mpsc::Receiver<Event>,
     path: PathBuf,
+    #[cfg(target_os = "macos")]
     home: Option<TempDir>,
     errors: Vec<String>,
 }
 
 impl Worker {
     fn mount(server: &Server, ds_store: bool) -> Self {
+        #[cfg(target_os = "macos")]
         let home = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4();
         #[cfg(target_os = "macos")]
@@ -225,11 +227,15 @@ impl Worker {
             },
             auto_mount: false,
         };
-        let mut child = Process::new(env!("CARGO_BIN_EXE_amarre"))
-            .args(["--mount", &id.to_string()])
+        let mut process = Process::new(env!("CARGO_BIN_EXE_amarre"));
+        process.args(["--mount", &id.to_string()]);
+        #[cfg(target_os = "macos")]
+        process
             .env("HOME", home.path())
-            .env("USERPROFILE", home.path())
-            .env("XDG_DATA_HOME", home.path().join("data"))
+            .env("XDG_DATA_HOME", home.path().join("data"));
+        // Windows resolves known folders through the user's real profile, including AppData.
+        // Overriding USERPROFILE with an empty tempdir breaks SHGetKnownFolderPath.
+        let mut child = process
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -248,6 +254,7 @@ impl Worker {
             child,
             events,
             path,
+            #[cfg(target_os = "macos")]
             home: Some(home),
             errors: Vec::new(),
         };
@@ -391,7 +398,7 @@ impl Drop for Worker {
                 }
             }
         }
-        // Keep the temporary home alive until after worker cleanup on both platforms.
+        #[cfg(target_os = "macos")]
         drop(self.home.take());
     }
 }
