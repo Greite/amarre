@@ -682,8 +682,39 @@ impl RemoteFs {
         let ch = self.channels().await?;
         self.close_conflicts(&ch).await?;
         self.tick();
-        let r = ch.meta.remove(self.remote(&rel)).await;
-        self.removed(&rel, r.map(drop).map_err(Error::from))
+        let mut r = ch
+            .meta
+            .remove(self.remote(&rel))
+            .await
+            .map(drop)
+            .map_err(Error::from);
+        if self.restricted_io.is_some() && matches!(r, Err(Error::Io(_) | Error::PermissionDenied))
+        {
+            // Win32 OpenSSH's REMOVE calls _wunlink (DeleteFileW), which refuses directory
+            // symlinks. RMDIR calls _wrmdir (RemoveDirectoryW), which unlinks a directory
+            // symlink, not its target. Only retry this case, with fresh nonfollowing and
+            // following metadata from these same channels; never recursively delete.
+            let remote = self.remote(&rel);
+            let directory_symlink = async {
+                self.tick();
+                let actual = ch.meta.lstat(remote.clone()).await?.attrs;
+                if !actual.is_symlink() {
+                    return Ok::<_, Error>(false);
+                }
+                self.tick();
+                Ok(ch.meta.stat(remote.clone()).await?.attrs.is_dir())
+            }
+            .await;
+            match directory_symlink {
+                Ok(true) => {
+                    self.tick();
+                    r = ch.meta.rmdir(remote).await.map(drop).map_err(Error::from);
+                }
+                Err(Error::SessionLost) => r = Err(Error::SessionLost),
+                _ => {}
+            }
+        }
+        self.removed(&rel, r)
     }
 
     pub async fn rmdir(&self, parent: Ino, name: &[u8]) -> Result<()> {

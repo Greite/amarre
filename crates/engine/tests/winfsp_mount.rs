@@ -5,6 +5,7 @@ mod support;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::windows::fs::{symlink_dir, symlink_file};
+use std::os::windows::io::AsRawHandle;
 use std::path::PathBuf;
 
 use engine::error::Error;
@@ -30,6 +31,7 @@ fn mounted_filesystem() {
     fs::write(tmp.path().join("dir-target").join("child"), b"keep me").unwrap();
     symlink_dir(tmp.path().join("dir-target"), tmp.path().join("dir-link")).unwrap();
     fs::write(tmp.path().join("append"), b"one").unwrap();
+    fs::write(tmp.path().join("allocate"), b"one").unwrap();
     let remote_path = format!("/{}", tmp.path().to_str().unwrap().replace('\\', "/"));
     let letter = first_free_drive_letter(|c| check_drive_free(c).is_err()).expect("free drive");
     let target = MountTarget::Drive(letter);
@@ -99,6 +101,16 @@ fn mounted_filesystem() {
     fs::remove_dir(root.join("dir-link")).unwrap();
     assert!(!root.join("dir-link").exists());
     assert_eq!(
+        fs::symlink_metadata(tmp.path().join("dir-link"))
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::NotFound,
+    );
+    assert_eq!(
+        fs::read(tmp.path().join("dir-target").join("child")).unwrap(),
+        b"keep me"
+    );
+    assert_eq!(
         fs::read(root.join("dir-target").join("child")).unwrap(),
         b"keep me"
     );
@@ -119,6 +131,47 @@ fn mounted_filesystem() {
     file.sync_all().unwrap();
     drop(file);
     assert_eq!(fs::read(root.join("append")).unwrap(), b"onetwothree");
+
+    // Allocation-size requests shrink only if the requested allocation is below
+    // fresh EOF. External growth must not be mistaken for growth of allocation.
+    let file = OpenOptions::new()
+        .write(true)
+        .open(root.join("allocate"))
+        .unwrap();
+    assert_eq!(file.metadata().unwrap().len(), 3);
+    OpenOptions::new()
+        .write(true)
+        .open(tmp.path().join("allocate"))
+        .unwrap()
+        .set_len(12_000)
+        .unwrap();
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ALLOCATION_INFO, FileAllocationInfo, SetFileInformationByHandle,
+    };
+    let allocation = FILE_ALLOCATION_INFO {
+        AllocationSize: 8192,
+    };
+    // SAFETY: the file handle is live, allocation is the required structure, and
+    // the pointer and size are valid for the duration of this Win32 call.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileAllocationInfo,
+            (&raw const allocation).cast(),
+            size_of::<FILE_ALLOCATION_INFO>() as u32,
+        )
+    };
+    assert_ne!(
+        ok,
+        0,
+        "SetFileInformationByHandle: {}",
+        std::io::Error::last_os_error()
+    );
+    assert_eq!(
+        fs::metadata(tmp.path().join("allocate")).unwrap().len(),
+        8192
+    );
+    drop(file);
 
     let dir = root.join("directory");
     fs::create_dir(&dir).unwrap();
