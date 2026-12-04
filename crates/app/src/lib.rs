@@ -4,4 +4,6 @@ pub mod cli;
 pub mod config;
 pub mod i18n;
 pub mod supervisor;
+#[cfg(any(target_os = "macos", windows))]
+pub mod ui;
 pub mod vault;

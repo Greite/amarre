@@ -22,3 +22,12 @@ reconnecting = "Reconnecting %{attempt}/%{max}"
 unmounting = "Unmounting…"
 failed = "Failed · %{cause}"
 unmounted = "Unmounted"
+
+[notify]
+lost = "%{name} was disconnected"
+write_failed = "A write failed on %{name}"
+write_failed_body = "%{path}: %{cause}"
+unmount_refused = "%{name} could not be unmounted"
+start_failed = "%{name} could not be started"
+vault_failed = "The saved secret of %{name} could not be updated"
+save_failed = "The settings could not be saved"

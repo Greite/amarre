@@ -22,3 +22,12 @@ reconnecting = "Reconnexion %{attempt}/%{max}"
 unmounting = "Démontage…"
 failed = "Échec · %{cause}"
 unmounted = "Démonté"
+
+[notify]
+lost = "%{name} a été déconnecté"
+write_failed = "Une écriture a échoué sur %{name}"
+write_failed_body = "%{path} : %{cause}"
+unmount_refused = "Impossible de démonter %{name}"
+start_failed = "Impossible de lancer %{name}"
+vault_failed = "Impossible de mettre à jour le secret enregistré de %{name}"
+save_failed = "Impossible d'enregistrer les réglages"
