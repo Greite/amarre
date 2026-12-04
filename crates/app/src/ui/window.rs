@@ -83,6 +83,8 @@ pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
 
 struct MainWindow {
     state: Entity<AppState>,
+    /// Window shortcuts dispatch from the focused element: without focus, only the Root's.
+    focus: FocusHandle,
     _appearance: Subscription,
 }
 
@@ -105,8 +107,11 @@ impl MainWindow {
                 window.push_notification(notification(notice), cx)
             });
         }
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         Self {
             state,
+            focus,
             _appearance: appearance,
         }
     }
@@ -126,6 +131,7 @@ impl Render for MainWindow {
         let theme = cx.theme();
         v_flex()
             .key_context(CONTEXT)
+            .track_focus(&self.focus)
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .size_full()
             .text_color(theme.foreground)
@@ -140,5 +146,35 @@ impl Render for MainWindow {
                     )
                     .child(resizable_panel().child(div().size_full().bg(theme.background))),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{AppContext, TestAppContext};
+
+    use super::{bind_keys, open_main_window, shortcut};
+    use crate::config::Config;
+    use crate::ui::state::AppState;
+
+    #[gpui_kit::test]
+    fn close_shortcut_closes_window(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let state = cx.new(|cx| {
+            AppState::new(
+                Config::default(),
+                dir.path().join("config.toml"),
+                "/nonexistent/amarre".into(),
+                cx,
+            )
+        });
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+            open_main_window(&state, cx);
+        });
+        let window = cx.update(|cx| cx.windows()[0]);
+        cx.simulate_keystrokes(window, &shortcut("w"));
+        assert!(cx.update(|cx| cx.windows().is_empty()));
     }
 }
