@@ -11,9 +11,10 @@ fn main() {
             // supervisor still holds the pipe open; run has already released the mounted volume.
             std::process::exit(rt.block_on(run(mode)));
         }
-        // App is wired to the UI in a later task.
-        Cli::App { .. } | Cli::Invalid => {
-            eprintln!("Usage: amarre --mount <profile-id> | --test <profile-id>");
+        #[cfg(any(target_os = "macos", windows))]
+        Cli::App { background } => amarre::ui::run(background),
+        _ => {
+            eprintln!("Usage: amarre [--background] | --mount <profile-id> | --test <profile-id>");
             std::process::exit(2);
         }
     }

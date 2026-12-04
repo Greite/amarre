@@ -1,0 +1,199 @@
+//! Startup sequence, app menus and quit.
+
+use std::cell::OnceCell;
+use std::path::Path;
+use std::rc::Rc;
+
+use engine::config::LOG_FILES;
+#[cfg(target_os = "macos")]
+use engine::profile::MountTarget;
+use gpui_kit::*;
+use rust_i18n::t;
+use tracing_subscriber::Layer;
+use tracing_subscriber::filter::filter_fn;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+use crate::config::{self, Loaded};
+use crate::ui::state::{AppEvent, AppState, Notice};
+use crate::ui::window::{self, Quit, open_main_window};
+use crate::{i18n, instance, vault};
+
+pub const APP_ID: &str = "io.github.greite.amarre";
+pub const APP_NAME: &str = "Amarre";
+
+/// macOS menus, translated. Called again when the language changes (Task 10).
+pub fn set_app_menus(cx: &mut App) {
+    cx.set_menus([Menu::new(APP_NAME).items([MenuItem::action(t!("menu.quit"), Quit)])]);
+}
+
+pub fn run(background: bool) -> ! {
+    // 1. Single instance, before anything that could touch the first instance's mounts.
+    let Some(data_dir) = dirs::data_dir().map(|d| d.join("amarre")) else {
+        fail("no data directory");
+    };
+    let _lock = match instance::acquire(&data_dir) {
+        Ok(Some(lock)) => lock,
+        // ponytail: the second instance does not wake the first; on macOS, `on_reopen` covers a
+        // relaunch from the Finder.
+        Ok(None) => std::process::exit(0),
+        Err(e) => fail(&format!("cannot lock {}: {e}", data_dir.display())),
+    };
+
+    // 2. App log.
+    if let Err(e) = init_logging(&data_dir.join("logs")) {
+        eprintln!("amarre: app log disabled: {e}");
+    }
+
+    // 3. Config, language, vault.
+    let Some(config_path) = config::default_path() else {
+        fail("no config directory");
+    };
+    let (config, backup) = match config::load(&config_path) {
+        Ok(Loaded::Fresh(c) | Loaded::Existing(c)) => (c, None),
+        Ok(Loaded::Recovered { config, backup }) => (config, Some(backup)),
+        Err(e) => fail(&format!("cannot read {}: {e}", config_path.display())),
+    };
+    i18n::apply(config.settings.language);
+    vault::init();
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => fail(&format!("cannot locate the executable: {e}")),
+    };
+
+    // 4. GPUI.
+    let shared: Rc<OnceCell<Entity<AppState>>> = Rc::default();
+    let app = gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .with_quit_mode(QuitMode::Explicit);
+    let reopen = shared.clone();
+    app.on_reopen(move |cx| {
+        if let Some(state) = reopen.get() {
+            open_main_window(state, cx);
+        }
+    });
+    app.run(move |cx| {
+        gpui_kit::init(cx);
+        cx.set_app_identity(APP_ID, APP_NAME);
+        let state = cx.new(|cx| AppState::new(config, config_path, exe, cx));
+        if let Some(backup) = backup {
+            state.update(cx, |s, _| {
+                s.startup_notice = Some(Notice {
+                    tag: "config".into(),
+                    title: t!("notify.config_recovered").into_owned(),
+                    body: t!(
+                        "notify.config_recovered_body",
+                        path = backup.display().to_string()
+                    )
+                    .into_owned(),
+                    error: true,
+                })
+            });
+        }
+        cx.subscribe(&state, |state, event, cx| match event {
+            AppEvent::ShowWindow => open_main_window(&state, cx),
+            AppEvent::Quit => cx.quit(),
+            AppEvent::Notify(_) => {}
+        })
+        .detach();
+        // Tray (Task 10) and notifications (Task 17) install here, before any emission.
+
+        let quit = state.clone();
+        cx.on_action(move |_: &Quit, cx| quit.update(cx, |s, cx| s.quit(cx)));
+        window::bind_keys(cx);
+        set_app_menus(cx);
+        #[cfg(target_os = "macos")]
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.set_activation_policy(ActivationPolicy::Accessory);
+            }
+        })
+        .detach();
+        let _ = shared.set(state.clone());
+
+        // 5. Orphans left by a crash are cleaned up before any auto mount.
+        #[cfg(target_os = "macos")]
+        {
+            let paths: Vec<_> = state
+                .read(cx)
+                .config
+                .profiles
+                .iter()
+                .filter_map(|p| match &p.mount_point {
+                    MountTarget::Path(path) => Some(path.clone()),
+                    _ => None,
+                })
+                .collect();
+            let cleanup = cx.background_spawn(async move {
+                for path in &paths {
+                    crate::ui::state::cleanup_orphan(path);
+                }
+            });
+            let state = state.clone();
+            cx.spawn(async move |cx| {
+                cleanup.await;
+                cx.update(|cx| auto_mount(&state, cx));
+            })
+            .detach();
+        }
+        #[cfg(not(target_os = "macos"))]
+        auto_mount(&state, cx);
+
+        // 6. Window.
+        if background {
+            #[cfg(target_os = "macos")]
+            cx.set_activation_policy(ActivationPolicy::Accessory);
+        } else {
+            open_main_window(&state, cx);
+        }
+    });
+    std::process::exit(0)
+}
+
+fn auto_mount(state: &Entity<AppState>, cx: &mut App) {
+    state.update(cx, |s, cx| {
+        let ids: Vec<_> = s
+            .config
+            .profiles
+            .iter()
+            .filter(|p| p.auto_mount)
+            .map(|p| p.id)
+            .collect();
+        for id in ids {
+            s.mount(id, cx);
+        }
+    });
+}
+
+/// `<dir>/app.<date>.log`, daily rotation, `LOG_FILES` files, like the worker.
+fn init_logging(dir: &Path) -> Result<(), String> {
+    // tracing_appender prunes old files before creating the directory.
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let file = tracing_appender::rolling::Builder::new()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_prefix("app")
+        .filename_suffix("log")
+        .max_log_files(LOG_FILES)
+        .build(dir)
+        .map_err(|e| e.to_string())?;
+    let layer = tracing_subscriber::fmt::layer()
+        .with_ansi(false)
+        .with_writer(file)
+        .with_filter(filter_fn(|meta| {
+            *meta.level() <= tracing::Level::INFO
+                && ["amarre", "engine"].iter().any(|name| {
+                    meta.target()
+                        .strip_prefix(name)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+                })
+        }));
+    tracing_subscriber::registry()
+        .with(layer)
+        .try_init()
+        .map_err(|e| e.to_string())
+}
+
+fn fail(message: &str) -> ! {
+    eprintln!("amarre: {message}");
+    std::process::exit(1)
+}

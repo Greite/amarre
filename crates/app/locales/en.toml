@@ -32,3 +32,8 @@ unmount_refused = "%{name} could not be unmounted"
 start_failed = "%{name} could not be started"
 vault_failed = "The saved secret of %{name} could not be updated"
 save_failed = "The settings could not be saved"
+config_recovered = "The settings file could not be read"
+config_recovered_body = "It was set aside as %{path}. Amarre starts with empty settings."
+
+[menu]
+quit = "Quit Amarre"

@@ -32,3 +32,8 @@ unmount_refused = "Impossible de démonter %{name}"
 start_failed = "Impossible de lancer %{name}"
 vault_failed = "Impossible de mettre à jour le secret enregistré de %{name}"
 save_failed = "Impossible d'enregistrer les réglages"
+config_recovered = "Le fichier de réglages est illisible"
+config_recovered_body = "Il a été mis de côté sous %{path}. Amarre démarre avec des réglages vides."
+
+[menu]
+quit = "Quitter Amarre"

@@ -447,7 +447,7 @@ impl AppState {
 
 /// Blocking, on its own thread with a `current_thread` runtime.
 #[cfg(target_os = "macos")]
-fn cleanup_orphan(path: &std::path::Path) {
+pub(crate) fn cleanup_orphan(path: &std::path::Path) {
     let result = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
