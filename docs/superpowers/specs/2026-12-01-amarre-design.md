@@ -66,7 +66,7 @@ flowchart LR
   - `mount::winfsp` (`cfg(windows)`) : adaptateur WinFsp, sur `winfsp-ffi` (§4).
   - `worker` : boucle du sous-processus et types du protocole.
 - `winfsp-ffi` (lib, contenu `cfg(windows)`) : liaisons FFI écrites à la main pour la partie de l'API C de WinFsp 2.1 qu'utilise l'adaptateur, et chargement de `winfsp-x64.dll` à l'exécution (§4, §10).
-- `app` (bin) : UI GPUI (`gpui`, `gpui-component`), supervisor, profils, coffre (`keyring`), tray (`tray-icon`), lancement au login (`auto-launch`), i18n (`rust-i18n`, `sys-locale`). Le point d'entrée dirige `--mount`/`--test` vers `engine::worker`.
+- `app` (bin) : UI GPUI (`gpui`, `gpui-component`), supervisor, profils, coffre (`keyring-core`, avec `apple-native-keyring-store` sur macOS et `windows-native-keyring-store` sur Windows ; pas de coffre sous Linux), tray (`tray-icon`), lancement au login (`auto-launch`), i18n (`rust-i18n`, `sys-locale`). Le point d'entrée dirige `--mount`/`--test` vers `engine::worker`.
 
 Pas de trait `Vfs` : `RemoteFs` est la seule implémentation et les adaptateurs l'appellent directement. Un futur adaptateur FSKit l'appellera de la même façon.
 
@@ -239,7 +239,13 @@ Aucun secret dans le TOML.
 
 ### Secrets
 
-`keyring`, service `amarre`, compte `<profile-id>/<password|passphrase>`. Écriture seulement si « Mémoriser » est coché dans le prompt. Suppression quand le profil est supprimé.
+`keyring-core` (trousseau macOS, gestionnaire d'identification Windows), service `amarre`, compte `<profile-id>/<password|passphrase>`. Écriture seulement si « Mémoriser » est coché dans le prompt, et seulement après un montage ou un test réussi. Effacement :
+
+- quand le profil est supprimé ;
+- après un échec `AuthRejected` obtenu avec un secret lu au coffre ;
+- quand l'identité SSH d'un profil enregistré change (hôte, port, utilisateur ou authentification, chemin de la clé compris).
+
+Un secret n'est lu, écrit ou effacé que pour un run dont l'identité est celle du profil enregistré.
 
 Les types qui portent un secret ont un `Debug` masqué et ne sont jamais journalisés.
 
