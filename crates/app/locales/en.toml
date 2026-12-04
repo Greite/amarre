@@ -37,3 +37,25 @@ config_recovered_body = "It was set aside as %{path}. Amarre starts with empty s
 
 [menu]
 quit = "Quit Amarre"
+
+[cause]
+auth_rejected = "credentials rejected"
+host_key_unknown = "unknown server key"
+host_key_changed = "server key changed"
+unreachable = "server unreachable"
+remote_path_missing = "remote folder missing"
+not_found = "file not found"
+permission_denied = "access denied"
+already_exists = "name already taken"
+not_empty = "folder not empty"
+unsupported = "unsupported operation"
+no_space = "no space left"
+session_lost = "connection lost"
+mount_point_busy = "mount point busy"
+win_fsp_missing = "WinFsp missing"
+io = "input/output error"
+
+[tray]
+unmount_all = "Unmount All"
+open = "Open Amarre…"
+quit = "Quit"

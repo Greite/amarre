@@ -37,3 +37,25 @@ config_recovered_body = "Il a été mis de côté sous %{path}. Amarre démarre 
 
 [menu]
 quit = "Quitter Amarre"
+
+[cause]
+auth_rejected = "identifiants refusés"
+host_key_unknown = "clé du serveur inconnue"
+host_key_changed = "clé du serveur changée"
+unreachable = "serveur injoignable"
+remote_path_missing = "dossier distant absent"
+not_found = "fichier introuvable"
+permission_denied = "accès refusé"
+already_exists = "nom déjà pris"
+not_empty = "dossier non vide"
+unsupported = "opération non prise en charge"
+no_space = "espace insuffisant"
+session_lost = "connexion perdue"
+mount_point_busy = "point de montage occupé"
+win_fsp_missing = "WinFsp absent"
+io = "erreur d'entrée/sortie"
+
+[tray]
+unmount_all = "Tout démonter"
+open = "Ouvrir Amarre…"
+quit = "Quitter"

@@ -21,6 +21,15 @@ pub fn error_message(kind: ErrorKind) -> String {
     rust_i18n::t!(kind.i18n_key()).into_owned()
 }
 
+/// Short cause for a status line ("Failed · <cause>"): `cause.<suffix of i18n_key>`.
+pub fn error_cause(kind: ErrorKind) -> String {
+    rust_i18n::t!(cause_key(kind)).into_owned()
+}
+
+fn cause_key(kind: ErrorKind) -> String {
+    format!("cause.{}", &kind.i18n_key()["error.".len()..])
+}
+
 /// Tests only: serializes locale-dependent tests and sets `lang` while the guard lives.
 #[cfg(test)]
 pub(crate) fn locale_lock(lang: Language) -> std::sync::MutexGuard<'static, ()> {
@@ -102,6 +111,9 @@ mod tests {
         for kind in all {
             assert!(en.contains(kind.i18n_key()), "en lacks {}", kind.i18n_key());
             assert!(fr.contains(kind.i18n_key()), "fr lacks {}", kind.i18n_key());
+            let cause = cause_key(kind);
+            assert!(en.contains(&cause), "en lacks {cause}");
+            assert!(fr.contains(&cause), "fr lacks {cause}");
         }
     }
 

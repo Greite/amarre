@@ -16,13 +16,14 @@ use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::config::{self, Loaded};
 use crate::ui::state::{AppEvent, AppState, Notice};
+use crate::ui::tray;
 use crate::ui::window::{self, Quit, open_main_window};
 use crate::{i18n, instance, vault};
 
 pub const APP_ID: &str = "io.github.greite.amarre";
 pub const APP_NAME: &str = "Amarre";
 
-/// macOS menus, translated. Called again when the language changes (Task 10).
+/// macOS menus, translated. Called again by the tray when the language changes.
 pub fn set_app_menus(cx: &mut App) {
     cx.set_menus([Menu::new(APP_NAME).items([MenuItem::action(t!("menu.quit"), Quit)])]);
 }
@@ -96,7 +97,8 @@ pub fn run(background: bool) -> ! {
             AppEvent::Notify(_) => {}
         })
         .detach();
-        // Tray (Task 10) and notifications (Task 17) install here, before any emission.
+        // Tray, then notifications (Task 17), before any emission.
+        tray::install(&state, cx);
 
         let quit = state.clone();
         cx.on_action(move |_: &Quit, cx| quit.update(cx, |s, cx| s.quit(cx)));

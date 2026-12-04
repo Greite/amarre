@@ -296,6 +296,7 @@ Utilitaire natif et sobre, construit sur les conventions de la plateforme. Une s
 |---|---|---|
 | Monté | ● plein, couleur succès | « Monté », ou « Monté · lecture seule (serveur sans fsync) » |
 | Connexion / reconnexion | ◯ anneau qui tourne, couleur avertissement | « Connexion… », « Reconnexion 2/5 » |
+| Démontage | ◯ anneau qui tourne, couleur avertissement | « Démontage… » (clé `status.unmounting`) |
 | Échec | ▲, couleur erreur | « Échec · <cause courte> » |
 | Démonté | ○ contour, couleur atténuée | « Démonté » |
 
