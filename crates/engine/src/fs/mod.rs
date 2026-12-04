@@ -5,6 +5,7 @@ pub mod cache;
 pub mod handles;
 pub mod inodes;
 mod io;
+mod overlay;
 pub mod readahead;
 
 use std::collections::HashMap;
@@ -22,6 +23,7 @@ use cache::TtlCache;
 use handles::{HandleCache, OpenHandle, OpenMode};
 use inodes::{Ino, InodeTable};
 use io::{ReadBuffers, Unsynced};
+use overlay::Overlay;
 
 use crate::config::{CACHE_TTL, HANDLE_CACHE_CAP, HANDLE_IDLE, WRITE_ERROR_BACKLOG};
 use crate::error::{Error, ErrorKind, Result};
@@ -65,6 +67,8 @@ struct State {
     unsynced: HashMap<Ino, Unsynced>,
     /// Acknowledged writes so far.
     writes: u64,
+    /// Hidden macOS metadata files, with `hide_macos_metadata`.
+    overlay: Overlay,
 }
 
 pub struct RemoteFs {
@@ -150,6 +154,7 @@ impl RemoteFs {
                 generation: 0,
                 unsynced: HashMap::new(),
                 writes: 0,
+                overlay: Overlay::default(),
             }),
         });
         tokio::spawn(io::sweep(Arc::downgrade(&fs)));
@@ -381,7 +386,7 @@ impl RemoteFs {
     async fn lookup_once(&self, parent: Ino, name: &[u8]) -> Result<Attr> {
         let rel = self.child(parent, name)?;
         if self.hidden(name) {
-            return Err(Error::NotFound);
+            return self.phantom_lookup(&rel);
         }
         self.lookup_rel(&rel).await
     }
@@ -413,6 +418,9 @@ impl RemoteFs {
     #[cfg(windows)]
     pub(crate) async fn getattr_fresh(&self, ino: Ino) -> Result<Attr> {
         self.run(true, || async {
+            if let Some(a) = self.phantom_attr(ino) {
+                return Ok(a);
+            }
             let rel = self.path_of(ino)?;
             self.load(&rel).await
         })
@@ -424,6 +432,9 @@ impl RemoteFs {
     #[cfg(windows)]
     pub(crate) async fn lstat_kind(&self, ino: Ino) -> Result<FileKind> {
         self.run(true, || async {
+            if self.phantom_attr(ino).is_some() {
+                return Ok(FileKind::File);
+            }
             let rel = self.path_of(ino)?;
             let attr = self.lstat_remote(&self.remote(&rel)).await?;
             Ok(Attr::from_sftp(ino, &attr).kind)
@@ -433,6 +444,9 @@ impl RemoteFs {
 
     async fn getattr_once(&self, ino: Ino) -> Result<Attr> {
         if let Some(a) = self.state().attrs.get(&ino, Instant::now()) {
+            return Ok(a);
+        }
+        if let Some(a) = self.phantom_attr(ino) {
             return Ok(a);
         }
         let rel = self.path_of(ino)?;
@@ -549,6 +563,9 @@ impl RemoteFs {
     }
 
     async fn setattr_once(&self, ino: Ino, set: SetAttr) -> Result<Attr> {
+        if let Some(r) = self.phantom_setattr(ino, set) {
+            return r;
+        }
         let rel = self.path_of(ino)?;
         // SFTP v3 sets atime and mtime together: the missing one keeps its current value.
         let (atime, mtime) = match (set.atime, set.mtime) {
@@ -599,7 +616,7 @@ impl RemoteFs {
     ) -> Result<Attr> {
         let rel = self.child(parent, name)?;
         if self.hidden(name) {
-            return Err(Error::PermissionDenied);
+            return self.phantom_create(&rel, perm, exclusive, truncate);
         }
         let remote = self.remote(&rel);
         let mut flags = OpenFlags::CREATE | OpenFlags::WRITE;
@@ -714,7 +731,7 @@ impl RemoteFs {
     async fn remove_once(&self, parent: Ino, name: &[u8]) -> Result<()> {
         let rel = self.child(parent, name)?;
         if self.hidden(name) {
-            return Err(Error::NotFound);
+            return self.phantom_remove(&rel);
         }
         let ch = self.channels().await?;
         self.close_conflicts(&ch).await?;
@@ -821,6 +838,7 @@ impl RemoteFs {
                 st.unsynced.remove(&ino);
             }
             st.inodes.forget(rel);
+            st.overlay.forget(rel);
         }
         r
     }
@@ -847,11 +865,10 @@ impl RemoteFs {
     ) -> Result<()> {
         let from = self.child(from_parent, from_name)?;
         let to = self.child(to_parent, to_name)?;
-        if self.hidden(from_name) {
-            return Err(Error::NotFound);
-        }
-        if self.hidden(to_name) {
-            return Err(Error::PermissionDenied);
+        match (self.hidden(from_name), self.hidden(to_name)) {
+            (true, true) => return self.phantom_rename(&from, &to),
+            (true, false) | (false, true) => return Err(Error::PermissionDenied),
+            (false, false) => {}
         }
         let (rfrom, rto) = (self.remote(&from), self.remote(&to));
         let ch = self.channels().await?;
@@ -907,6 +924,7 @@ impl RemoteFs {
                 st.unsynced.remove(&target);
             }
             st.inodes.rename(&from, &to);
+            st.overlay.rename(&from, &to);
         }
         drop(st);
         r

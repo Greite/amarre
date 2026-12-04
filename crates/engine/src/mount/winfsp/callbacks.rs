@@ -6,7 +6,7 @@ use std::ptr;
 
 use windows_sys::Wdk::Storage::FileSystem::{FILE_DELETE_ON_CLOSE, FILE_DIRECTORY_FILE};
 use windows_sys::Win32::Foundation::{
-    STATUS_ACCESS_DENIED, STATUS_DIRECTORY_NOT_EMPTY, STATUS_END_OF_FILE,
+    STATUS_ACCESS_DENIED, STATUS_DIRECTORY_NOT_EMPTY, STATUS_DISK_FULL, STATUS_END_OF_FILE,
     STATUS_MEDIA_WRITE_PROTECTED, STATUS_OBJECT_NAME_COLLISION, STATUS_SUCCESS,
     STATUS_UNEXPECTED_IO_ERROR,
 };
@@ -42,10 +42,12 @@ fn nt(e: Error) -> NTSTATUS {
     to_ntstatus(&e)
 }
 
-/// Write path (spec §3): beyond a refused permission, every failure is an I/O error.
+/// Write path (spec §3): beyond a refused permission or a full in-memory overlay, every failure
+/// is an I/O error.
 fn write_err(e: Error) -> NTSTATUS {
     match e.kind() {
         ErrorKind::PermissionDenied => STATUS_ACCESS_DENIED,
+        ErrorKind::NoSpace => STATUS_DISK_FULL,
         _ => STATUS_UNEXPECTED_IO_ERROR,
     }
 }

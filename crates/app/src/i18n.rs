@@ -84,6 +84,7 @@ mod tests {
             AlreadyExists,
             NotEmpty,
             Unsupported,
+            NoSpace,
             SessionLost,
             MountPointBusy,
             WinFspMissing,
@@ -94,7 +95,7 @@ mod tests {
             match kind {
                 AuthRejected | HostKeyUnknown | HostKeyChanged | Unreachable
                 | RemotePathMissing | NotFound | PermissionDenied | AlreadyExists | NotEmpty
-                | Unsupported | SessionLost | MountPointBusy | WinFspMissing | Io => {}
+                | Unsupported | NoSpace | SessionLost | MountPointBusy | WinFspMissing | Io => {}
             }
         }
         let (en, fr) = (keys("en.toml"), keys("fr.toml"));

@@ -29,6 +29,8 @@ pub enum Error {
     NotEmpty,
     #[error("operation not supported")]
     Unsupported,
+    #[error("no space left")]
+    NoSpace,
     #[error("SSH session lost")]
     SessionLost,
     #[error("mount point busy: {0}")]
@@ -52,6 +54,7 @@ pub enum ErrorKind {
     AlreadyExists,
     NotEmpty,
     Unsupported,
+    NoSpace,
     SessionLost,
     MountPointBusy,
     WinFspMissing,
@@ -71,6 +74,7 @@ impl Error {
             Error::AlreadyExists => ErrorKind::AlreadyExists,
             Error::NotEmpty => ErrorKind::NotEmpty,
             Error::Unsupported => ErrorKind::Unsupported,
+            Error::NoSpace => ErrorKind::NoSpace,
             Error::SessionLost => ErrorKind::SessionLost,
             Error::MountPointBusy(_) => ErrorKind::MountPointBusy,
             Error::WinFspMissing => ErrorKind::WinFspMissing,
@@ -92,6 +96,7 @@ impl ErrorKind {
             ErrorKind::AlreadyExists => "error.already_exists",
             ErrorKind::NotEmpty => "error.not_empty",
             ErrorKind::Unsupported => "error.unsupported",
+            ErrorKind::NoSpace => "error.no_space",
             ErrorKind::SessionLost => "error.session_lost",
             ErrorKind::MountPointBusy => "error.mount_point_busy",
             ErrorKind::WinFspMissing => "error.win_fsp_missing",

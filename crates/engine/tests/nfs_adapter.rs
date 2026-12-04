@@ -66,6 +66,7 @@ fn error_mapping() {
         (Error::AlreadyExists, NFS3ERR_EXIST),
         (Error::NotEmpty, NFS3ERR_NOTEMPTY),
         (Error::Unsupported, NFS3ERR_NOTSUPP),
+        (Error::NoSpace, NFS3ERR_NOSPC),
         (Error::MountPointBusy("m".into()), NFS3ERR_IO),
         (Error::Io("x".into()), NFS3ERR_IO),
         (Error::SessionLost, NFS3ERR_IO),

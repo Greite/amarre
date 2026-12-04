@@ -151,11 +151,13 @@ Règle : **l'adaptateur ne déclare jamais une écriture réussie avant que le s
 
 - Propriétaire distant présenté comme l'utilisateur local (équivalent de `idmap=user`). Les permissions réelles restent appliquées par le serveur.
 - Liens symboliques exposés tels quels sur macOS, suivis côté serveur sur Windows.
-- `.DS_Store` et `._*` passent tels quels au serveur, comme avec sshfs, sauf si le profil active `hide_macos_metadata` (désactivé par défaut). Le masquage ne touche que ces noms exacts (octets, sans normalisation) :
-  - `readdir` ne les liste pas ; `lookup` répond `NotFound` sans requête SFTP ;
-  - créer un fichier, un dossier ou un lien de ce nom, ou renommer vers ce nom, est refusé (`PermissionDenied`) sans requête SFTP ;
-  - renommer depuis ce nom, ou le supprimer, répond `NotFound` sans requête SFTP ;
-  - un `rmdir` refusé parce que le dossier n'est pas vide relit le dossier distant : s'il ne reste que des métadonnées macOS, elles sont supprimées et le `rmdir` est refait une fois ; sinon, `NotEmpty`. Sans ce nettoyage, le Finder ne pourrait pas supprimer un dossier qui contient des `._*` cachés.
+- `.DS_Store` et `._*` passent tels quels au serveur, comme avec sshfs, sauf si le profil active `hide_macos_metadata` (désactivé par défaut). L'option ne touche que ces noms exacts (octets, sans normalisation). Le client NFS de macOS range les attributs étendus dans des fichiers AppleDouble `._*` et transforme tout refus de les créer en EPERM (`cp` d'un fichier avec attributs étendus échouerait) : ces fichiers vivent donc en mémoire, jamais sur le serveur.
+  - **Superposition en mémoire.** Une table du `RemoteFs`, indexée par chemin relatif, porte pour chaque fichier ses octets et ses attributs (mode, dates, taille). `create` (exclusif compris) crée l'entrée ; `lookup`, `getattr`, `setattr` (taille comprise), `read`, `write` et `fsync` la servent ; `remove` la retire. `rename` d'un nom masqué vers un nom masqué déplace l'entrée. Aucune de ces opérations n'envoie de requête SFTP.
+  - **Refus.** `rename` entre un nom masqué et un nom visible, dans un sens ou dans l'autre, et `mkdir` ou `symlink` vers un nom masqué renvoient `PermissionDenied`, sans requête SFTP.
+  - **Invisibilité.** `readdir` ne liste ni les entrées de la superposition ni les fichiers masqués présents sur le serveur. Un `lookup` d'un nom absent de la superposition répond `NotFound`, même si le fichier existe sur le serveur ; `remove` de ce nom répond `NotFound` et ne touche pas le fichier du serveur.
+  - **Dossiers.** Les entrées suivent un `rename` de leur dossier et disparaissent quand un `rmdir` du dossier réussit. Un `rmdir` refusé parce que le dossier distant n'est pas vide le relit : s'il ne reste que des métadonnées macOS, elles sont supprimées et le `rmdir` est refait une fois ; sinon, `NotEmpty`. Sans ce nettoyage, le Finder ne pourrait pas supprimer un dossier qui contient des `._*` cachés.
+  - **Plafond.** Au plus `HIDDEN_OVERLAY_MAX` (64 Mio) pour tout le montage ; au-delà, une écriture ou un agrandissement renvoie `NoSpace` (`NFS3ERR_NOSPC`, `STATUS_DISK_FULL`). Le contenu est perdu au démontage, comme avec `noappledouble` de macFUSE.
+  - Le noyau ne renomme pas `._f` quand `f` est renommé : les attributs étendus de `f` ne suivent pas un `mv` sur le montage, option active ou non. C'est une limite du client NFSv3 de macOS : sans l'option, `._f` reste en plus orphelin sur le serveur.
 
 ### Reconnexion
 
@@ -344,7 +346,7 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
 
 ## 8. Erreurs et journalisation
 
-- `engine::Error` (`thiserror`) recense les causes : `AuthRejected`, `HostKeyUnknown`, `HostKeyChanged`, `Unreachable`, `RemotePathMissing`, `NotFound`, `PermissionDenied`, `AlreadyExists`, `NotEmpty`, `Unsupported`, `SessionLost`, `MountPointBusy`, `WinFspMissing`, `Io`. SFTP v3 renvoie `SSH_FX_FAILURE` pour « existe déjà » et « non vide » : `RemoteFs` les distingue par un `lstat` après l'échec.
+- `engine::Error` (`thiserror`) recense les causes : `AuthRejected`, `HostKeyUnknown`, `HostKeyChanged`, `Unreachable`, `RemotePathMissing`, `NotFound`, `PermissionDenied`, `AlreadyExists`, `NotEmpty`, `Unsupported`, `NoSpace` (superposition en mémoire pleine, §3), `SessionLost`, `MountPointBusy`, `WinFspMissing`, `Io`. SFTP v3 renvoie `SSH_FX_FAILURE` pour « existe déjà » et « non vide » : `RemoteFs` les distingue par un `lstat` après l'échec.
 - Chaque variante fournit une traduction NFS3 (`nfsstat3`), une traduction `NTSTATUS` et une clé i18n pour le message utilisateur. L'UI n'affiche jamais de chaîne d'erreur brute.
 - `tracing` : un fichier tournant par profil (`tracing-appender`) dans le dossier de données de l'app ; journal de l'app à part. Les réglages ont un bouton « Ouvrir le dossier des logs ».
 

@@ -594,6 +594,29 @@ fn finder_style_copy_with_hidden_metadata() {
     );
     server.assert_contents("f", b"payload");
     server.assert_absent("._f");
+    let read = Process::new("xattr")
+        .args(["-p", "com.example.k"])
+        .arg(worker.path.join("f"))
+        .output()
+        .unwrap();
+    assert!(
+        read.status.success(),
+        "xattr -p: {}",
+        String::from_utf8_lossy(&read.stderr)
+    );
+    assert_eq!(read.stdout, b"v\n");
+    let mv = Process::new("mv")
+        .arg(worker.path.join("f"))
+        .arg(worker.path.join("g"))
+        .output()
+        .unwrap();
+    assert!(
+        mv.status.success(),
+        "mv: {}",
+        String::from_utf8_lossy(&mv.stderr)
+    );
+    server.assert_contents("g", b"payload");
+    server.assert_absent("._g");
     // The server root is local: create the hidden leftovers behind the mount's back.
     fs::create_dir(server.path("d")).unwrap();
     for name in ["._g", ".DS_Store", "g"] {

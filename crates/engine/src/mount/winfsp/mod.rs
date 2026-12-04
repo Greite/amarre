@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use windows_sys::Win32::Foundation::{
-    STATUS_ACCESS_DENIED, STATUS_DIRECTORY_NOT_EMPTY, STATUS_NOT_SUPPORTED,
+    STATUS_ACCESS_DENIED, STATUS_DIRECTORY_NOT_EMPTY, STATUS_DISK_FULL, STATUS_NOT_SUPPORTED,
     STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_SHARING_VIOLATION,
     STATUS_UNEXPECTED_IO_ERROR,
 };
@@ -39,6 +39,7 @@ pub fn to_ntstatus(e: &Error) -> NTSTATUS {
         ErrorKind::AlreadyExists => STATUS_OBJECT_NAME_COLLISION,
         ErrorKind::NotEmpty => STATUS_DIRECTORY_NOT_EMPTY,
         ErrorKind::Unsupported => STATUS_NOT_SUPPORTED,
+        ErrorKind::NoSpace => STATUS_DISK_FULL,
         ErrorKind::MountPointBusy => STATUS_SHARING_VIOLATION,
         ErrorKind::Io
         | ErrorKind::SessionLost
@@ -327,6 +328,7 @@ mod tests {
             (Error::AlreadyExists, STATUS_OBJECT_NAME_COLLISION),
             (Error::NotEmpty, STATUS_DIRECTORY_NOT_EMPTY),
             (Error::Unsupported, STATUS_NOT_SUPPORTED),
+            (Error::NoSpace, STATUS_DISK_FULL),
             (Error::MountPointBusy(s()), STATUS_SHARING_VIOLATION),
             (Error::Io(s()), io),
             (Error::SessionLost, io),

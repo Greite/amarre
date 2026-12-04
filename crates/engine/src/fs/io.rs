@@ -204,6 +204,9 @@ impl RemoteFs {
         offset: u64,
         len: u32,
     ) -> Result<(Vec<u8>, bool)> {
+        if let Some(r) = self.phantom_read(ino, offset, len) {
+            return Ok(r);
+        }
         self.run(true, || self.read_once(ino, offset, len)).await
     }
 
@@ -360,6 +363,9 @@ impl RemoteFs {
     /// A failure is also published on `on_write_error`, once the retry failed too: a write
     /// replayed on a new session raises no false alarm.
     pub async fn write(&self, ino: Ino, offset: u64, data: &[u8]) -> Result<Attr> {
+        if let Some(r) = self.phantom_write(ino, offset, data) {
+            return r;
+        }
         self.with_operation(async {
             let _serial = match self.serial_io().await {
                 Ok(lock) => lock,
@@ -475,9 +481,13 @@ impl RemoteFs {
     }
 
     /// `fsync@openssh.com` on the inode's write handle; `Unsupported` without the extension,
-    /// never a success without a real fsync. `Io`, once, when acknowledged writes are from an
-    /// older session: the server may have lost them (also published on `on_write_error`).
+    /// never a success without a real fsync, except for a hidden file kept in memory. `Io`,
+    /// once, when acknowledged writes are from an older session: the server may have lost
+    /// them (also published on `on_write_error`).
     pub async fn fsync(&self, ino: Ino) -> Result<()> {
+        if self.phantom_attr(ino).is_some() {
+            return Ok(());
+        }
         self.run_serial(true, || self.fsync_once(ino))
             .await
             .inspect_err(|e| self.report_write_error(ino, e))

@@ -2,8 +2,10 @@ mod support;
 
 use std::sync::Arc;
 
+use engine::config::HIDDEN_OVERLAY_MAX;
 use engine::error::ErrorKind;
-use engine::fs::RemoteFs;
+use engine::fs::inodes::ROOT;
+use engine::fs::{FileKind, RemoteFs, SetAttr};
 use support::{TestServer, open_session};
 
 async fn mount(server: &TestServer, hide_macos_metadata: bool) -> Arc<RemoteFs> {
@@ -48,7 +50,7 @@ async fn hidden_entries_are_invisible() {
     );
     assert_eq!(
         fs.rename(t, b"._a", t, b"b").await.unwrap_err().kind(),
-        ErrorKind::NotFound
+        ErrorKind::PermissionDenied
     );
     assert_eq!(
         fs.request_count(),
@@ -59,14 +61,55 @@ async fn hidden_entries_are_invisible() {
 }
 
 #[tokio::test]
-async fn creating_hidden_names_is_refused() {
+async fn hidden_files_live_in_memory() {
     let server = TestServer::start();
     server.exec("mkdir t && touch t/a");
     let fs = mount(&server, true).await;
     let t = fs.lookup_path(b"t").await.unwrap().ino;
     let before = fs.request_count();
+    let x = fs.create(t, b"._x", 0o644, true, false).await.unwrap();
+    assert_eq!(
+        fs.create(t, b"._x", 0o644, true, false)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs.write(x.ino, 0, b"apple").await.unwrap().size, 5);
+    fs.write(x.ino, 5, b"double").await.unwrap();
+    fs.fsync(x.ino).await.unwrap();
+    assert_eq!(
+        fs.read(x.ino, 0, 64).await.unwrap(),
+        (b"appledouble".to_vec(), true)
+    );
+    assert_eq!(
+        fs.read(x.ino, 5, 3).await.unwrap(),
+        (b"dou".to_vec(), false)
+    );
+    let set = SetAttr {
+        size: Some(5),
+        perm: Some(0o600),
+        ..SetAttr::default()
+    };
+    let a = fs.setattr(x.ino, set).await.unwrap();
+    assert_eq!((a.kind, a.size, a.perm), (FileKind::File, 5, 0o600));
+    assert_eq!(fs.getattr(x.ino).await.unwrap(), a);
+    assert_eq!(fs.lookup(t, b"._x").await.unwrap(), a);
+
+    fs.rename(t, b"._x", t, b"._y").await.unwrap();
+    assert_eq!(
+        fs.lookup(t, b"._x").await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    let y = fs.lookup(t, b"._y").await.unwrap();
+    assert_eq!(fs.read(y.ino, 0, 64).await.unwrap().0, b"apple");
+    fs.remove(t, b"._y").await.unwrap();
+    assert_eq!(
+        fs.lookup(t, b"._y").await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+
     let denied = [
-        fs.create(t, b"._x", 0o644, false, false).await.unwrap_err(),
         fs.mkdir(t, b".DS_Store", 0o755).await.unwrap_err(),
         fs.symlink(t, b"._l", b"a").await.unwrap_err(),
         fs.rename(t, b"a", t, b"._a").await.unwrap_err(),
@@ -80,6 +123,63 @@ async fn creating_hidden_names_is_refused() {
         "no SFTP request for hidden names"
     );
     assert_eq!(server.exec("ls -A t"), "a\n");
+}
+
+#[tokio::test]
+async fn hidden_files_follow_their_directory() {
+    let server = TestServer::start();
+    server.exec("mkdir d && touch d/f");
+    let fs = mount(&server, true).await;
+    let d = fs.lookup_path(b"d").await.unwrap().ino;
+    let p = fs.create(d, b"._f", 0o644, false, false).await.unwrap();
+    fs.write(p.ino, 0, b"meta").await.unwrap();
+    assert_eq!(names(&fs, b"d").await, [b"f".to_vec()]);
+    fs.rename(ROOT, b"d", ROOT, b"e").await.unwrap();
+    let e = fs.lookup_path(b"e").await.unwrap().ino;
+    let moved = fs.lookup(e, b"._f").await.unwrap();
+    assert_eq!(fs.read(moved.ino, 0, 16).await.unwrap().0, b"meta");
+    fs.remove(e, b"f").await.unwrap();
+    fs.rmdir(ROOT, b"e").await.unwrap();
+    server.exec("test ! -e e && test ! -e d");
+    let e = fs.mkdir(ROOT, b"e", 0o755).await.unwrap().ino;
+    assert_eq!(
+        fs.lookup(e, b"._f").await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+}
+
+#[tokio::test]
+async fn hidden_files_are_capped() {
+    let server = TestServer::start();
+    let fs = mount(&server, true).await;
+    let big = fs
+        .create(ROOT, b"._big", 0o644, false, false)
+        .await
+        .unwrap();
+    let full = vec![0; HIDDEN_OVERLAY_MAX as usize];
+    fs.write(big.ino, 0, &full).await.unwrap();
+    let small = fs
+        .create(ROOT, b"._small", 0o644, false, false)
+        .await
+        .unwrap();
+    let grow = SetAttr {
+        size: Some(1),
+        ..SetAttr::default()
+    };
+    let refused = [
+        fs.write(big.ino, HIDDEN_OVERLAY_MAX, b"x")
+            .await
+            .unwrap_err(),
+        fs.write(small.ino, 0, b"x").await.unwrap_err(),
+        fs.setattr(small.ino, grow).await.unwrap_err(),
+    ];
+    for e in refused {
+        assert_eq!(e.kind(), ErrorKind::NoSpace);
+    }
+    // Rewriting within the current size takes no room.
+    fs.write(big.ino, 0, b"x").await.unwrap();
+    fs.remove(ROOT, b"._big").await.unwrap();
+    fs.write(small.ino, 0, b"x").await.unwrap();
 }
 
 #[tokio::test]

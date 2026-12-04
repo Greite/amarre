@@ -41,6 +41,8 @@ pub const DEFAULT_DIR_PERM: u16 = 0o755;
 /// with a SETATTR right after (XNU does), and a mkstemp file must not be readable by others
 /// meanwhile.
 pub const EXCLUSIVE_CREATE_PERM: u16 = 0o600;
+/// Total bytes of the hidden macOS metadata files a mount keeps in memory (spec §3).
+pub const HIDDEN_OVERLAY_MAX: u64 = 64 * 1024 * 1024;
 
 /// Worker log retention (daily rotation).
 pub const LOG_FILES: usize = 7;

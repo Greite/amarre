@@ -13,7 +13,7 @@ pub struct InodeTable {
 }
 
 /// Suffix of `p` after `base` when `p` is `base` or a descendant of it (component-aware).
-fn strip<'a>(p: &'a [u8], base: &[u8]) -> Option<&'a [u8]> {
+pub(super) fn strip<'a>(p: &'a [u8], base: &[u8]) -> Option<&'a [u8]> {
     if base.is_empty() {
         return Some(p);
     }
