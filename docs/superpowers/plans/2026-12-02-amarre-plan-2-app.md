@@ -288,7 +288,11 @@ Décision de l'utilisateur (relecture du plan 2) : option par profil, désactiv�
   - Un `lookup` qui ne trouve pas le nom dans la superposition renvoie `NotFound`, même si le fichier existe sur le serveur.
   - `remove` d'un nom masqué absent de la superposition renvoie `NotFound`, et le fichier du serveur n'est pas touché.
 - **Renommer ou supprimer le dossier.** Les entrées de la superposition suivent un `rename` de leur dossier, et disparaissent quand un `rmdir` du dossier réussit. Le nettoyage des restes côté serveur avant `rmdir` est inchangé.
-- **Plafond.** `// ponytail:` au plus `HIDDEN_OVERLAY_MAX` octets au total (constante de `engine::config`, 64 MiB). Au-delà, une écriture renvoie `NoSpace`. Le contenu est perdu au démontage, comme `noappledouble` de macFUSE.
+- **Plafond.** `// ponytail:` au plus `HIDDEN_OVERLAY_MAX` octets au total (constante de `engine::config`, 64 MiB). Une écriture qui dépasserait le plafond évince d'abord les entrées modifiées le moins récemment, sauf celle qu'on écrit. `NoSpace` ne sort que si cette entrée seule dépasse le plafond. Le contenu est perdu au démontage, comme `noappledouble` de macFUSE.
+  - *Révision du 2026-12-04, après relecture :* un `._f` pèse environ 4 KiB. Un refus au plafond reproduisait donc l'échec de `cp` dès environ 16 000 fichiers avec attributs par session, et les orphelins ne sont jamais récupérés.
+  - Une réduction de taille libère aussi la capacité (`shrink_to_fit`).
+  - Test Docker : remplir au-delà du plafond avec plusieurs entrées ; l'écriture réussit, et la plus ancienne a disparu.
+- **Renommage de `f` par macOS.** La spec énonce l'observation telle quelle : sur la version de macOS testée, un `mv f g` n'a pas renommé `._f`, et les attributs ne suivent donc pas `f`. Si le noyau renomme ou supprime `._f`, l'entrée suit, comme le code le permet déjà. La spec n'affirme pas de règle générale sur le client NFSv3.
 - **Tests révisés.**
   - `creating_hidden_names_is_refused` est remplacé par `hidden_files_live_in_memory` :
     - create, write, read et getattr de `._x` réussissent, avec `request_count` inchangé et rien côté serveur ;
