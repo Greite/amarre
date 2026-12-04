@@ -55,16 +55,19 @@ pub fn default_path() -> Option<PathBuf> {
 }
 
 pub fn load(path: &Path) -> io::Result<Loaded> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return Ok(Loaded::Fresh(Config::default()));
         }
         Err(e) => return Err(e),
     };
-    match toml::from_str(&text) {
-        Ok(config) => Ok(Loaded::Existing(config)),
-        Err(_) => {
+    match std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|text| toml::from_str(text).ok())
+    {
+        Some(config) => Ok(Loaded::Existing(config)),
+        None => {
             let secs = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs());
@@ -133,6 +136,18 @@ mod tests {
         };
         save(&path, &config).unwrap();
         assert_eq!(load(&path).unwrap(), Loaded::Existing(config));
+    }
+
+    #[test]
+    fn non_utf8_file_is_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, b"\xff\xfe").unwrap();
+        let Loaded::Recovered { backup, .. } = load(&path).unwrap() else {
+            panic!("expected Recovered");
+        };
+        assert_eq!(fs::read(&backup).unwrap(), b"\xff\xfe");
+        assert!(!path.exists());
     }
 
     #[test]
