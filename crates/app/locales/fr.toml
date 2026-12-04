@@ -8,9 +8,9 @@ not_found = "Le fichier ou le dossier n'existe plus sur le serveur. Actualisez l
 permission_denied = "Le serveur a refusé l'accès. Vérifiez les droits de cet utilisateur sur le dossier distant."
 already_exists = "Un fichier ou un dossier porte déjà ce nom. Choisissez un autre nom."
 not_empty = "Le dossier n'est pas vide. Videz-le d'abord, puis réessayez."
-unsupported = "Le serveur ne prend pas en charge cette opération."
+unsupported = "Le serveur ne prend pas en charge cette opération. Passez par un autre moyen ou contactez l'administrateur du serveur."
 session_lost = "La connexion au serveur a été perdue. Montez de nouveau le profil."
-mount_point_busy = "Le point de montage est déjà utilisé. Choisissez un autre dossier ou démontez ce qui l'occupe."
+mount_point_busy = "Le point de montage est déjà utilisé ou n'est pas vide. Choisissez un dossier vide ou une lettre de lecteur libre, ou démontez ce qui l'occupe."
 win_fsp_missing = "WinFsp n'est pas installé. Installez-le depuis winfsp.dev, puis réessayez."
 io = "Une erreur d'entrée/sortie s'est produite. Réessayez ; si elle persiste, consultez le journal."
 

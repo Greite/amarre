@@ -8,9 +8,9 @@ not_found = "The file or folder no longer exists on the server. Refresh the fold
 permission_denied = "The server refused access. Check this user's permissions on the remote folder."
 already_exists = "A file or folder with this name already exists. Choose another name."
 not_empty = "The folder is not empty. Empty it first, then try again."
-unsupported = "The server does not support this operation."
+unsupported = "The server does not support this operation. Do it another way, or ask the server's administrator."
 session_lost = "The connection to the server was lost. Mount the profile again."
-mount_point_busy = "The mount point is already in use. Choose another folder or unmount what uses it."
+mount_point_busy = "The mount point is already in use or is not empty. Choose an empty folder or a free drive letter, or unmount what uses it."
 win_fsp_missing = "WinFsp is not installed. Install it from winfsp.dev, then try again."
 io = "An input/output error occurred. Try again; if it persists, check the log."
 
