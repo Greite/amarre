@@ -152,8 +152,10 @@ pub fn run(background: bool) -> ! {
     std::process::exit(0)
 }
 
+/// Called once the orphan cleanup is done: opens the mount gate, then mounts `auto_mount` profiles.
 fn auto_mount(state: &Entity<AppState>, cx: &mut App) {
     state.update(cx, |s, cx| {
+        s.set_ready();
         let ids: Vec<_> = s
             .config
             .profiles

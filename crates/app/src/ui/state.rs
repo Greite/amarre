@@ -60,6 +60,10 @@ pub struct AppState {
     pending_delete: HashSet<Uuid>,
     selected: Option<Uuid>,
     confirm_force: Option<Uuid>,
+    /// False until the startup orphan cleanup is done: `mount` waits for it (`set_ready`).
+    ready: bool,
+    /// Set by `quit`: no new run starts, a second `quit` does nothing.
+    quitting: bool,
 }
 
 impl EventEmitter<AppEvent> for AppState {}
@@ -86,6 +90,8 @@ impl AppState {
             pending_delete: HashSet::new(),
             selected: None,
             confirm_force: None,
+            ready: false,
+            quitting: false,
         }
     }
 
@@ -138,8 +144,18 @@ impl AppState {
         cx.notify();
     }
 
+    /// Startup orphan cleanup done (macOS; at once elsewhere): mounts may start.
+    pub fn set_ready(&mut self) {
+        self.ready = true;
+    }
+
+    /// Ignored before `set_ready` (a mount must not race the orphan cleanup of its mount point)
+    /// and while quitting.
     /// Always the saved profile: secret = `vault::load(id, Slot::for_auth(..))`.
     pub fn mount(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if !self.ready || self.quitting {
+            return;
+        }
         let Some(profile) = self.saved(id).cloned() else {
             return;
         };
@@ -180,6 +196,9 @@ impl AppState {
     /// `profile` may be a draft: the vault is read only if a saved profile with the same id
     /// has the same `Identity`.
     pub fn test(&mut self, profile: Profile, cx: &mut Context<Self>) {
+        if self.quitting {
+            return;
+        }
         let id = profile.id;
         if self.supervisor.is_running(Key { id, run: Run::Test }) {
             return;
@@ -264,8 +283,12 @@ impl AppState {
     }
 
     /// `Supervisor::shutdown`, then `Shutdown::wait(QUIT_GRACE)` off the main thread, then
-    /// `AppEvent::Quit`.
+    /// `AppEvent::Quit`. Runs once.
     pub fn quit(&mut self, cx: &mut Context<Self>) {
+        if self.quitting {
+            return;
+        }
+        self.quitting = true;
         let shutdown = self.supervisor.shutdown();
         let wait = cx.background_spawn(async move { shutdown.wait(QUIT_GRACE) });
         cx.spawn(async move |this, cx| {
@@ -709,8 +732,45 @@ mod tests {
             .unwrap();
         assert_eq!(vault::load(a.id, Slot::Password), None);
         assert_eq!(f.saved().profiles, vec![moved]);
-        f.state.update(cx, |s, cx| s.mount(a.id, cx));
+        f.state.update(cx, |s, cx| {
+            s.set_ready();
+            s.mount(a.id, cx)
+        });
         assert_eq!(last_start(&f, cx), Some((key(&a, Run::Mount), false)));
+    }
+
+    #[gpui_kit::test]
+    fn mount_waits_for_ready(cx: &mut TestAppContext) {
+        let a = profile("a");
+        let f = Fixture::new(cx, vec![a.clone()]);
+        f.state.update(cx, |s, cx| s.mount(a.id, cx));
+        assert_eq!(last_start(&f, cx), None);
+        f.state.update(cx, |s, cx| {
+            s.set_ready();
+            s.mount(a.id, cx)
+        });
+        assert_eq!(last_start(&f, cx), Some((key(&a, Run::Mount), false)));
+    }
+
+    #[gpui_kit::test]
+    fn quit_runs_once_and_stops_mounts(cx: &mut TestAppContext) {
+        let a = profile("a");
+        let f = Fixture::new(cx, vec![a.clone()]);
+        f.state.update(cx, |s, cx| {
+            s.set_ready();
+            s.quit(cx);
+            s.quit(cx);
+            s.mount(a.id, cx);
+        });
+        cx.run_until_parked();
+        let quits = f
+            .events
+            .borrow()
+            .iter()
+            .filter(|e| matches!(e, AppEvent::Quit))
+            .count();
+        assert_eq!(quits, 1);
+        assert_eq!(last_start(&f, cx), None);
     }
 
     #[gpui_kit::test]

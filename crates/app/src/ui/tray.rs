@@ -9,7 +9,7 @@ use futures::StreamExt;
 use gpui_kit::{App, Entity};
 use rust_i18n::t;
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use uuid::Uuid;
 
 use crate::supervisor::Status;
@@ -132,6 +132,8 @@ pub fn install(state: &Entity<AppState>, cx: &mut App) {
     MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
         let _ = tx.unbounded_send(e.id);
     })));
+    // Icon clicks are unused; without a handler they pile up in tray-icon's channel.
+    TrayIconEvent::set_event_handler(Some(|_| {}));
     let state = state.clone();
     cx.spawn(async move |cx| {
         while let Some(id) = rx.next().await {
@@ -162,7 +164,8 @@ fn refresh(tray: &RefCell<Option<Tray>>, state: &Entity<AppState>, cx: &mut App)
         crate::ui::app::set_app_menus(cx);
     }
     if tray.badge != Some(badge) {
-        let icon = Icon::from_rgba(icon_rgba(badge), SIZE, SIZE).expect("32 × 32 RGBA");
+        let icon =
+            Icon::from_rgba_with_scale(icon_rgba(badge), SIZE, SIZE, 2.0).expect("32 × 32 RGBA");
         #[cfg(target_os = "macos")]
         let set = tray.icon.set_icon_templated(Some(icon));
         #[cfg(windows)]
@@ -178,8 +181,7 @@ fn build_menu(entries: &[Entry]) -> Menu {
     let menu = Menu::new();
     for (i, e) in entries.iter().enumerate() {
         let accelerator = (cfg!(target_os = "macos") && i < 9)
-            .then(|| format!("CmdOrCtrl+{}", i + 1).parse().ok())
-            .flatten();
+            .then(|| format!("CmdOrCtrl+{}", i + 1).parse().expect("accelerator"));
         let item = MenuItem::with_id(e.id.to_string(), &e.label, true, accelerator);
         menu.append(&item).expect("tray menu");
     }
