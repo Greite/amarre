@@ -278,6 +278,27 @@ Décision de l'utilisateur (relecture du plan 2) : option par profil, désactiv�
   - Le contrôleur pousse et vérifie la CI : le job `windows` compile `winfsp_mount.rs`.
 - [ ] **Step 5 : commit** — `feat(engine): optional hiding of macOS metadata files`
 
+**Révision du 2026-12-04 (porte franchie, décision de l'utilisateur : fichiers fantômes en mémoire).** La CI macOS a montré que tout refus de créer `._f` remonte en EPERM à `copyfile` : `cp` d'un fichier avec attributs étendus sort en erreur (« could not copy extended attributes »). `NOTSUPP` et l'option non documentée `nouserxattr` n'y changent rien. Nouveau comportement, option active, pour un nom où `is_macos_metadata` est vrai :
+- **Superposition en mémoire.** Ces fichiers vivent dans une table du `RemoteFs`, indexée par chemin relatif, jamais sur le serveur. Chaque entrée porte ses octets et ses attributs (mode, dates, taille).
+  - `create` (y compris exclusif) crée l'entrée ; `lookup`, `getattr`, `setattr` (taille comprise), `read`, `write` et `fsync` la servent ; `remove` la retire.
+  - `rename` d'un nom masqué vers un nom masqué déplace l'entrée : le noyau renomme `._f` avec `f`. `rename` entre un nom masqué et un nom visible, dans un sens ou dans l'autre, renvoie `PermissionDenied`.
+  - `mkdir` et `symlink` vers un nom masqué renvoient toujours `PermissionDenied`.
+  - Aucune de ces opérations n'envoie de requête SFTP.
+- **Invisibilité.** `readdir` ne liste ni les entrées de la superposition ni les fichiers masqués présents sur le serveur.
+  - Un `lookup` qui ne trouve pas le nom dans la superposition renvoie `NotFound`, même si le fichier existe sur le serveur.
+  - `remove` d'un nom masqué absent de la superposition renvoie `NotFound`, et le fichier du serveur n'est pas touché.
+- **Renommer ou supprimer le dossier.** Les entrées de la superposition suivent un `rename` de leur dossier, et disparaissent quand un `rmdir` du dossier réussit. Le nettoyage des restes côté serveur avant `rmdir` est inchangé.
+- **Plafond.** `// ponytail:` au plus `HIDDEN_OVERLAY_MAX` octets au total (constante de `engine::config`, 64 MiB). Au-delà, une écriture renvoie `NoSpace`. Le contenu est perdu au démontage, comme `noappledouble` de macFUSE.
+- **Tests révisés.**
+  - `creating_hidden_names_is_refused` est remplacé par `hidden_files_live_in_memory` :
+    - create, write, read et getattr de `._x` réussissent, avec `request_count` inchangé et rien côté serveur ;
+    - rename `._x` → `._y` ;
+    - remove ;
+    - `mkdir(".DS_Store")` et rename `a` → `._a` renvoient `PermissionDenied`.
+  - Les autres tests Docker et l'E2E macOS (`cp` réussit, aucun `._f` côté serveur, `rm -r` réussit) restent tels quels.
+  - L'E2E ajoute deux vérifications : `xattr -p com.example.k <montage>/f` renvoie `v` pendant le montage, et `mv <montage>/f <montage>/g` réussit sans laisser `._g` sur le serveur.
+- La spec §3 décrit ce comportement.
+
 ### Task 4 : `config.toml` : profils et réglages
 
 **Files:**
