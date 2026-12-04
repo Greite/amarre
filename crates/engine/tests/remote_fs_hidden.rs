@@ -102,6 +102,7 @@ async fn hidden_files_live_in_memory() {
         ErrorKind::NotFound
     );
     let y = fs.lookup(t, b"._y").await.unwrap();
+    assert_eq!(y.ino, x.ino);
     assert_eq!(fs.read(y.ino, 0, 64).await.unwrap().0, b"apple");
     fs.remove(t, b"._y").await.unwrap();
     assert_eq!(
@@ -152,34 +153,49 @@ async fn hidden_files_follow_their_directory() {
 async fn hidden_files_are_capped() {
     let server = TestServer::start();
     let fs = mount(&server, true).await;
-    let big = fs
-        .create(ROOT, b"._big", 0o644, false, false)
-        .await
-        .unwrap();
-    let full = vec![0; HIDDEN_OVERLAY_MAX as usize];
-    fs.write(big.ino, 0, &full).await.unwrap();
-    let small = fs
-        .create(ROOT, b"._small", 0o644, false, false)
-        .await
-        .unwrap();
+    let half = vec![0; (HIDDEN_OVERLAY_MAX / 2) as usize];
+    let mut files = Vec::new();
+    for name in [b"._a", b"._b"] {
+        let f = fs.create(ROOT, name, 0o644, false, false).await.unwrap();
+        fs.write(f.ino, 0, &half).await.unwrap();
+        files.push(f.ino);
+    }
+    // `._a` becomes the most recently modified: `._b` goes first.
+    fs.write(files[0], 0, b"x").await.unwrap();
+    let c = fs.create(ROOT, b"._c", 0o644, false, false).await.unwrap();
+    fs.write(c.ino, 0, b"x").await.unwrap();
+    assert_eq!(
+        fs.lookup(ROOT, b"._b").await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        fs.getattr(files[1]).await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        fs.lookup(ROOT, b"._a").await.unwrap().size,
+        HIDDEN_OVERLAY_MAX / 2
+    );
+    // Only a single file past the cap is refused, and it evicts nothing.
     let grow = SetAttr {
-        size: Some(1),
+        size: Some(HIDDEN_OVERLAY_MAX + 1),
         ..SetAttr::default()
     };
     let refused = [
-        fs.write(big.ino, HIDDEN_OVERLAY_MAX, b"x")
-            .await
-            .unwrap_err(),
-        fs.write(small.ino, 0, b"x").await.unwrap_err(),
-        fs.setattr(small.ino, grow).await.unwrap_err(),
+        fs.write(c.ino, HIDDEN_OVERLAY_MAX, b"x").await.unwrap_err(),
+        fs.setattr(c.ino, grow).await.unwrap_err(),
     ];
     for e in refused {
         assert_eq!(e.kind(), ErrorKind::NoSpace);
     }
-    // Rewriting within the current size takes no room.
-    fs.write(big.ino, 0, b"x").await.unwrap();
-    fs.remove(ROOT, b"._big").await.unwrap();
-    fs.write(small.ino, 0, b"x").await.unwrap();
+    fs.lookup(ROOT, b"._a").await.unwrap();
+    // The whole budget for one file evicts every other one.
+    fs.write(c.ino, HIDDEN_OVERLAY_MAX - 1, b"x").await.unwrap();
+    assert_eq!(
+        fs.lookup(ROOT, b"._a").await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(fs.getattr(c.ino).await.unwrap().size, HIDDEN_OVERLAY_MAX);
 }
 
 #[tokio::test]
