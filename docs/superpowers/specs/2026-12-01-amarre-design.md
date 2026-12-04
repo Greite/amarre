@@ -336,11 +336,11 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
 
 ## 7. Supervisor (app)
 
-- `HashMap<ProfileId, Worker>`. Un `Worker` contient le processus enfant, son stdin et l'état courant.
-- Lancement : `std::env::current_exe()` avec `--mount <id>`, stdin/stdout pipés, puis envoi de `Start`.
-- Le stdout est lu sur l'exécuteur d'arrière-plan de GPUI. Chaque événement met à jour une entité GPUI (`cx.notify()`) ; chaque `Prompt` ouvre un dialogue modal, et la réponse part en `PromptReply`.
+- Runs indexés par `Key` (identifiant du profil et type de run) : au plus un `Mount` et un `Test` par profil. Chaque run garde son processus enfant et son stdin ; le statut affiché est tenu par profil.
+- Lancement : `std::env::current_exe()` avec `--mount <id>` ou `--test <id>`, stdin/stdout pipés, stderr ignoré, puis envoi de `Start`.
+- Un `std::thread` par worker lit son stdout en continu et transmet les événements par un canal non borné : il n'attend jamais l'UI, et le worker ne bloque jamais sur un pipe plein. L'UI draine ce canal : chaque événement met à jour une entité GPUI (`cx.notify()`) ; chaque `Prompt` ouvre un dialogue modal, et la réponse part en `PromptReply`.
 - Au lancement de l'app : nettoyage des montages orphelins (§2), puis montage des profils `auto_mount`.
-- « Quitter » : envoi de `Unmount` à tous les workers, attente bornée (10 s), puis kill.
+- « Quitter » : fermeture du stdin de chaque worker (le worker démonte proprement, et force après `UNMOUNT_GRACE`), attente bornée à `QUIT_GRACE` (`UNMOUNT_GRACE` + 5 s), puis kill des survivants.
 
 ## 8. Erreurs et journalisation
 

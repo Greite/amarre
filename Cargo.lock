@@ -61,6 +61,7 @@ dependencies = [
  "apple-native-keyring-store",
  "dirs",
  "engine",
+ "futures",
  "keyring-core",
  "libc",
  "rust-i18n",
