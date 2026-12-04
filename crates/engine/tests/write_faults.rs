@@ -16,7 +16,7 @@ const MIB: usize = 1 << 20;
 async fn mount(server: &TestServer) -> Arc<RemoteFs> {
     let session = open_session(server).await;
     let root = session.resolve_root("/home/test").await.unwrap();
-    RemoteFs::new(session, root, true)
+    RemoteFs::new(session, root, true, false)
 }
 
 fn sha256(data: &[u8]) -> String {
@@ -104,7 +104,7 @@ async fn sshd_killed_beyond_window_fails() {
     };
     let session = open_session_with(&server, transport, cfg).await;
     let root = session.resolve_root("/home/test").await.unwrap();
-    let fs = RemoteFs::new(session, root, false);
+    let fs = RemoteFs::new(session, root, false, false);
     let ino = fs.create(ROOT, b"f", 0o644, false, true).await.unwrap().ino;
     server.pause();
     let unpause = server.unpause_after(Duration::from_secs(8));

@@ -120,6 +120,7 @@ mod tests {
                 path: "/k/id_ed25519".into(),
             },
             auto_mount: true,
+            hide_macos_metadata: false,
         }
     }
 

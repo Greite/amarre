@@ -48,6 +48,7 @@ fn mounted_filesystem() {
         mount_point: target.clone(),
         auth: Auth::Key { path: key.into() },
         auto_mount: false,
+        hide_macos_metadata: false,
     };
     let rt = tokio::runtime::Runtime::new().unwrap();
     let remote = rt.block_on(async {
@@ -70,7 +71,7 @@ fn mounted_filesystem() {
         )
         .await
         .unwrap();
-        RemoteFs::new(session, remote_path.into_bytes(), cfg!(windows))
+        RemoteFs::new(session, remote_path.into_bytes(), cfg!(windows), false)
     });
     assert!(remote.can_fsync(), "server must announce fsync@openssh.com");
     // Win32-OpenSSH's write handle excludes readers, and neither kind shares DELETE.

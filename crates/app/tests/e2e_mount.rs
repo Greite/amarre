@@ -217,6 +217,10 @@ struct Worker {
 
 impl Worker {
     fn mount(server: &Server, ds_store: bool) -> Self {
+        Self::mount_with(server, ds_store, false)
+    }
+
+    fn mount_with(server: &Server, ds_store: bool, hide_macos_metadata: bool) -> Self {
         #[cfg(target_os = "macos")]
         let home = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4();
@@ -266,6 +270,7 @@ impl Worker {
                 path: server.key.clone(),
             },
             auto_mount: false,
+            hide_macos_metadata,
         };
         let mut process = Process::new(env!("CARGO_BIN_EXE_amarre"));
         process.args(["--mount", &id.to_string()]);
@@ -559,6 +564,52 @@ fn readdir_amid_unlinks() {
     }
     assert_eq!(seen, expected, "READDIR omitted entries after unlink");
     assert_eq!(server.ssh(&format!("ls -A {}", server.quoted("many"))), b"");
+    worker.unmount();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore]
+fn finder_style_copy_with_hidden_metadata() {
+    let server = Server::new(false);
+    let local = tempfile::tempdir().unwrap();
+    let f = local.path().join("f");
+    fs::write(&f, b"payload").unwrap();
+    let xattr = Process::new("xattr")
+        .args(["-w", "com.example.k", "v"])
+        .arg(&f)
+        .status()
+        .unwrap();
+    assert!(xattr.success());
+    let mut worker = Worker::mount_with(&server, false, true);
+    let cp = Process::new("cp")
+        .arg(&f)
+        .arg(worker.path.join("f"))
+        .output()
+        .unwrap();
+    assert!(
+        cp.status.success(),
+        "cp: {}",
+        String::from_utf8_lossy(&cp.stderr)
+    );
+    server.assert_contents("f", b"payload");
+    server.assert_absent("._f");
+    // The server root is local: create the hidden leftovers behind the mount's back.
+    fs::create_dir(server.path("d")).unwrap();
+    for name in ["._g", ".DS_Store", "g"] {
+        fs::write(server.path("d").join(name), b"x").unwrap();
+    }
+    let rm = Process::new("rm")
+        .arg("-r")
+        .arg(worker.path.join("d"))
+        .output()
+        .unwrap();
+    assert!(
+        rm.status.success(),
+        "rm -r: {}",
+        String::from_utf8_lossy(&rm.stderr)
+    );
+    server.assert_absent("d");
     worker.unmount();
 }
 

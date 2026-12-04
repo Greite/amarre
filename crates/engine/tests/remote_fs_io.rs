@@ -15,7 +15,7 @@ const MIB: usize = 1 << 20;
 async fn mount(server: &TestServer) -> Arc<RemoteFs> {
     let session = open_session(server).await;
     let root = session.resolve_root("/home/test").await.unwrap();
-    RemoteFs::new(session, root, false)
+    RemoteFs::new(session, root, false, false)
 }
 
 fn sha256(data: &[u8]) -> String {
@@ -272,7 +272,7 @@ async fn prefetched_chunk_expires_while_buffer_is_fed() {
     let session = open_session(&server).await;
     let step = session.extensions().read_len;
     let root = session.resolve_root("/home/test").await.unwrap();
-    let fs = RemoteFs::new(session, root, false);
+    let fs = RemoteFs::new(session, root, false, false);
     let ino = fs.lookup(ROOT, b"f").await.unwrap().ino;
     let at = |k: u64| k * u64::from(step);
     for k in 0..4 {

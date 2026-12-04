@@ -326,6 +326,7 @@ fn mismatched_id_exits_2() {
         mount_point: MountTarget::Drive('Z'),
         auth: Auth::Password,
         auto_mount: false,
+        hide_macos_metadata: false,
     };
     w.start(p, password());
     w.finish(2);
@@ -357,6 +358,7 @@ fn mount_preflight_before_connecting() {
         mount_point: MountTarget::Path(target.clone()),
         auth: Auth::Password,
         auto_mount: false,
+        hide_macos_metadata: false,
     };
     w.start(profile, password());
     #[cfg(any(target_os = "macos", windows))]
@@ -419,6 +421,7 @@ fn eof_cancels_test_while_connecting() {
         mount_point: MountTarget::Drive('Z'),
         auth: Auth::Password,
         auto_mount: false,
+        hide_macos_metadata: false,
     };
     let mut w = Worker::spawn(id);
     w.start(profile, password());

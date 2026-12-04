@@ -32,10 +32,11 @@ Mesurés par le banc (§9), OpenSSH en Docker avec `tc netem` 20 ms de latence :
 - Icône dans la barre des menus ou la zone de notification : montage et démontage rapides.
 - Montage automatique au lancement de l'app, lancement à l'ouverture de session.
 - Reconnexion automatique après une perte réseau ou une mise en veille.
+- Masquage facultatif, par profil, des fichiers de métadonnées macOS (`.DS_Store`, `._*`), à la manière de `noappledouble` de macFUSE.
 
 ### Hors périmètre v1
 
-Statistiques en direct, visionneuse de logs, ProxyJump, options de cache par montage, keyboard-interactive/2FA, import de la config sshfs-win-manager, groupes/tags, cache disque, notifications de changements distants, Linux, Windows arm64, filtrage de `.DS_Store`/`._*`.
+Statistiques en direct, visionneuse de logs, ProxyJump, options de cache par montage, keyboard-interactive/2FA, import de la config sshfs-win-manager, groupes/tags, cache disque, notifications de changements distants, Linux, Windows arm64.
 
 ## 2. Architecture
 
@@ -150,7 +151,11 @@ Règle : **l'adaptateur ne déclare jamais une écriture réussie avant que le s
 
 - Propriétaire distant présenté comme l'utilisateur local (équivalent de `idmap=user`). Les permissions réelles restent appliquées par le serveur.
 - Liens symboliques exposés tels quels sur macOS, suivis côté serveur sur Windows.
-- `.DS_Store` et `._*` passent tels quels au serveur, comme avec sshfs.
+- `.DS_Store` et `._*` passent tels quels au serveur, comme avec sshfs, sauf si le profil active `hide_macos_metadata` (désactivé par défaut). Le masquage ne touche que ces noms exacts (octets, sans normalisation) :
+  - `readdir` ne les liste pas ; `lookup` répond `NotFound` sans requête SFTP ;
+  - créer un fichier, un dossier ou un lien de ce nom, ou renommer vers ce nom, est refusé (`PermissionDenied`) sans requête SFTP ;
+  - renommer depuis ce nom, ou le supprimer, répond `NotFound` sans requête SFTP ;
+  - un `rmdir` refusé parce que le dossier n'est pas vide relit le dossier distant : s'il ne reste que des métadonnées macOS, elles sont supprimées et le `rmdir` est refait une fois ; sinon, `NotEmpty`. Sans ce nettoyage, le Finder ne pourrait pas supprimer un dossier qui contient des `._*` cachés.
 
 ### Reconnexion
 
@@ -226,7 +231,7 @@ Le serveur NFS écoute uniquement sur loopback et filtre les identités AUTH_SYS
 
 Fichier `config.toml`, dans `~/Library/Application Support/amarre/` (macOS) ou `%APPDATA%\amarre\` (Windows).
 
-Champs : `id` (uuid), `name`, `host`, `port`, `user`, `remote_path`, `mount_point`, `auth = agent | key { path } | password`, `auto_mount`.
+Champs : `id` (uuid), `name`, `host`, `port`, `user`, `remote_path`, `mount_point`, `auth = agent | key { path } | password`, `auto_mount`, `hide_macos_metadata` (masquage de `.DS_Store` et `._*`, §3 ; `false` si absent).
 
 Réglages globaux dans le même fichier : `launch_at_login`, `language = auto | fr | en`, `theme = system | light | dark`.
 
@@ -407,4 +412,3 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
 - Adaptateur FSKit natif sur macOS 26+, branché sur le même `RemoteFs`.
 - Linux (FUSE via `fuser`), quand GPUI Linux sera ciblé.
 - Fonctionnalités écartées de la v1 (§1, hors périmètre), à reprendre selon les retours.
-- Fichiers AppleDouble `._*` et `.DS_Store` écrits par macOS sur le distant via NFS : option de masquage (à la `noappledouble` de macFUSE) à trancher au plan 2 ; le plan 1 les laisse passer.

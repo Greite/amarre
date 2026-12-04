@@ -145,6 +145,7 @@ impl TestServer {
             mount_point: MountTarget::Path(std::env::temp_dir().join("amarre-bench-mnt")),
             auth,
             auto_mount: false,
+            hide_macos_metadata: false,
         }
     }
 

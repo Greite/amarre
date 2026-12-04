@@ -572,7 +572,12 @@ mod mounted {
         commands: &mut mpsc::UnboundedReceiver<Input>,
         output: &Output,
     ) -> i32 {
-        let fs = RemoteFs::new(session.clone(), root, cfg!(windows));
+        let fs = RemoteFs::new(
+            session.clone(),
+            root,
+            cfg!(windows),
+            profile.hide_macos_metadata,
+        );
         let read_only = !fs.can_fsync();
         let path = match &profile.mount_point {
             MountTarget::Path(path) => path.to_string_lossy().into_owned(),

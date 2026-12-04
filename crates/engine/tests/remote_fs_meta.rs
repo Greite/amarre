@@ -12,7 +12,7 @@ use support::{TestServer, open_session};
 async fn mount(server: &TestServer, follow_symlinks: bool) -> Arc<RemoteFs> {
     let session = open_session(server).await;
     let root = session.resolve_root("/home/test").await.unwrap();
-    RemoteFs::new(session, root, follow_symlinks)
+    RemoteFs::new(session, root, follow_symlinks, false)
 }
 
 fn names(fs_listing: &engine::fs::Listing) -> Vec<&[u8]> {
@@ -317,7 +317,7 @@ async fn fallback_rename_without_posix_rename() {
     let session = open_session(&server).await;
     assert!(!session.extensions().posix_rename);
     let root = session.resolve_root("/home/test").await.unwrap();
-    let fs = RemoteFs::new(session, root, false);
+    let fs = RemoteFs::new(session, root, false, false);
 
     fs.rename(ROOT, b"a", ROOT, b"b").await.unwrap();
     assert_eq!(server.exec("cat b"), "AAAA");

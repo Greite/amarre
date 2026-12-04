@@ -14,6 +14,9 @@ pub struct Profile {
     pub mount_point: MountTarget,
     pub auth: Auth,
     pub auto_mount: bool,
+    /// Hides `.DS_Store` and `._*` from the volume, like macFUSE's `noappledouble`.
+    #[serde(default)]
+    pub hide_macos_metadata: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

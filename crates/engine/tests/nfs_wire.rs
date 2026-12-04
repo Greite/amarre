@@ -43,7 +43,7 @@ fn ok<T, E>(r: Nfs3Result<T, E>) -> Result<T, nfsstat3> {
 
 async fn serve_session(session: Arc<Session>) -> Conn {
     let root = session.resolve_root("/home/test").await.unwrap();
-    let adapter = NfsAdapter::new(RemoteFs::new(session, root, false));
+    let adapter = NfsAdapter::new(RemoteFs::new(session, root, false, false));
     let (port, _task) = serve(adapter, EXPORT, GENERATION).await.unwrap();
     // SAFETY: getuid/getgid cannot fail and touch no memory.
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };

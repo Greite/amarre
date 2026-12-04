@@ -33,7 +33,7 @@ async fn mount_with(server: &TestServer, cfg: SessionConfig) -> (Arc<Session>, A
     };
     let session = open_reconnecting(server, transport, cfg).await;
     let root = session.resolve_root("/home/test").await.unwrap();
-    (session.clone(), RemoteFs::new(session, root, false))
+    (session.clone(), RemoteFs::new(session, root, false, false))
 }
 
 /// Runs `op` against a frozen server, unfrozen as soon as the session is found lost: `op`'s

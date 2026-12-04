@@ -15,7 +15,7 @@ use support::{TestServer, open_session};
 async fn adapter(server: &TestServer) -> NfsAdapter {
     let session = open_session(server).await;
     let root = session.resolve_root("/home/test").await.unwrap();
-    NfsAdapter::new(RemoteFs::new(session, root, false))
+    NfsAdapter::new(RemoteFs::new(session, root, false, false))
 }
 
 #[tokio::test]
@@ -118,7 +118,7 @@ async fn readdirplus_resumes_after_removed_cookie() {
     server.exec("mkdir d && touch d/a d/b d/c d/e d/f");
     let session = open_session(&server).await;
     let root = session.resolve_root("/home/test").await.unwrap();
-    let fs = RemoteFs::new(session, root, false);
+    let fs = RemoteFs::new(session, root, false, false);
     let a = NfsAdapter::new(fs.clone());
     let d = a.lookup(&ROOT.into(), &b"d"[..].into()).await.unwrap();
     let all = list(&a, d.as_u64(), 0).await.unwrap();

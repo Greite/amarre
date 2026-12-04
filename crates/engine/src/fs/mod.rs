@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use russh_sftp::client::error::Error as SftpError;
-use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
+use russh_sftp::protocol::{File, FileAttributes, OpenFlags, StatusCode};
 use tokio::sync::broadcast;
 
 use attr::sftp_time;
@@ -72,6 +72,7 @@ pub struct RemoteFs {
     /// Absolute remote path of the mount root, raw bytes.
     root: Vec<u8>,
     follow_symlinks: bool,
+    hide_macos_metadata: bool,
     ext: Extensions,
     requests: AtomicU64,
     write_errors: broadcast::Sender<(Vec<u8>, ErrorKind)>,
@@ -90,6 +91,11 @@ fn check_name(name: &[u8]) -> Result<()> {
         return Err(Error::Io("invalid file name".into()));
     }
     Ok(())
+}
+
+/// `.DS_Store`, or a name that starts with `._` (exact bytes, no normalization).
+pub fn is_macos_metadata(name: &[u8]) -> bool {
+    name == b".DS_Store" || name.starts_with(b"._")
 }
 
 fn join(dir: &[u8], name: &[u8]) -> Vec<u8> {
@@ -113,7 +119,12 @@ fn is_eof(e: &SftpError) -> bool {
 
 impl RemoteFs {
     /// Spawns the handle sweeper: call inside a Tokio runtime.
-    pub fn new(session: Arc<Session>, root: Vec<u8>, follow_symlinks: bool) -> Arc<RemoteFs> {
+    pub fn new(
+        session: Arc<Session>,
+        root: Vec<u8>,
+        follow_symlinks: bool,
+        hide_macos_metadata: bool,
+    ) -> Arc<RemoteFs> {
         let ext = session.extensions();
         let restricted_io = session
             .restricted_handles()
@@ -122,6 +133,7 @@ impl RemoteFs {
             session,
             root,
             follow_symlinks,
+            hide_macos_metadata,
             ext,
             requests: AtomicU64::new(0),
             write_errors: broadcast::channel(WRITE_ERROR_BACKLOG).0,
@@ -160,6 +172,11 @@ impl RemoteFs {
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap()
+    }
+
+    /// `name` is hidden by the profile's `hide_macos_metadata`.
+    fn hidden(&self, name: &[u8]) -> bool {
+        self.hide_macos_metadata && is_macos_metadata(name)
     }
 
     pub(crate) fn operation_deadline(&self) -> tokio::time::Instant {
@@ -363,6 +380,9 @@ impl RemoteFs {
 
     async fn lookup_once(&self, parent: Ino, name: &[u8]) -> Result<Attr> {
         let rel = self.child(parent, name)?;
+        if self.hidden(name) {
+            return Err(Error::NotFound);
+        }
         self.lookup_rel(&rel).await
     }
 
@@ -428,26 +448,10 @@ impl RemoteFs {
             return Ok(l);
         }
         let dir = self.path_of(ino)?;
-        let remote = self.remote(&dir);
         let epoch = self.state().epoch;
         let ch = self.channels().await?;
-        self.tick();
-        let handle = ch.meta.opendir(remote).await?.handle;
-        let mut files = Vec::new();
-        let read = loop {
-            self.tick();
-            match ch.meta.readdir(handle.clone()).await {
-                Ok(name) => files.extend(name.files),
-                Err(e) if is_eof(&e) => break Ok(()),
-                Err(e) => break Err(Error::from(e)),
-            }
-        };
-        self.tick();
-        let closed = ch.meta.close(handle).await;
-        read?;
-        closed?;
-
-        files.retain(|f| f.filename.as_bytes() != b"." && f.filename.as_bytes() != b"..");
+        let mut files = self.list_remote(&ch, self.remote(&dir)).await?;
+        files.retain(|f| !self.hidden(f.filename.as_bytes()));
         if self.follow_symlinks {
             for f in files.iter_mut().filter(|f| f.attrs.is_symlink()) {
                 let target = self.remote(&join(&dir, f.filename.as_bytes()));
@@ -482,6 +486,27 @@ impl RemoteFs {
             st.listings.insert(ino, listing.clone(), now);
         }
         Ok(listing)
+    }
+
+    /// Entries of the remote directory `remote`, without `.` and `..`.
+    async fn list_remote(&self, ch: &SftpChannels, remote: Vec<u8>) -> Result<Vec<File>> {
+        self.tick();
+        let handle = ch.meta.opendir(remote).await?.handle;
+        let mut files = Vec::new();
+        let read = loop {
+            self.tick();
+            match ch.meta.readdir(handle.clone()).await {
+                Ok(name) => files.extend(name.files),
+                Err(e) if is_eof(&e) => break Ok(()),
+                Err(e) => break Err(Error::from(e)),
+            }
+        };
+        self.tick();
+        let closed = ch.meta.close(handle).await;
+        read?;
+        closed?;
+        files.retain(|f| f.filename.as_bytes() != b"." && f.filename.as_bytes() != b"..");
+        Ok(files)
     }
 
     pub async fn readlink(&self, ino: Ino) -> Result<Vec<u8>> {
@@ -573,6 +598,9 @@ impl RemoteFs {
         truncate: bool,
     ) -> Result<Attr> {
         let rel = self.child(parent, name)?;
+        if self.hidden(name) {
+            return Err(Error::PermissionDenied);
+        }
         let remote = self.remote(&rel);
         let mut flags = OpenFlags::CREATE | OpenFlags::WRITE;
         if exclusive {
@@ -637,6 +665,9 @@ impl RemoteFs {
 
     async fn mkdir_once(&self, parent: Ino, name: &[u8], perm: u16) -> Result<Attr> {
         let rel = self.child(parent, name)?;
+        if self.hidden(name) {
+            return Err(Error::PermissionDenied);
+        }
         let attrs = FileAttributes {
             permissions: Some(perm.into()),
             ..FileAttributes::empty()
@@ -659,6 +690,9 @@ impl RemoteFs {
 
     async fn symlink_once(&self, parent: Ino, name: &[u8], target: &[u8]) -> Result<Attr> {
         let rel = self.child(parent, name)?;
+        if self.hidden(name) {
+            return Err(Error::PermissionDenied);
+        }
         let ch = self.channels().await?;
         self.close_conflicts(&ch).await?;
         self.tick();
@@ -679,6 +713,9 @@ impl RemoteFs {
 
     async fn remove_once(&self, parent: Ino, name: &[u8]) -> Result<()> {
         let rel = self.child(parent, name)?;
+        if self.hidden(name) {
+            return Err(Error::NotFound);
+        }
         let ch = self.channels().await?;
         self.close_conflicts(&ch).await?;
         self.tick();
@@ -724,17 +761,52 @@ impl RemoteFs {
 
     async fn rmdir_once(&self, parent: Ino, name: &[u8]) -> Result<()> {
         let rel = self.child(parent, name)?;
+        if self.hidden(name) {
+            return Err(Error::NotFound);
+        }
         let ch = self.channels().await?;
         self.close_conflicts(&ch).await?;
+        let r = self.rmdir_remote(&ch, &rel).await;
+        // Hidden leftovers (`._*` written by the Finder) would make an empty-looking directory
+        // impossible to remove: drop them, only when nothing else remains, and retry once.
+        if !(self.hide_macos_metadata && matches!(r, Err(Error::NotEmpty))) {
+            return r;
+        }
+        if !self.clear_metadata(&ch, &rel).await? {
+            return r;
+        }
+        self.rmdir_remote(&ch, &rel).await
+    }
+
+    async fn rmdir_remote(&self, ch: &SftpChannels, rel: &[u8]) -> Result<()> {
         self.tick();
-        let r = ch.meta.rmdir(self.remote(&rel)).await;
-        match self.removed(&rel, r.map(drop).map_err(Error::from)) {
-            Err(e) => Err(match self.exists_or(e, &rel).await {
+        let r = ch.meta.rmdir(self.remote(rel)).await;
+        match self.removed(rel, r.map(drop).map_err(Error::from)) {
+            Err(e) => Err(match self.exists_or(e, rel).await {
                 Error::AlreadyExists => Error::NotEmpty,
                 e => e,
             }),
             ok => ok,
         }
+    }
+
+    /// Removes the entries of directory `rel` if they are all macOS metadata; `false`, removing
+    /// nothing, otherwise.
+    // ponytail: removes files only; a metadata-named directory fails the removal (`Io`).
+    async fn clear_metadata(&self, ch: &SftpChannels, rel: &[u8]) -> Result<bool> {
+        let remote = self.remote(rel);
+        let files = self.list_remote(ch, remote.clone()).await?;
+        if !files
+            .iter()
+            .all(|f| is_macos_metadata(f.filename.as_bytes()))
+        {
+            return Ok(false);
+        }
+        for f in files {
+            self.tick();
+            ch.meta.remove(join(&remote, f.filename.as_bytes())).await?;
+        }
+        Ok(true)
     }
 
     /// Removal done (or already done: `NotFound`): `rel` and its subtree lose their inos, and
@@ -775,6 +847,12 @@ impl RemoteFs {
     ) -> Result<()> {
         let from = self.child(from_parent, from_name)?;
         let to = self.child(to_parent, to_name)?;
+        if self.hidden(from_name) {
+            return Err(Error::NotFound);
+        }
+        if self.hidden(to_name) {
+            return Err(Error::PermissionDenied);
+        }
         let (rfrom, rto) = (self.remote(&from), self.remote(&to));
         let ch = self.channels().await?;
         self.close_conflicts(&ch).await?;
@@ -862,5 +940,28 @@ mod deadline_tests {
         })
         .await;
         drop(held);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_macos_metadata;
+
+    #[test]
+    fn hidden_names_rule() {
+        for name in [&b".DS_Store"[..], b"._a", b"._"] {
+            assert!(
+                is_macos_metadata(name),
+                "{:?}",
+                String::from_utf8_lossy(name)
+            );
+        }
+        for name in [&b".DS_Store2"[..], b"a._b", b"_.a", b".ds_store"] {
+            assert!(
+                !is_macos_metadata(name),
+                "{:?}",
+                String::from_utf8_lossy(name)
+            );
+        }
     }
 }
