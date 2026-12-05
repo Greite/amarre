@@ -28,6 +28,11 @@ pub const CONTEXT: &str = "Amarre";
 /// list toggles the selected mount.
 pub const LIST_CONTEXT: &str = "ProfileList";
 
+/// Over the macOS blur or Mica: with `sidebar::secondary_text`, every sidebar text stays at
+/// 4.5:1 or more over a black (light theme) or white (dark theme) backdrop, except the filter
+/// placeholder (docs/spikes.md, « Fond flouté et contraste »).
+pub const SIDEBAR_OPACITY: f32 = 0.92;
+
 /// "cmd-<key>" on macOS, "ctrl-<key>" elsewhere: for every KeyBinding and every test that
 /// presses a shortcut.
 pub fn shortcut(key: &str) -> String {
@@ -67,10 +72,8 @@ pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(600.)), cx)),
             window_min_size: Some(size(px(720.), px(480.))),
-            // macOS: opaque, the blur let dark backdrops pull the sidebar's secondary text under
-            // 4.5:1 in the light theme (docs/spikes.md, « Fond flouté et contraste »).
             window_background: if cfg!(target_os = "macos") {
-                WindowBackgroundAppearance::Opaque
+                WindowBackgroundAppearance::Blurred
             } else {
                 WindowBackgroundAppearance::MicaBackdrop
             },
@@ -81,16 +84,14 @@ pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
             cx.new(|cx| MainWindow::new(state, window, cx))
         }) {
             // gpui-component's Root paints the opaque theme background over the whole window,
-            // hiding Mica: cleared there, the panes paint their own backgrounds.
+            // hiding the backdrop: cleared here, the panes paint their own backgrounds.
             Ok((window, _)) => {
-                if cfg!(windows) {
-                    let _ = window.update(cx, |_, window, cx| {
-                        gpui_kit::base::Root::update(window, cx, |root, _, cx| {
-                            root.style().background = Some(transparent_black().into());
-                            cx.notify();
-                        })
-                    });
-                }
+                let _ = window.update(cx, |_, window, cx| {
+                    gpui_kit::base::Root::update(window, cx, |root, _, cx| {
+                        root.style().background = Some(transparent_black().into());
+                        cx.notify();
+                    })
+                });
             }
             Err(e) => {
                 tracing::error!("cannot open the main window: {e}");
@@ -179,7 +180,7 @@ impl Render for MainWindow {
                             .child(
                                 div()
                                     .size_full()
-                                    .bg(theme.sidebar.opacity(0.85))
+                                    .bg(theme.sidebar.opacity(SIDEBAR_OPACITY))
                                     .child(self.sidebar.clone()),
                             ),
                     )

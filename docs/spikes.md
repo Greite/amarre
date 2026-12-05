@@ -143,9 +143,15 @@ Spike du 2026-12-01 : `spikes/gpui-tray`, une fenêtre GPUI (`Label` avec un com
 
 ### Fond flouté et contraste
 
-- Mesuré le 2026-12-05 (Task 11, macOS 27.2) : gpui retire la teinte et la saturation du `NSVisualEffectView` (`remove_layer_background`), le fond flouté est donc la fenêtre ou le bureau derrière, brut. La barre latérale peint `sidebar` à 85 % par-dessus ; sur fond blanc, la capture donne 250 en clair et 46 en sombre, conforme au calcul (0,85 × barre + 0,15 × fond).
+- Mesuré le 2026-12-05 (Task 11, macOS 27.2) : gpui retire la teinte et la saturation du `NSVisualEffectView` (`remove_layer_background`), le fond flouté est donc la fenêtre ou le bureau derrière, brut. La barre latérale peignait alors `sidebar` à 85 % (valeur de la Task 9) par-dessus ; sur fond blanc, la capture donne 250 en clair et 46 en sombre, conforme au calcul (0,85 × barre + 0,15 × fond).
 - Pire cas en clair, fond noir derrière (un terminal sombre) : barre à 212, ligne d'état en `muted_foreground` (`#737373`) à **3,2:1**, sous le seuil de 4,5:1. En sombre, le pire fond (blanc) donne 46 contre `#a3a3a3` : 5,4:1.
-- Décision : fenêtre `Opaque` sur macOS, le `Root` y peint le fond du thème (barre à 85 % sur `#ffffff` → 4,6:1 en clair, 7,8:1 en sombre, mesurés sur capture). Windows garde `MicaBackdrop` (matériau teinté par le système, non mesuré ici) et l'effacement du fond du `Root`.
+- Décision de l'utilisateur : garder le flou macOS et régler le contraste. La barre passe à 92 % (`SIDEBAR_OPACITY`) et la ligne d'état prend `muted_foreground` rapproché de 15 % de `foreground` (`secondary_text`, plus sombre en clair, plus clair en sombre).
+- Calcul (fond composé = 0,92 × barre + 0,08 × fond derrière, contraste WCAG) :
+  - clair sur fond noir : barre à 230, ligne d'état à 99 → **4,8:1** (4,7:1 sur la ligne sélectionnée, `list_active` par-dessus) ; nom (`sidebar_foreground`) 14,4:1 ;
+  - sombre sur fond blanc : barre à 30, ligne d'état à 176 → **7,7:1** (7,1:1 sélectionnée) ; nom 15,4:1.
+  - Avec `muted_foreground` seul, il faudrait une barre à 99 % en clair ; aucune opacité n'est donc imposée par la ligne d'état réglée, 92 % est la valeur choisie par l'utilisateur.
+- Limite : le texte indicatif du filtre (« Filtrer ») vient de l'`Input` de gpui-component, qui lit `muted_foreground` dans le thème global, sans réglage par élément : **3,8:1** en clair sur fond noir (6,6:1 en sombre). Le champ porte aussi l'icône de recherche.
+- Captures (fond d'écran derrière la fenêtre) : ligne d'état mesurée à 99 en clair et 176 en sombre, conforme au calcul.
 
 ### Vérifications
 

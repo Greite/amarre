@@ -140,6 +140,13 @@ impl Render for Sidebar {
     }
 }
 
+/// State line color: `muted_foreground` moved 15 % toward `foreground` (darker in the light
+/// theme, lighter in the dark one), for 4.5:1 over the worst blurred backdrop.
+fn secondary_text(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    theme.muted_foreground.blend(theme.foreground.opacity(0.15))
+}
+
 pub struct ProfileList {
     state: Entity<AppState>,
     query: String,
@@ -219,7 +226,7 @@ impl ListDelegate for ProfileList {
                             div()
                                 .text_xs()
                                 .truncate()
-                                .text_color(cx.theme().muted_foreground)
+                                .text_color(secondary_text(cx))
                                 .child(text),
                         ),
                 ),

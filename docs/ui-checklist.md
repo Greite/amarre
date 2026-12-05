@@ -7,7 +7,7 @@ Manual checks an agent cannot perform (clicks, Dock, menus, dialogs, notificatio
 ### App shell (Task 9)
 
 - [ ] `cargo run -p amarre`: the window opens centered at 900 × 600, transparent title bar with traffic lights, two empty panes (sidebar on the left), theme follows the OS.
-- [ ] The window is opaque (no blur since Task 11, see `docs/spikes.md`, « Fond flouté et contraste »); any text stays readable.
+- [ ] The sidebar is slightly translucent (blurred desktop behind it); the detail pane is opaque; the sidebar text, grey state lines included, stays readable over a dark window behind it in the light theme and over a white one in the dark theme.
 - [ ] Switching the OS between light and dark changes the window's theme live.
 - [ ] Dragging the divider resizes the sidebar between 180 and 400 points; the window cannot shrink below 720 × 480.
 - [ ] Closing the window (red button or ⌘W) removes the Dock icon; the process stays alive (`pgrep -f amarre`).
