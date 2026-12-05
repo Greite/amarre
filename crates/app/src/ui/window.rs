@@ -62,6 +62,21 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
 }
 
+/// macOS blur; Mica on Windows 11 22H2 (build 22621) or later. Before that build Mica is a
+/// silent no-op: the window stays opaque, or the sidebar would blend unblurred with what is
+/// behind it.
+fn window_background() -> WindowBackgroundAppearance {
+    #[cfg(windows)]
+    if windows_version::OsVersion::current().build < 22621 {
+        return WindowBackgroundAppearance::Opaque;
+    }
+    if cfg!(target_os = "macos") {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::MicaBackdrop
+    }
+}
+
 /// Opens the main window, or activates it if it exists.
 pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
     #[cfg(target_os = "macos")]
@@ -69,14 +84,11 @@ pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
     if let Some(window) = cx.windows().first() {
         let _ = window.update(cx, |_, window, _| window.activate_window());
     } else {
+        let background = window_background();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(600.)), cx)),
             window_min_size: Some(size(px(720.), px(480.))),
-            window_background: if cfg!(target_os = "macos") {
-                WindowBackgroundAppearance::Blurred
-            } else {
-                WindowBackgroundAppearance::MicaBackdrop
-            },
+            window_background: background,
             ..TitleBar::window_options()
         };
         let state = state.clone();
@@ -86,12 +98,14 @@ pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
             // gpui-component's Root paints the opaque theme background over the whole window,
             // hiding the backdrop: cleared here, the panes paint their own backgrounds.
             Ok((window, _)) => {
-                let _ = window.update(cx, |_, window, cx| {
-                    gpui_kit::base::Root::update(window, cx, |root, _, cx| {
-                        root.style().background = Some(transparent_black().into());
-                        cx.notify();
-                    })
-                });
+                if background != WindowBackgroundAppearance::Opaque {
+                    let _ = window.update(cx, |_, window, cx| {
+                        gpui_kit::base::Root::update(window, cx, |root, _, cx| {
+                            root.style().background = Some(transparent_black().into());
+                            cx.notify();
+                        })
+                    });
+                }
             }
             Err(e) => {
                 tracing::error!("cannot open the main window: {e}");

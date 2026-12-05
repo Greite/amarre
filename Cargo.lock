@@ -308,6 +308,7 @@ dependencies = [
  "tray-icon",
  "uuid",
  "windows-native-keyring-store",
+ "windows-version",
 ]
 
 [[package]]

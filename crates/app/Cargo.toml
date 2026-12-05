@@ -25,6 +25,7 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1"
+windows-version = "=0.1.7"
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 gpui-kit = "=0.12.0"

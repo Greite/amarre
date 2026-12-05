@@ -51,6 +51,7 @@ Same profiles as the tray, plus one with `host = "127.0.0.1"`, `port = 1` (fails
 
 - [ ] `amarre.exe`: the window opens centered at 900 × 600 with the custom title bar (minimize, maximize, close icons drawn), two empty panes, theme follows the OS.
 - [ ] Windows 11 22H2 or later: Mica shows through the sidebar; the detail pane is opaque; any text stays readable.
+- [ ] Windows 10, or Windows 11 before 22H2 (build < 22621): the window is opaque, nothing from the desktop or other windows shows through the sidebar.
 - [ ] Switching the OS between light and dark changes the window's theme live.
 - [ ] Dragging the divider resizes the sidebar between 180 and 400 px; the window cannot shrink below 720 × 480.
 - [ ] Ctrl+W closes the window; the process stays alive (Task Manager).
