@@ -51,16 +51,24 @@ impl ImportList {
             .filter(|(_, c)| **c)
             .map(|(h, _)| h.clone())
             .collect();
-        let saved = self.state.update(cx, |s, cx| {
+        let (saved, skipped) = self.state.update(cx, |s, cx| {
             let profiles = import::to_profiles(&picked, &s.config.profiles);
+            let skipped = picked.len() - profiles.len();
             let first = profiles.first().map(|p| p.id);
             let saved = s.add_profiles(profiles, cx);
             if first.is_some() {
                 s.select(first, cx);
             }
-            saved
+            (saved, skipped)
         });
         window.close_dialog(cx);
+        // Only on Windows: hosts left without a free drive letter.
+        if skipped > 0 {
+            let note = Notification::warning(t!("import.skipped_body"))
+                .title(t!("import.skipped_title", count = skipped))
+                .autohide(false);
+            window.push_notification(note, cx);
+        }
         if let Err(e) = saved {
             tracing::warn!("cannot save the config: {e}");
             let note = Notification::error(error_message(ErrorKind::Io))
@@ -107,14 +115,16 @@ impl Render for ImportList {
             .when(empty, |this| {
                 this.child(SharedString::from(t!("import.none")))
             })
-            .child(
-                v_flex()
-                    .id("import-hosts")
-                    .gap_2()
-                    .max_h(px(320.))
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
+            .when(!empty, |this| {
+                this.child(
+                    v_flex()
+                        .id("import-hosts")
+                        .gap_2()
+                        .max_h(px(320.))
+                        .overflow_y_scroll()
+                        .children(rows),
+                )
+            })
             .child(
                 DialogFooter::new()
                     .child(DialogClose::new().trigger(|b| b.label(t!("form.cancel"))))

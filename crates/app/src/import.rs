@@ -43,7 +43,9 @@ pub fn to_profiles(hosts: &[ImportedHost], existing: &[Profile]) -> Vec<Profile>
     let me = current_user();
     let mut out = Vec::with_capacity(hosts.len());
     for h in hosts {
-        let mount_point = match default_mount(&h.alias, &taken) {
+        // A separator in the alias would nest the folder under ~/Mounts.
+        let name = h.alias.replace(['/', '\\'], "-");
+        let mount_point = match default_mount(&name, &taken) {
             MountChoice::Path(text) => MountTarget::Path(expand(&text)),
             MountChoice::Drive(Some(c)) => MountTarget::Drive(c),
             MountChoice::Drive(None) => continue,
@@ -164,6 +166,18 @@ mod tests {
         points.push(existing[0].mount_point.clone());
         let distinct: HashSet<String> = points.iter().map(|m| format!("{m:?}")).collect();
         assert_eq!(distinct.len(), 4);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn separators_in_alias_do_not_nest_mount_point() {
+        let p = to_profiles(&[host("a/b\\c", None, None)], &[]);
+        let MountTarget::Path(path) = &p[0].mount_point else {
+            panic!("folder mount point expected");
+        };
+        assert_eq!(path.file_name().unwrap(), "a-b-c");
+        assert_eq!(path.parent().unwrap().file_name().unwrap(), "Mounts");
+        assert_eq!(p[0].name, "a/b\\c");
     }
 
     #[cfg(unix)]

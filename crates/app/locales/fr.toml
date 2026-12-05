@@ -118,9 +118,11 @@ key_relative = "Saisissez le chemin complet de la clé privée, par exemple ~/.s
 path_not_utf8 = "Ce chemin contient des caractères qu'Amarre ne sait pas traiter. Choisissez un chemin qui n'en contient pas."
 
 [import]
-title = "Importer"
+title = "Importer depuis ~/.ssh/config"
 none = "Aucun nouvel hôte dans ~/.ssh/config."
 confirm = "Importer %{count}"
+skipped_title = "%{count} hôtes n'ont pas été importés"
+skipped_body = "Aucune lettre de lecteur n'est libre. Libérez une lettre, ou créez ces connexions avec un dossier comme point de montage."
 
 [detail]
 since = "depuis %{duration}"

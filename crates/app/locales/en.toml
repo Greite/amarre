@@ -118,9 +118,11 @@ key_relative = "Enter the full path of the private key, for example ~/.ssh/id_ed
 path_not_utf8 = "This path contains characters Amarre cannot handle. Choose a path whose name has none."
 
 [import]
-title = "Import"
+title = "Import from ~/.ssh/config"
 none = "No new host in ~/.ssh/config."
 confirm = "Import %{count}"
+skipped_title = "%{count} hosts were not imported"
+skipped_body = "No drive letter is free. Free a drive letter, or create these connections with a folder mount point."
 
 [detail]
 since = "for %{duration}"

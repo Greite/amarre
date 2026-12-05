@@ -84,9 +84,10 @@ impl Sidebar {
 
     /// Profiles, states and selection changed in `AppState`: rows and highlight follow.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let profiles = &self.state.read(cx).config.profiles;
-        self.importable = if profiles.is_empty() {
-            import::candidates(import::read_hosts(), profiles).len()
+        // ponytail: re-read on every notify while empty; cache if a huge or network-mounted
+        // config ever stutters.
+        self.importable = if self.state.read(cx).config.profiles.is_empty() {
+            import::read_hosts().len()
         } else {
             0
         };

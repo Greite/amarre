@@ -91,7 +91,7 @@ With no profile and a `~/.ssh/config` holding a few concrete hosts (one with `Us
 
 - [ ] The empty screen shows "Import N hosts" (tooltip "Import from ~/.ssh/config") under "New Connection", N being the number of concrete `Host` aliases; with one host it reads "Import 1 host"; without `~/.ssh/config` (or without a concrete host) the button is absent.
 - [ ] Clicking it opens "Import from ~/.ssh/config": one checked box per host with its alias and `user@host:port` in monospace (the session's user when `User` is absent). Unchecking a box lowers the count of "Import N"; with every box unchecked the button is disabled. "Cancel" and Escape close without importing.
-- [ ] "Import N" creates one profile per checked host and selects the first: name = alias, remote path "~", mount point ~/Mounts/<alias> (distinct, "<alias> 2" when taken), key authentication with the `IdentityFile` when that file exists, the SSH agent otherwise.
+- [ ] "Import N" creates one profile per checked host and selects the first: name = alias, remote path "~", mount point ~/Mounts/<alias> (distinct, "<alias> 2" when taken; a `/` in the alias becomes `-`), key authentication with the `IdentityFile` when that file exists, the SSH agent otherwise.
 - [ ] A second import (Settings, Task 16) no longer offers the imported hosts; when every host is imported it shows "No new host in ~/.ssh/config." and only "Cancel".
 
 ## Windows
@@ -140,3 +140,4 @@ With no profile and a `~/.ssh/config` holding a few concrete hosts (one with `Us
 ### Import from ~/.ssh/config (Task 15)
 
 - [ ] With `%USERPROFILE%\.ssh\config`, the empty screen's "Import N hosts", the dialog, the created profiles (each on its own free drive letter, from Z: down) and a second import behave as on macOS.
+- [ ] With fewer free drive letters than checked hosts, "Import N" creates one profile per free letter and shows a warning "<k> hosts were not imported" that says to free a drive letter or use a folder mount point.
