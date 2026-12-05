@@ -32,9 +32,9 @@ pub fn toast(notice: &Notice) -> Notification {
         .autohide(false)
 }
 
-/// Subscribes to `AppEvent::Notify`. Called in `run` right after the AppState is created, before
-/// any emission; also posts `startup_notice` as a system notification (the window still takes
-/// it for its toast).
+/// Subscribes to `AppEvent::Notify`. Called in `run` after the AppState's own subscription and
+/// `tray::install`, before any emission; also posts `startup_notice` as a system notification
+/// (the window still takes it for its toast).
 pub fn install(state: &Entity<AppState>, cx: &mut App) {
     if let Some(notice) = &state.read(cx).startup_notice {
         cx.show_system_notification(system(notice));
@@ -54,8 +54,11 @@ pub fn install(state: &Entity<AppState>, cx: &mut App) {
     // the app never posts those.
     let state = state.clone();
     cx.on_system_notification_response(move |response, cx| {
-        // The tag is the profile id; "config" (startup notice) only opens the window.
-        if let Ok(id) = Uuid::parse_str(&response.tag) {
+        // The tag is the profile id; "config" (startup notice) or a profile deleted since then
+        // only opens the window.
+        if let Ok(id) = Uuid::parse_str(&response.tag)
+            && state.read(cx).config.profiles.iter().any(|p| p.id == id)
+        {
             state.update(cx, |s, cx| s.select(Some(id), cx));
         }
         open_main_window(&state, cx);
@@ -82,11 +85,34 @@ mod tests {
         }
     }
 
+    fn profile(name: &str) -> engine::profile::Profile {
+        engine::profile::Profile {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            host: "h.example".into(),
+            port: 22,
+            user: "u".into(),
+            remote_path: "/".into(),
+            mount_point: engine::profile::MountTarget::Path(format!("/tmp/amarre-{name}").into()),
+            auth: engine::profile::Auth::Password,
+            auto_mount: false,
+            hide_macos_metadata: false,
+        }
+    }
+
     fn setup(cx: &mut TestAppContext) -> (Entity<AppState>, tempfile::TempDir) {
+        setup_with(cx, Config::default(), None)
+    }
+
+    fn setup_with(
+        cx: &mut TestAppContext,
+        config: Config,
+        startup: Option<Notice>,
+    ) -> (Entity<AppState>, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let state =
-            cx.new(|cx| AppState::new(Config::default(), path, "/nonexistent/amarre".into(), cx));
+        let state = cx.new(|cx| AppState::new(config, path, "/nonexistent/amarre".into(), cx));
+        state.update(cx, |s, _| s.startup_notice = startup);
         cx.update(|cx| {
             gpui_kit::init(cx);
             // The test platform, like macOS and Windows, posts nothing without an identity.
@@ -94,6 +120,18 @@ mod tests {
             install(&state, cx);
         });
         (state, dir)
+    }
+
+    #[gpui_kit::test]
+    fn startup_notice_posted_and_kept(cx: &mut TestAppContext) {
+        let n = notice("config", "unreadable");
+        let (state, _dir) = setup_with(cx, Config::default(), Some(n.clone()));
+        assert_eq!(cx.delivered_system_notifications(), [system(&n)]);
+        // Still there for the window's toast.
+        assert_eq!(
+            state.read_with(cx, |s, _| s.startup_notice.clone()),
+            Some(n)
+        );
     }
 
     #[test]
@@ -141,14 +179,32 @@ mod tests {
 
     #[gpui_kit::test]
     fn click_selects_profile_and_opens_window(cx: &mut TestAppContext) {
-        let (state, _dir) = setup(cx);
-        let id = Uuid::new_v4();
+        let (a, b) = (profile("a"), profile("b"));
+        let config = Config {
+            profiles: vec![a, b.clone()],
+            ..Config::default()
+        };
+        let (state, _dir) = setup_with(cx, config, None);
         cx.simulate_system_notification_response(SystemNotificationResponse {
-            tag: id.to_string().into(),
+            tag: b.id.to_string().into(),
             action_id: None,
         });
         cx.run_until_parked();
-        assert_eq!(state.read_with(cx, |s, _| s.selected()), Some(id));
+        assert_eq!(state.read_with(cx, |s, _| s.selected()), Some(b.id));
+        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+    }
+
+    /// `remove_profile` notifies with the id it just removed when its save fails.
+    #[gpui_kit::test]
+    fn click_for_deleted_profile_only_opens_window(cx: &mut TestAppContext) {
+        let (state, _dir) = setup(cx);
+        let dead = Uuid::new_v4();
+        cx.simulate_system_notification_response(SystemNotificationResponse {
+            tag: dead.to_string().into(),
+            action_id: None,
+        });
+        cx.run_until_parked();
+        assert_eq!(state.read_with(cx, |s, _| s.selected()), None);
         assert_eq!(cx.update(|cx| cx.windows().len()), 1);
     }
 }

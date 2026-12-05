@@ -113,7 +113,7 @@ Every dialog appears without animation and its buttons are labelled in the app's
 
 System notifications need the development bundle: `bash scripts/macos-dev-bundle.sh`, then launch with `open target/debug/Amarre.app` (quit any `cargo run` instance first). Full-disk failure: a mounted profile whose remote folder sits on the throwaway 64 MiB disk image of plan 1 (`/Volumes/amarre-small`, served by the local sshd).
 
-- [ ] First notice after launching the bundle: macOS asks to allow notifications from "Amarre"; allow them.
+- [ ] First notice after launching the bundle: macOS asks to allow notifications from "Amarre"; allow them, then trigger the failure again (the notice posted while macOS was asking is probably not shown).
 - [ ] Filling the mounted folder (copy a file larger than 64 MiB into it) shows a red toast in the window, "A write failed on <name>" with the path and cause, and a system notification with the same text.
 - [ ] Repeated failures on the same profile keep one toast and one entry in Notification Center for that profile (the newest replaces the older), not a burst.
 - [ ] With the window closed (⌘W), the same failure still shows the system notification; clicking it opens the window with that profile selected. With the window open on another profile, clicking it selects the failing profile.
