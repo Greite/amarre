@@ -109,6 +109,16 @@ Every dialog appears without animation and its buttons are labelled in the app's
 - [ ] "Import from ~/.ssh/config" closes Settings and opens the import dialog.
 - [ ] "About Amarre" shows the name, "Version 0.1.0", "License: MIT OR Apache-2.0", the repository link (opens the browser) and the BSD-3-Clause notices, `nfs3_server` included, in a scrolling list.
 
+### Notifications (Task 17)
+
+System notifications need the development bundle: `bash scripts/macos-dev-bundle.sh`, then launch with `open target/debug/Amarre.app` (quit any `cargo run` instance first). Full-disk failure: a mounted profile whose remote folder sits on the throwaway 64 MiB disk image of plan 1 (`/Volumes/amarre-small`, served by the local sshd).
+
+- [ ] First notice after launching the bundle: macOS asks to allow notifications from "Amarre"; allow them.
+- [ ] Filling the mounted folder (copy a file larger than 64 MiB into it) shows a red toast in the window, "A write failed on <name>" with the path and cause, and a system notification with the same text.
+- [ ] Repeated failures on the same profile keep one toast and one entry in Notification Center for that profile (the newest replaces the older), not a burst.
+- [ ] With the window closed (⌘W), the same failure still shows the system notification; clicking it opens the window with that profile selected. With the window open on another profile, clicking it selects the failing profile.
+- [ ] An unreadable `config.toml` (as in Task 9) also posts a system notification "The settings file could not be read"; clicking it opens the window.
+
 ## Windows
 
 ### App shell (Task 9)
@@ -164,3 +174,8 @@ Every dialog appears without animation and its buttons are labelled in the app's
 - [ ] With "Launch at login" on and a profile with "Mount at launch", sign out and back in: Amarre starts with no window, its tray icon appears and the profile is mounted.
 - [ ] "Open Logs Folder" opens `%APPDATA%\amarre\logs` in the Explorer.
 - [ ] "About Amarre" (in Settings) shows the version, the license, the repository link, "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos" with the link https://github.com/winfsp/winfsp, and the BSD-3-Clause notices (`sha1_smol` included, no `nfs3_server`).
+
+### Notifications (Task 17)
+
+- [ ] The plan-1 full-disk failure (64 MiB VHD as `S:`, `WriteFile` then `CloseHandle` without flush on the mounted drive) shows the red toast in the window and a Windows notification from "Amarre" with the same text (no bundle or installer needed).
+- [ ] Repeated failures on the same profile replace its notification instead of stacking; clicking the notification opens the window on that profile, also when the window was closed.

@@ -17,7 +17,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use crate::config::{self, Loaded};
 use crate::ui::state::{AppEvent, AppState, Notice};
 use crate::ui::window::{self, About, OpenSettings, Quit, open_in_main_window, open_main_window};
-use crate::ui::{about, login, settings, tray};
+use crate::ui::{about, login, notifications, settings, tray};
 use crate::{i18n, instance, vault};
 
 pub const APP_ID: &str = "io.github.greite.amarre";
@@ -113,8 +113,9 @@ pub fn run(background: bool) -> ! {
             AppEvent::Notify(_) => {}
         })
         .detach();
-        // Tray, then notifications (Task 17), before any emission.
+        // Tray, then notifications, before any emission (after `startup_notice` is set).
         tray::install(&state, cx);
+        notifications::install(&state, cx);
 
         let quit = state.clone();
         cx.on_action(move |_: &Quit, cx| quit.update(cx, |s, cx| s.quit(cx)));

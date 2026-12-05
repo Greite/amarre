@@ -5,6 +5,7 @@ pub mod app;
 pub mod detail;
 pub mod import_dialog;
 pub mod login;
+pub mod notifications;
 pub mod profile_form;
 pub mod prompts;
 pub mod settings;

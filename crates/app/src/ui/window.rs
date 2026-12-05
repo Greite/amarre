@@ -1,6 +1,5 @@
 //! The main window: title bar, sidebar and detail panes, window actions.
 
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::{ActiveTheme, Theme, ThemeMode, TitleBar, WindowExt, v_flex};
 use gpui_kit::*;
@@ -8,10 +7,11 @@ use gpui_kit::*;
 use crate::config::ThemeChoice;
 use crate::ui::detail::Detail;
 use crate::ui::import_dialog;
+use crate::ui::notifications;
 use crate::ui::prompts;
 use crate::ui::settings;
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
-use crate::ui::state::{AppState, Notice};
+use crate::ui::state::AppState;
 
 actions!(
     amarre,
@@ -171,7 +171,7 @@ impl MainWindow {
         // this constructor returns.
         if let Some(notice) = state.update(cx, |s, _| s.startup_notice.take()) {
             window.defer(cx, move |window, cx| {
-                window.push_notification(notification(notice), cx)
+                window.push_notification(notifications::toast(&notice), cx)
             });
         }
         let focus = cx.focus_handle();
@@ -203,15 +203,6 @@ impl MainWindow {
             _prompts: prompts,
         }
     }
-}
-
-fn notification(notice: Notice) -> Notification {
-    let note = if notice.error {
-        Notification::error(notice.body)
-    } else {
-        Notification::info(notice.body)
-    };
-    note.title(notice.title).autohide(false)
 }
 
 impl Render for MainWindow {
