@@ -177,6 +177,9 @@ pub struct Supervisor {
     pub(crate) last_start: Option<(Key, bool)>,
     #[cfg(test)]
     pub(crate) last_reply: Option<(Key, u32, PromptAnswer, bool)>,
+    /// Every reply, in order (Task 14).
+    #[cfg(test)]
+    pub(crate) replies: Vec<(Key, PromptAnswer)>,
 }
 
 impl Supervisor {
@@ -192,6 +195,8 @@ impl Supervisor {
             last_start: None,
             #[cfg(test)]
             last_reply: None,
+            #[cfg(test)]
+            replies: Vec::new(),
         };
         (supervisor, rx)
     }
@@ -294,6 +299,7 @@ impl Supervisor {
         #[cfg(test)]
         {
             self.last_reply = Some((key, prompt, answer.clone(), remember));
+            self.replies.push((key, answer.clone()));
         }
         let slot = rec
             .prompts

@@ -82,6 +82,7 @@ Against the local sshd of Task 13, with a password profile and a key profile who
 - [ ] Two profiles asking at once (mount both from the tray): their dialogs come one after the other, each for its own profile.
 - [ ] A prompt left open while the worker dies (`pkill -f 'amarre --mount'`): the dialog closes by itself.
 - [ ] With the window closed, a mount from the tray that needs a password opens the window with its dialog.
+- [ ] Closing the window (red button or ⌘W) while a password dialog is open cancels it: the mount fails at once (no endless "Connecting…" in the tray), and the next mount that needs a password opens the window again.
 - [ ] Force unmount: open the mounted folder in the Terminal (`cd` into it), then "Unmount": "Force unmount <name>?" with "Files are open on <name>. Forcing the unmount may lose unsaved changes." Enter and Escape cancel (the volume stays mounted); "Force" (red) unmounts.
 
 ### Import from ~/.ssh/config (Task 15)

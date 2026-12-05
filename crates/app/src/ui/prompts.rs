@@ -30,31 +30,56 @@ enum Shown {
 /// Opens the dialog of the head of the prompt queue (then of the force confirmation) and
 /// closes it once the state moves on. Dialog callbacks answer and return `false`: closing is
 /// left to this observer, so a dialog never outlives its prompt nor closes another one.
-pub fn watch(state: &Entity<AppState>, window: &mut Window, cx: &mut App) -> Subscription {
+///
+/// When the view holding the subscription is released (the main window closes: red button,
+/// ⌘W, both through `Window::remove_window`), every queued prompt is rejected and the force
+/// confirmation declined: no worker waits on a dialog nobody can see, and the next prompt
+/// starts a new queue, which shows the window again.
+pub fn watch<V: 'static>(
+    state: &Entity<AppState>,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> Subscription {
     let shown = Rc::new(Cell::new(None));
     // The window may open on a queued prompt: synced once the Root that holds dialogs exists.
     let (first, first_shown) = (state.clone(), shown.clone());
     window.defer(cx, move |window, cx| sync(&first, &first_shown, window, cx));
-    window.observe(state, cx, move |state, window, cx| {
+    let observe = window.observe(state, cx, move |state, window, cx| {
         sync(&state, &shown, window, cx)
-    })
+    });
+    let state = state.clone();
+    let release = cx.on_release(move |_, cx| dismiss_all(&state, cx));
+    Subscription::join(observe, release)
+}
+
+/// Rejects each queued prompt with its own Key and id, then declines the force confirmation.
+fn dismiss_all(state: &Entity<AppState>, cx: &mut App) {
+    state.update(cx, |s, cx| {
+        while let Some((key, id)) = s.prompt().map(|p| (p.key, p.prompt)) {
+            s.answer(key, id, PromptAnswer::Reject, false, cx);
+        }
+        s.resolve_force(false, cx);
+    });
 }
 
 fn sync(state: &Entity<AppState>, shown: &Cell<Option<Shown>>, window: &mut Window, cx: &mut App) {
     let s = state.read(cx);
-    let prompt = s.prompt().cloned();
-    let force = s.confirm_force().map(|id| {
-        let name = s.config.profiles.iter().find(|p| p.id == id);
-        (id, name.map(|p| p.name.clone()).unwrap_or_default())
-    });
-    let want = match (&prompt, &force) {
+    let want = match (s.prompt(), s.confirm_force()) {
         (Some(p), _) => Some(Shown::Prompt(p.key, p.prompt)),
-        (None, Some((id, _))) => Some(Shown::Force(*id)),
+        (None, Some(id)) => Some(Shown::Force(id)),
         (None, None) => None,
     };
     if shown.get() == want {
         return;
     }
+    let prompt = s.prompt().cloned();
+    let force = match want {
+        Some(Shown::Force(id)) => {
+            let p = s.config.profiles.iter().find(|p| p.id == id);
+            Some(p.map(|p| p.name.clone()).unwrap_or_default())
+        }
+        _ => None,
+    };
     // ponytail: closes the topmost dialog, ours: its modal layer blocks opening another above
     // it. A per-dialog close if a dialog can ever open over a prompt.
     if shown.replace(want).is_some() {
@@ -62,7 +87,7 @@ fn sync(state: &Entity<AppState>, shown: &Cell<Option<Shown>>, window: &mut Wind
     }
     match (prompt, force) {
         (Some(p), _) => open_prompt(state, p, window, cx),
-        (None, Some((_, name))) => open_force(state, name, window, cx),
+        (None, Some(name)) => open_force(state, name, window, cx),
         (None, None) => {}
     }
 }
@@ -275,8 +300,11 @@ fn open_force(state: &Entity<AppState>, name: String, window: &mut Window, cx: &
 
 #[cfg(test)]
 mod tests {
+    use engine::error::ErrorKind;
     use engine::profile::{Auth, MountTarget, Profile, Secret};
-    use engine::worker::protocol::{Event, PromptAnswer, PromptKind};
+    use engine::worker::protocol::{Event, MountState, PromptAnswer, PromptKind};
+    use gpui_kit::component::WindowExt;
+    use gpui_kit::component::input::AnyInputState;
     use gpui_kit::{
         AnyWindowHandle, AppContext, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
         VisualTestContext,
@@ -285,7 +313,7 @@ mod tests {
     use uuid::Uuid;
 
     use crate::config::Config;
-    use crate::supervisor::{Key, Run, WorkerMsg};
+    use crate::supervisor::{Key, Run, Status, WorkerMsg};
     use crate::ui::state::AppState;
     use crate::ui::window::{bind_keys, open_main_window};
     use crate::vault;
@@ -293,6 +321,7 @@ mod tests {
     struct Fixture {
         state: Entity<AppState>,
         window: AnyWindowHandle,
+        profile: Profile,
         key: Key,
         _dir: TempDir,
     }
@@ -344,25 +373,72 @@ mod tests {
             Self {
                 state,
                 window,
+                profile,
                 key,
                 _dir: dir,
             }
         }
 
-        fn send(&self, cx: &mut TestAppContext, msg: WorkerMsg) {
-            let key = self.key;
+        /// A second faked run: the profile's Test run.
+        fn second(&self, cx: &mut TestAppContext) -> Key {
+            let profile = self.profile.clone();
+            self.state.update(cx, |s, _| {
+                s.supervisor().fake_start(Run::Test, &profile, false)
+            });
+            Key {
+                id: profile.id,
+                run: Run::Test,
+            }
+        }
+
+        fn send_to(&self, cx: &mut TestAppContext, key: Key, msg: WorkerMsg) {
             self.state.update(cx, |s, cx| s.handle(key, msg, cx));
             cx.run_until_parked();
         }
 
-        fn prompt(&self, cx: &mut TestAppContext, kind: PromptKind) {
-            self.send(cx, WorkerMsg::Event(Event::Prompt { id: 1, kind }));
+        fn send(&self, cx: &mut TestAppContext, msg: WorkerMsg) {
+            self.send_to(cx, self.key, msg);
         }
 
+        fn prompt_to(&self, cx: &mut TestAppContext, key: Key, id: u32, kind: PromptKind) {
+            self.send_to(cx, key, WorkerMsg::Event(Event::Prompt { id, kind }));
+        }
+
+        fn prompt(&self, cx: &mut TestAppContext, kind: PromptKind) {
+            self.prompt_to(cx, self.key, 1, kind);
+        }
+
+        /// Mounted, then an unmount refused because files are open.
+        fn force(&self, cx: &mut TestAppContext) {
+            let mounted = MountState::Mounted {
+                path: "/tmp/amarre".into(),
+                read_only: false,
+            };
+            self.send(cx, WorkerMsg::Event(Event::State { state: mounted }));
+            self.send(
+                cx,
+                WorkerMsg::Event(Event::UnmountFailed {
+                    error: ErrorKind::MountPointBusy,
+                    detail: String::new(),
+                }),
+            );
+        }
+
+        fn vcx(&self, cx: &TestAppContext) -> VisualTestContext {
+            VisualTestContext::from_window(self.window, cx)
+        }
+
+        /// A prompt dialog is painted.
         fn dialog(&self, cx: &mut TestAppContext) -> bool {
-            let mut vcx = VisualTestContext::from_window(self.window, cx);
+            let mut vcx = self.vcx(cx);
             vcx.update(|window, cx| window.draw(cx).clear(cx));
             vcx.debug_bounds("prompt-dialog").is_some()
+        }
+
+        /// Any dialog is open: the force confirmation has no prompt body.
+        fn any_dialog(&self, cx: &mut TestAppContext) -> bool {
+            self.vcx(cx)
+                .update(|window, cx| window.has_active_dialog(cx))
         }
 
         fn keys(&self, cx: &mut TestAppContext, keys: &str) {
@@ -372,7 +448,7 @@ mod tests {
 
         /// Down then up: a focused button or checkbox activates on the key release.
         fn press(&self, cx: &mut TestAppContext, key: &str) {
-            let mut vcx = VisualTestContext::from_window(self.window, cx);
+            let mut vcx = self.vcx(cx);
             let os = vcx.update(|_, cx| cx.platform_info().os);
             let keystroke = Keystroke::parse_with_os(key, os).unwrap();
             vcx.simulate_event(KeyDownEvent {
@@ -384,8 +460,23 @@ mod tests {
             cx.run_until_parked();
         }
 
+        fn head(&self, cx: &mut TestAppContext) -> Option<Key> {
+            self.state.read_with(cx, |s, _| s.prompt().map(|p| p.key))
+        }
+
         fn queued(&self, cx: &mut TestAppContext) -> bool {
-            self.state.read_with(cx, |s, _| s.prompt().is_some())
+            self.head(cx).is_some()
+        }
+
+        fn confirm_force(&self, cx: &mut TestAppContext) -> Option<Uuid> {
+            self.state.read_with(cx, |s, _| s.confirm_force())
+        }
+
+        /// Not Unmounting: no forced unmount was sent.
+        fn still_mounted(&self, cx: &mut TestAppContext) -> bool {
+            let id = self.key.id;
+            self.state
+                .read_with(cx, |s, _| matches!(s.status(id), Status::Mounted { .. }))
         }
 
         fn last_reply(&self, cx: &mut TestAppContext) -> Option<(PromptAnswer, bool)> {
@@ -396,6 +487,10 @@ mod tests {
                     .map(|(_, _, answer, remember)| (answer.clone(), *remember))
             })
         }
+
+        fn replies(&self, cx: &mut TestAppContext) -> Vec<(Key, PromptAnswer)> {
+            self.state.update(cx, |s, _| s.supervisor().replies.clone())
+        }
     }
 
     fn host_key(previous: Option<&str>) -> PromptKind {
@@ -403,6 +498,12 @@ mod tests {
             host: "a.example".into(),
             fingerprint: "SHA256:new".into(),
             previous: previous.map(Into::into),
+        }
+    }
+
+    fn secret(value: &str) -> PromptAnswer {
+        PromptAnswer::Secret {
+            value: Secret::new(value.into()),
         }
     }
 
@@ -439,17 +540,86 @@ mod tests {
         assert_eq!(f.last_reply(cx), Some((PromptAnswer::Accept, false)));
     }
 
+    /// Enter from the field answers and empties it.
     #[gpui_kit::test]
     fn secret_prompt_sends_remember(cx: &mut TestAppContext) {
         let f = Fixture::new(cx);
         f.prompt(cx, PromptKind::Password);
-        f.keys(cx, "p w tab");
+        f.keys(cx, "tab");
         f.press(cx, "space");
+        f.keys(cx, "shift-tab p w");
+        let input = match f.vcx(cx).update(|window, cx| window.focused_input(cx)) {
+            Some(AnyInputState::Input(input)) => input,
+            _ => panic!("the password field has focus"),
+        };
+        assert_eq!(input.read_with(cx, |i, _| i.value()), "pw");
         f.keys(cx, "enter");
         assert!(!f.queued(cx));
-        let secret = PromptAnswer::Secret {
-            value: Secret::new("pw".into()),
-        };
-        assert_eq!(f.last_reply(cx), Some((secret, true)));
+        assert_eq!(f.last_reply(cx), Some((secret("pw"), true)));
+        assert_eq!(input.read_with(cx, |i, _| i.value()), "");
+    }
+
+    #[gpui_kit::test]
+    fn queued_prompts_are_shown_one_after_the_other(cx: &mut TestAppContext) {
+        let f = Fixture::new(cx);
+        let second = f.second(cx);
+        f.prompt(cx, host_key(None));
+        f.prompt_to(cx, second, 2, PromptKind::Password);
+        f.keys(cx, "enter");
+        assert!(f.dialog(cx));
+        assert_eq!(f.head(cx), Some(second));
+        f.keys(cx, "p w enter");
+        assert!(!f.dialog(cx));
+        assert_eq!(
+            f.replies(cx),
+            [(f.key, PromptAnswer::Accept), (second, secret("pw"))]
+        );
+    }
+
+    /// Cancel is the default: Enter, Escape, and Enter on "Force" decline; Tab then Space on
+    /// "Force" forces.
+    #[gpui_kit::test]
+    fn force_dialog_defaults_to_cancel(cx: &mut TestAppContext) {
+        for keys in ["enter", "escape", "tab enter"] {
+            let f = Fixture::new(cx);
+            f.force(cx);
+            assert!(f.any_dialog(cx), "{keys}");
+            f.keys(cx, keys);
+            assert_eq!(f.confirm_force(cx), None, "{keys}");
+            assert!(!f.any_dialog(cx), "{keys}");
+            assert!(f.still_mounted(cx), "{keys}");
+        }
+        let f = Fixture::new(cx);
+        f.force(cx);
+        f.keys(cx, "tab");
+        f.press(cx, "space");
+        assert_eq!(f.confirm_force(cx), None);
+        assert!(!f.still_mounted(cx));
+    }
+
+    /// Closing the window (red button and ⌘W both end in `remove_window`) rejects every
+    /// queued prompt with its own Key and declines the force confirmation.
+    #[gpui_kit::test]
+    fn closing_the_window_rejects_pending_prompts(cx: &mut TestAppContext) {
+        let f = Fixture::new(cx);
+        f.force(cx);
+        let second = f.second(cx);
+        f.prompt(cx, PromptKind::Password);
+        f.prompt_to(cx, second, 2, host_key(None));
+        f.window
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+        assert!(cx.update(|cx| cx.windows().is_empty()));
+        assert!(!f.queued(cx));
+        assert_eq!(
+            f.replies(cx),
+            [
+                (f.key, PromptAnswer::Reject),
+                (second, PromptAnswer::Reject)
+            ]
+        );
+        assert_eq!(f.confirm_force(cx), None);
+        assert!(f.still_mounted(cx));
     }
 }
