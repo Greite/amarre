@@ -55,6 +55,12 @@ mount_point_busy = "mount point busy"
 win_fsp_missing = "WinFsp missing"
 io = "input/output error"
 
+[sidebar]
+filter = "Filter"
+new = "New Connection"
+settings = "Settings"
+empty = "No connections"
+
 [tray]
 unmount_all = "Unmount All"
 open = "Open Amarre…"

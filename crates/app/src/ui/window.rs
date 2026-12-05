@@ -6,6 +6,7 @@ use gpui_kit::component::{ActiveTheme, Theme, ThemeMode, TitleBar, WindowExt, v_
 use gpui_kit::*;
 
 use crate::config::ThemeChoice;
+use crate::ui::sidebar::{Sidebar, SidebarEvent};
 use crate::ui::state::{AppState, Notice};
 
 actions!(
@@ -23,7 +24,8 @@ actions!(
 
 /// Key context of the main window's root element.
 pub const CONTEXT: &str = "Amarre";
-/// Key context of the profile list (Task 11): Enter toggles the selected mount there.
+/// Key context of the sidebar, around gpui-component's `List` (context "List"): Enter on the
+/// list toggles the selected mount.
 pub const LIST_CONTEXT: &str = "ProfileList";
 
 /// "cmd-<key>" on macOS, "ctrl-<key>" elsewhere: for every KeyBinding and every test that
@@ -46,7 +48,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(key("n"), NewProfile, Some(CONTEXT)),
         KeyBinding::new(key("s"), Save, Some(CONTEXT)),
         KeyBinding::new(key("o"), OpenInFiles, Some(CONTEXT)),
-        KeyBinding::new("enter", ToggleMount, Some(LIST_CONTEXT)),
+        // Same depth as the List's own Enter → Confirm, bound later: wins. A click still
+        // confirms (selects) without toggling.
+        KeyBinding::new("enter", ToggleMount, Some("ProfileList > List")),
         KeyBinding::new(key("w"), CloseWindow, Some(CONTEXT)),
     ]);
     #[cfg(target_os = "macos")]
@@ -63,8 +67,10 @@ pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(600.)), cx)),
             window_min_size: Some(size(px(720.), px(480.))),
+            // macOS: opaque, the blur let dark backdrops pull the sidebar's secondary text under
+            // 4.5:1 in the light theme (docs/spikes.md, « Fond flouté et contraste »).
             window_background: if cfg!(target_os = "macos") {
-                WindowBackgroundAppearance::Blurred
+                WindowBackgroundAppearance::Opaque
             } else {
                 WindowBackgroundAppearance::MicaBackdrop
             },
@@ -75,14 +81,16 @@ pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
             cx.new(|cx| MainWindow::new(state, window, cx))
         }) {
             // gpui-component's Root paints the opaque theme background over the whole window,
-            // hiding the backdrop: cleared here, the panes paint their own backgrounds.
+            // hiding Mica: cleared there, the panes paint their own backgrounds.
             Ok((window, _)) => {
-                let _ = window.update(cx, |_, window, cx| {
-                    gpui_kit::base::Root::update(window, cx, |root, _, cx| {
-                        root.style().background = Some(transparent_black().into());
-                        cx.notify();
-                    })
-                });
+                if cfg!(windows) {
+                    let _ = window.update(cx, |_, window, cx| {
+                        gpui_kit::base::Root::update(window, cx, |root, _, cx| {
+                            root.style().background = Some(transparent_black().into());
+                            cx.notify();
+                        })
+                    });
+                }
             }
             Err(e) => {
                 tracing::error!("cannot open the main window: {e}");
@@ -95,9 +103,11 @@ pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
 
 struct MainWindow {
     state: Entity<AppState>,
+    sidebar: Entity<Sidebar>,
     /// Window shortcuts dispatch from the focused element: without focus, only the Root's.
     focus: FocusHandle,
     _appearance: Subscription,
+    _focus_lost: Subscription,
 }
 
 impl MainWindow {
@@ -121,10 +131,16 @@ impl MainWindow {
         }
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        // A focused child that leaves the tree leaves focus nowhere: window shortcuts would die.
+        let focus_lost = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx));
+        let sidebar = cx.new(|cx| Sidebar::new(state.clone(), window, cx));
+        sidebar.update(cx, |s, cx| s.focus(window, cx));
         Self {
             state,
+            sidebar,
             focus,
             _appearance: appearance,
+            _focus_lost: focus_lost,
         }
     }
 }
@@ -145,6 +161,12 @@ impl Render for MainWindow {
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(cx.listener(|this, _: &Filter, window, cx| {
+                this.sidebar.update(cx, |s, cx| s.focus(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &NewProfile, _, cx| {
+                this.sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::New))
+            }))
             .size_full()
             .text_color(theme.foreground)
             .child(TitleBar::new())
@@ -154,7 +176,12 @@ impl Render for MainWindow {
                         resizable_panel()
                             .size(px(240.))
                             .size_range(px(180.)..px(400.))
-                            .child(div().size_full().bg(theme.sidebar.opacity(0.85))),
+                            .child(
+                                div()
+                                    .size_full()
+                                    .bg(theme.sidebar.opacity(0.85))
+                                    .child(self.sidebar.clone()),
+                            ),
                     )
                     .child(resizable_panel().child(div().size_full().bg(theme.background))),
             )
@@ -186,6 +213,50 @@ mod tests {
             open_main_window(&state, cx);
         });
         let window = cx.update(|cx| cx.windows()[0]);
+        cx.simulate_keystrokes(window, &shortcut("w"));
+        assert!(cx.update(|cx| cx.windows().is_empty()));
+    }
+
+    /// The filter field has focus; removing the last profile drops it from the tree.
+    #[gpui_kit::test]
+    fn shortcuts_survive_removed_focus(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = engine::profile::Profile {
+            id: uuid::Uuid::new_v4(),
+            name: "a".into(),
+            host: "a.example".into(),
+            port: 22,
+            user: "u".into(),
+            remote_path: "/".into(),
+            mount_point: engine::profile::MountTarget::Path("/tmp/amarre-a".into()),
+            auth: engine::profile::Auth::Password,
+            auto_mount: false,
+            hide_macos_metadata: false,
+        };
+        let config = Config {
+            profiles: vec![profile],
+            ..Config::default()
+        };
+        let state = cx.new(|cx| {
+            AppState::new(
+                config,
+                dir.path().join("config.toml"),
+                "/nonexistent/amarre".into(),
+                cx,
+            )
+        });
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+            open_main_window(&state, cx);
+        });
+        let window = cx.update(|cx| cx.windows()[0]);
+        cx.run_until_parked();
+        state.update(cx, |s, cx| {
+            s.config.profiles.clear();
+            cx.notify();
+        });
+        cx.run_until_parked();
         cx.simulate_keystrokes(window, &shortcut("w"));
         assert!(cx.update(|cx| cx.windows().is_empty()));
     }

@@ -7,7 +7,7 @@ Manual checks an agent cannot perform (clicks, Dock, menus, dialogs, notificatio
 ### App shell (Task 9)
 
 - [ ] `cargo run -p amarre`: the window opens centered at 900 × 600, transparent title bar with traffic lights, two empty panes (sidebar on the left), theme follows the OS.
-- [ ] The sidebar is slightly translucent (blurred desktop behind it); the detail pane is opaque; any text stays readable.
+- [ ] The window is opaque (no blur since Task 11, see `docs/spikes.md`, « Fond flouté et contraste »); any text stays readable.
 - [ ] Switching the OS between light and dark changes the window's theme live.
 - [ ] Dragging the divider resizes the sidebar between 180 and 400 points; the window cannot shrink below 720 × 480.
 - [ ] Closing the window (red button or ⌘W) removes the Dock icon; the process stays alive (`pgrep -f amarre`).
@@ -32,6 +32,19 @@ Needs at least two profiles in `config.toml` (the profile form comes with Task 1
 - [ ] "Open Amarre…" opens the window, or brings it to the front.
 - [ ] "Quit" unmounts everything, removes the icon and ends the process.
 
+### Sidebar (Task 11)
+
+Same profiles as the tray, plus one with `host = "127.0.0.1"`, `port = 1` (fails at once).
+
+- [ ] Each row shows the state shape, the name and the state line in grey: ○ Unmounted, ◌ (turning) while connecting, ● Mounted, ▲ red on failure; the state reads without color.
+- [ ] At launch the first profile is selected and the filter field has focus; ⌘F puts the focus back in it from anywhere in the window.
+- [ ] Typing in the filter narrows the list by name, host or user, ignoring case; the selection stays while its profile is visible; clearing the field shows every profile again.
+- [ ] ↑ and ↓ move the selection (from the filter field too); Enter mounts the selected profile, Enter again unmounts it. A click selects without mounting.
+- [ ] Tab and Shift+Tab reach the filter, "New Connection" and the Settings button; the focused control shows a visible focus ring.
+- [ ] Hovering the Settings icon shows the "Settings" tooltip ("Réglages" in French); "New Connection" shows its ⌘N shortcut in its tooltip.
+- [ ] With System Settings → Accessibility → Display → Reduce motion on, the connecting spinner is static.
+- [ ] With no profiles: "No connections" ("Aucune connexion") and a "New Connection" button, no import button yet.
+
 ## Windows
 
 ### App shell (Task 9)
@@ -51,3 +64,9 @@ Needs at least two profiles in `config.toml` (the profile form comes with Task 1
 - [ ] Clicking a profile mounts it, clicking it again unmounts it; the glyph follows (◌, ●, ○).
 - [ ] While a mount is reconnecting or failed, the icon shows a dot in its bottom-right corner.
 - [ ] "Unmount All", "Open Amarre…" and "Quit" behave as on macOS; "Quit" removes the icon.
+
+### Sidebar (Task 11)
+
+- [ ] Rows, filter, ↑ ↓ Enter, Tab focus ring and the empty screen behave as on macOS, with Ctrl+F and Ctrl+N.
+- [ ] The sidebar text stays readable over Mica in light and dark themes (secondary grey line included).
+- [ ] With Settings → Accessibility → Visual effects → Animation effects off, the connecting spinner is static.

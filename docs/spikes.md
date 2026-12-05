@@ -141,6 +141,12 @@ Spike du 2026-12-01 : `spikes/gpui-tray`, une fenêtre GPUI (`Label` avec un com
 - Windows : `Blurred` passe par `SetWindowCompositionAttribute` (API non documentée) ; Mica et Mica Alt par `DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)`, **ignorés silencieusement avant le build 22621** (Windows 11 22H2). Pas de Mica sur Windows 10.
 - Pour que Mica ou le flou se voient, le thème doit peindre un fond translucide ; le thème par défaut de gpui-component est opaque.
 
+### Fond flouté et contraste
+
+- Mesuré le 2026-12-05 (Task 11, macOS 27.2) : gpui retire la teinte et la saturation du `NSVisualEffectView` (`remove_layer_background`), le fond flouté est donc la fenêtre ou le bureau derrière, brut. La barre latérale peint `sidebar` à 85 % par-dessus ; sur fond blanc, la capture donne 250 en clair et 46 en sombre, conforme au calcul (0,85 × barre + 0,15 × fond).
+- Pire cas en clair, fond noir derrière (un terminal sombre) : barre à 212, ligne d'état en `muted_foreground` (`#737373`) à **3,2:1**, sous le seuil de 4,5:1. En sombre, le pire fond (blanc) donne 46 contre `#a3a3a3` : 5,4:1.
+- Décision : fenêtre `Opaque` sur macOS, le `Root` y peint le fond du thème (barre à 85 % sur `#ffffff` → 4,6:1 en clair, 7,8:1 en sombre, mesurés sur capture). Windows garde `MicaBackdrop` (matériau teinté par le système, non mesuré ici) et l'effacement du fond du `Root`.
+
 ### Vérifications
 
 - **macOS 27.2 arm64, thème système sombre (implémenteur)** : build et `clippy -D warnings` propres avec 1.100.1 ; le processus reste vivant ; la fenêtre de 420 × 241 points s'affiche centrée, en thème sombre, barre de titre transparente avec feux tricolores, `Input` et `Button` rendus ; l'icône (carré bleu) est présente dans la barre des menus. Non vérifié par l'implémenteur (agent sans droit d'accessibilité pour cliquer) : réponse du menu du tray, compteur, survie à la fermeture de la fenêtre, « Quitter », bascule clair/sombre à chaud.

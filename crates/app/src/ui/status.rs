@@ -1,6 +1,9 @@
 //! State shape and text (spec §6): never the color alone.
 
 use engine::config::SessionConfig;
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
+use gpui_kit::{AnyElement, App, IntoElement, Styled, div, px};
 use rust_i18n::t;
 
 use crate::i18n::error_cause;
@@ -52,6 +55,35 @@ pub fn status_view(status: &Status) -> (Shape, String) {
         Status::Unmounted => (Shape::Ring, t!("status.unmounted")),
     };
     (shape, text.into_owned())
+}
+
+/// 12 px element: filled `success` dot, `warning` spinner (static under reduced motion),
+/// `danger` triangle, `muted_foreground` ring.
+pub fn shape_element(shape: Shape, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let size = px(12.);
+    match shape {
+        Shape::Filled => div()
+            .size(size)
+            .rounded_full()
+            .bg(theme.success)
+            .into_any_element(),
+        Shape::Spinner => Spinner::new()
+            .icon(IconName::LoaderCircle)
+            .color(theme.warning)
+            .with_size(size)
+            .into_any_element(),
+        Shape::Triangle => Icon::new(IconName::TriangleAlert)
+            .with_size(size)
+            .text_color(theme.danger)
+            .into_any_element(),
+        Shape::Ring => div()
+            .size(size)
+            .rounded_full()
+            .border_1()
+            .border_color(theme.muted_foreground)
+            .into_any_element(),
+    }
 }
 
 #[cfg(test)]

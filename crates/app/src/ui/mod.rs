@@ -1,6 +1,7 @@
 //! GPUI front end (macOS and Windows).
 
 pub mod app;
+pub mod sidebar;
 pub mod state;
 pub mod status;
 pub mod tray;

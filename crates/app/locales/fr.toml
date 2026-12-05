@@ -55,6 +55,12 @@ mount_point_busy = "point de montage occupé"
 win_fsp_missing = "WinFsp absent"
 io = "erreur d'entrée/sortie"
 
+[sidebar]
+filter = "Filtrer"
+new = "Nouvelle connexion"
+settings = "Réglages"
+empty = "Aucune connexion"
+
 [tray]
 unmount_all = "Tout démonter"
 open = "Ouvrir Amarre…"
