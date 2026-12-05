@@ -57,7 +57,10 @@ pub fn run(background: bool) -> ! {
     };
 
     // 2. App log.
-    if let Err(e) = init_logging(&data_dir.join("logs")) {
+    if let Err(e) = logs_dir()
+        .ok_or_else(|| "no data directory".to_string())
+        .and_then(|dir| init_logging(&dir))
+    {
         eprintln!("amarre: app log disabled: {e}");
     }
 

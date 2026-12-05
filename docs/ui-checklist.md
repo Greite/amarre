@@ -98,7 +98,7 @@ With no profile and a `~/.ssh/config` holding a few concrete hosts (one with `Us
 
 Every dialog appears without animation and its buttons are labelled in the app's language.
 
-- [ ] The "Amarre" menu shows "About Amarre", "Settings…", a separator, then "Quit Amarre" (French: « À propos d'Amarre », « Réglages… », « Quitter Amarre »); "Settings…" and "About Amarre" open the window if it was closed, then their dialog.
+- [ ] The "Amarre" menu shows "About Amarre", "Settings…", a separator, then "Quit Amarre" (French: « À propos d'Amarre », « Réglages… », « Quitter Amarre »); each opens its dialog over the window. With a dialog already open (a password prompt, Settings), choosing either does nothing.
 - [ ] The sidebar's Settings button opens "Settings": "Launch at login" switch, "Language" (Automatic, Français, English), "Theme" (System, Light, Dark), "Open Logs Folder", "Import from ~/.ssh/config" and "About Amarre".
 - [ ] Turning "Launch at login" on creates `~/Library/LaunchAgents/io.github.greite.amarre.plist` (runs the executable with `--background`); turning it off removes it.
 - [ ] With `~/Library/LaunchAgents` made read-only (`chmod a-w`, restored afterwards), turning "Launch at login" on shows the error "Launch at login could not be changed" and the switch stays off.

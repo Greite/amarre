@@ -314,8 +314,9 @@ mod tests {
 
     use crate::config::Config;
     use crate::supervisor::{Key, Run, Status, WorkerMsg};
+    use crate::ui::settings;
     use crate::ui::state::AppState;
-    use crate::ui::window::{bind_keys, open_main_window};
+    use crate::ui::window::{bind_keys, open_in_main_window, open_main_window};
     use crate::vault;
 
     struct Fixture {
@@ -505,6 +506,19 @@ mod tests {
         PromptAnswer::Secret {
             value: Secret::new(value.into()),
         }
+    }
+
+    /// Settings from the menu never stacks over a prompt: the prompt's close stays its own.
+    #[gpui_kit::test]
+    fn menu_dialog_stays_off_prompt(cx: &mut TestAppContext) {
+        let f = Fixture::new(cx);
+        f.prompt(cx, host_key(None));
+        let state = f.state.clone();
+        cx.update(|cx| open_in_main_window(&state, cx, settings::open));
+        cx.run_until_parked();
+        assert!(f.dialog(cx));
+        f.send(cx, WorkerMsg::Exited);
+        assert!(!f.any_dialog(cx));
     }
 
     #[gpui_kit::test]

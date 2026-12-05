@@ -171,10 +171,8 @@ theme_light = "Clair"
 theme_dark = "Sombre"
 open_logs = "Ouvrir le dossier des logs"
 logs_failed = "Impossible de créer le dossier des logs"
-about = "À propos d'Amarre"
 
 [about]
-title = "À propos de %{name}"
 version = "Version %{version}"
 license = "Licence : %{license}"
 winfsp = "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos"

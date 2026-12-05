@@ -44,7 +44,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, |dialog, _, cx| {
         dialog
             .entrance(DialogEntrance::None)
-            .title(SharedString::from(t!("about.title", name = APP_NAME)))
+            .title(SharedString::from(t!("menu.about")))
             .child(content(cx))
     });
 }

@@ -122,8 +122,9 @@ pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
     cx.activate(true);
 }
 
-/// Opens (or activates) the main window, then runs `f` in it: dialogs need its Root. Deferred:
-/// a menu action runs while the focused window is borrowed, and `update` on it would fail.
+/// Opens (or activates) the main window, then runs `f` in it unless a dialog is already open:
+/// prompts close "the topmost dialog" (`prompts::sync`), so nothing may stack over one.
+/// Deferred: a menu action runs while the focused window is borrowed, and `update` would fail.
 pub fn open_in_main_window(
     state: &Entity<AppState>,
     cx: &mut App,
@@ -133,7 +134,11 @@ pub fn open_in_main_window(
     cx.defer(move |cx| {
         open_main_window(&state, cx);
         if let Some(window) = cx.windows().first() {
-            let _ = window.update(cx, |_, window, cx| f(&state, window, cx));
+            let _ = window.update(cx, |_, window, cx| {
+                if !window.has_active_dialog(cx) {
+                    f(&state, window, cx)
+                }
+            });
         }
     });
 }

@@ -190,7 +190,7 @@ impl Render for SettingsView {
                                     import_dialog::open(&state, window, cx);
                                 },
                             ))
-                            .child(Button::new("about").label(t!("settings.about")).on_click(
+                            .child(Button::new("about").label(t!("menu.about")).on_click(
                                 |_, window, cx| {
                                     window.close_dialog(cx);
                                     about::open(window, cx);
