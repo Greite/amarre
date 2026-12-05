@@ -225,6 +225,12 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &NewProfile, _, cx| {
                 this.sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::New))
             }))
+            // From the sidebar too: the form handles Save itself while it has focus.
+            .on_action(cx.listener(|this, action: &Save, window, cx| {
+                if let Some(form) = &this.form {
+                    form.update(cx, |f, cx| f.save(action, window, cx));
+                }
+            }))
             .size_full()
             .text_color(theme.foreground)
             .child(TitleBar::new())

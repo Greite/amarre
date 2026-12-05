@@ -154,7 +154,10 @@ impl Draft {
             AuthChoice::Password => Some(Auth::Password),
             AuthChoice::Key(text) => {
                 let path = expand(text);
-                if path.is_file() {
+                if !path.is_absolute() {
+                    errors.push((Field::KeyPath, "form.error.key_relative"));
+                    None
+                } else if path.is_file() {
                     Some(Auth::Key { path })
                 } else {
                     errors.push((Field::KeyPath, "form.error.key_missing"));
@@ -398,6 +401,11 @@ mod tests {
                 Box::new(move |d| d.auth = AuthChoice::Key(path_text(&missing_key).unwrap())),
                 Field::KeyPath,
                 "form.error.key_missing",
+            ),
+            (
+                Box::new(|d| d.auth = AuthChoice::Key("id_ed25519".into())),
+                Field::KeyPath,
+                "form.error.key_relative",
             ),
         ];
         for (edit, field, key) in cases {

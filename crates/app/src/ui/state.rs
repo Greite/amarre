@@ -48,6 +48,15 @@ pub enum AppEvent {
     Quit,
 }
 
+/// Why `save_profile` refused: nothing changed, in memory or on disk.
+#[derive(Debug)]
+pub enum SaveError {
+    /// The identity changed and the old secrets could not be erased from the vault.
+    Vault(keyring_core::Error),
+    /// `config.toml` could not be written.
+    Write(std::io::Error),
+}
+
 pub struct AppState {
     pub config: Config,
     /// `Loaded::Recovered` at startup: shown by the window on its first render, and by Task 17.
@@ -234,22 +243,27 @@ impl AppState {
     }
 
     /// A changed `Identity` forgets the profile's secrets before the save: a running mount keeps
-    /// its credentials in its worker, the next mount asks again.
+    /// its credentials in its worker, the next mount asks again. Memory changes only once the
+    /// file is written: a failed save leaves the profile unsaved, ready for a retry.
     pub fn save_profile(
         &mut self,
         profile: Profile,
         cx: &mut Context<Self>,
-    ) -> std::io::Result<()> {
-        match self.config.profiles.iter().position(|p| p.id == profile.id) {
+    ) -> Result<(), SaveError> {
+        let mut config = self.config.clone();
+        match config.profiles.iter().position(|p| p.id == profile.id) {
             Some(i) => {
-                if Identity::of(&self.config.profiles[i]) != Identity::of(&profile) {
-                    vault::forget(profile.id).map_err(std::io::Error::other)?;
+                if Identity::of(&config.profiles[i]) != Identity::of(&profile) {
+                    vault::forget(profile.id).map_err(SaveError::Vault)?;
                 }
-                self.config.profiles[i] = profile;
+                config.profiles[i] = profile;
             }
-            None => self.config.profiles.push(profile),
+            None => config.profiles.push(profile),
         }
-        self.save(cx)
+        config::save(&self.config_path, &config).map_err(SaveError::Write)?;
+        self.config = config;
+        cx.notify();
+        Ok(())
     }
 
     /// A mounted profile is unmounted first, then deleted once Unmounted or Failed.
@@ -873,5 +887,30 @@ mod tests {
             .expect("a notification");
         assert_eq!(notice.tag, a.id.to_string());
         assert!(notice.error);
+    }
+
+    /// A write that fails changes nothing in memory: the form can still save again.
+    #[gpui_kit::test]
+    fn failed_write_keeps_memory(cx: &mut TestAppContext) {
+        vault::use_mock();
+        let a = profile("a");
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        let config = Config {
+            profiles: vec![a.clone()],
+            ..Config::default()
+        };
+        // The parent is a regular file: `create_dir_all` fails.
+        let path = file.join("config.toml");
+        let state = cx.new(|cx| AppState::new(config, path, "/nonexistent/amarre".into(), cx));
+        let mut edited = a.clone();
+        edited.name = "b".into();
+        let result = state.update(cx, |s, cx| s.save_profile(edited.clone(), cx));
+        assert!(matches!(result, Err(SaveError::Write(_))));
+        assert_eq!(state.read_with(cx, |s, _| s.config.profiles.clone()), [a]);
+        let new = profile("new");
+        assert!(state.update(cx, |s, cx| s.save_profile(new, cx)).is_err());
+        assert_eq!(state.read_with(cx, |s, _| s.config.profiles.len()), 1);
     }
 }

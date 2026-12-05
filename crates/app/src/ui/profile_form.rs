@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::form::{AuthChoice, Draft, Env, Field, MountChoice, path_text};
 use crate::supervisor::Status;
-use crate::ui::state::AppState;
+use crate::ui::state::{AppState, SaveError};
 use crate::ui::window::Save;
 
 /// Drive letters offered on Windows, as "Z:".
@@ -47,8 +47,11 @@ pub struct ProfileForm {
     auth: usize,
     auto_mount: bool,
     hide_macos_metadata: bool,
-    /// Read once: `read_mount_table` runs `/sbin/mount`.
+    /// `read_mount_table` runs `/sbin/mount`: read when the form opens and when this profile
+    /// goes up or down, never per keystroke.
     mount_table: Vec<String>,
+    /// `mounted()` at the last mount-table read.
+    was_mounted: bool,
     footer: Option<AnyView>,
     /// A picked path that `path_text` refused, until that field changes.
     pick_error: Option<(Field, &'static str)>,
@@ -80,7 +83,16 @@ impl ProfileForm {
             None => (Uuid::new_v4(), Draft::new_default(&taken)),
         };
 
-        let mut subs = vec![cx.observe(&state, |_, _, cx| cx.notify())];
+        // Its own mount coming or going changes the table: a stale entry would block Save.
+        let mut subs = vec![cx.observe(&state, |this, _, cx| {
+            let mounted = this.mounted(cx);
+            if mounted != this.was_mounted {
+                this.was_mounted = mounted;
+                this.mount_table = mount_table();
+            }
+            cx.notify()
+        })];
+        let was_mounted = is_up(state.read(cx), id);
         let mut input = |value: &str, field: Option<Field>, cx: &mut Context<Self>| {
             let input = cx.new(|cx| InputState::new(window, cx).default_value(value.to_owned()));
             subs.push(cx.subscribe(&input, move |this, _, e: &InputEvent, cx| {
@@ -148,6 +160,7 @@ impl ProfileForm {
             auto_mount: draft.auto_mount,
             hide_macos_metadata: draft.hide_macos_metadata,
             mount_table: mount_table(),
+            was_mounted,
             footer: None,
             pick_error,
             notice: None,
@@ -211,16 +224,17 @@ impl ProfileForm {
     }
 
     fn mounted(&self, cx: &App) -> bool {
-        !matches!(
-            self.state.read(cx).status(self.id),
-            Status::Unmounted | Status::Failed { .. }
-        )
+        is_up(self.state.read(cx), self.id)
     }
 
     /// Valid and different from the saved profile.
+    #[cfg(test)]
     fn can_save(&self, cx: &App) -> bool {
-        self.validated(cx)
-            .is_some_and(|p| self.saved(cx) != Some(&p))
+        self.dirty(&self.check(cx), cx)
+    }
+
+    fn dirty(&self, checked: &Result<Profile, Vec<(Field, &'static str)>>, cx: &App) -> bool {
+        checked.as_ref().is_ok_and(|p| self.saved(cx) != Some(p))
     }
 
     fn changed(&mut self, field: Option<Field>, cx: &mut Context<Self>) {
@@ -231,11 +245,13 @@ impl ProfileForm {
         cx.notify();
     }
 
-    fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_save(cx) {
+    /// Also dispatched by `MainWindow` when the focus is outside the form.
+    pub fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
+        let checked = self.check(cx);
+        if !self.dirty(&checked, cx) {
             return;
         }
-        let Some(profile) = self.validated(cx) else {
+        let Ok(profile) = checked else {
             return;
         };
         let new = self.saved(cx).is_none();
@@ -249,8 +265,12 @@ impl ProfileForm {
                 }
             }
             Err(e) => {
-                tracing::warn!("cannot save profile {}: {e}", self.id);
-                self.notice = Some((t!("notify.save_failed").into(), true));
+                tracing::warn!("cannot save profile {}: {e:?}", self.id);
+                let key = match e {
+                    SaveError::Vault(_) => "form.save_vault_failed",
+                    SaveError::Write(_) => "form.save_failed",
+                };
+                self.notice = Some((tr(key), true));
             }
         }
         cx.notify();
@@ -315,6 +335,11 @@ impl ProfileForm {
                 })
         });
     }
+}
+
+/// Not Unmounted nor Failed: the mount point may be the live volume.
+fn is_up(state: &AppState, id: Uuid) -> bool {
+    !matches!(state.status(id), Status::Unmounted | Status::Failed { .. })
 }
 
 /// Free letters, plus the profile's own; empty off Windows.
@@ -382,9 +407,10 @@ fn row(
 }
 
 impl Render for ProfileForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _ = window;
-        let errors = self.check(cx).err().unwrap_or_default();
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let checked = self.check(cx);
+        let can_save = self.dirty(&checked, cx);
+        let errors = checked.err().unwrap_or_default();
         let error = |f: Field| {
             errors
                 .iter()
@@ -393,7 +419,6 @@ impl Render for ProfileForm {
                 .map(|(_, key)| *key)
         };
         let (danger, muted) = (cx.theme().danger, cx.theme().muted_foreground);
-        let can_save = self.can_save(cx);
         let saved = self.saved(cx).is_some();
         let picker =
             |id: &'static str, input: &Entity<InputState>, field: Field, cx: &mut Context<Self>| {
@@ -560,15 +585,19 @@ impl Render for ProfileForm {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use engine::profile::{Auth, MountTarget, Profile};
+    use engine::worker::protocol::{Event, MountState};
     use gpui_kit::{
-        AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-        Styled, TestAppContext, Window, WindowOptions, div,
+        AnyWindowHandle, AppContext, Context, Entity, InteractiveElement, IntoElement,
+        ParentElement, Render, Styled, TestAppContext, Window, WindowOptions, div,
     };
     use uuid::Uuid;
 
     use super::ProfileForm;
     use crate::config::{self, Config};
+    use crate::supervisor::{Key, Run, WorkerMsg};
     use crate::ui::state::AppState;
     use crate::ui::window::{CONTEXT, bind_keys, shortcut};
     use crate::vault;
@@ -582,12 +611,8 @@ mod tests {
         }
     }
 
-    #[gpui_kit::test]
-    fn save_enabled_only_when_dirty(cx: &mut TestAppContext) {
-        vault::use_mock();
-        let dir = tempfile::tempdir().unwrap();
-        let mount = dir.path().join("m");
-        let profile = Profile {
+    fn profile(mount: PathBuf) -> Profile {
+        Profile {
             id: Uuid::new_v4(),
             name: "a".into(),
             host: "a.example".into(),
@@ -598,22 +623,32 @@ mod tests {
             auth: Auth::Agent,
             auto_mount: false,
             hide_macos_metadata: false,
-        };
+        }
+    }
+
+    fn app_state(cx: &mut TestAppContext, profile: &Profile, path: &Path) -> Entity<AppState> {
+        vault::use_mock();
         let config = Config {
             profiles: vec![profile.clone()],
             ..Config::default()
         };
-        let path = dir.path().join("config.toml");
-        let state =
-            cx.new(|cx| AppState::new(config, path.clone(), "/nonexistent/amarre".into(), cx));
+        let path = path.to_path_buf();
         cx.update(|cx| {
             gpui_kit::init(cx);
             bind_keys(cx);
         });
+        cx.new(|cx| AppState::new(config, path, "/nonexistent/amarre".into(), cx))
+    }
+
+    fn open(
+        cx: &mut TestAppContext,
+        state: &Entity<AppState>,
+        id: Uuid,
+    ) -> (AnyWindowHandle, Entity<ProfileForm>) {
         let (window, form) = cx.update(|cx| {
             let mut form = None;
             let (window, _) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                let f = cx.new(|cx| ProfileForm::new(state.clone(), Some(profile.id), window, cx));
+                let f = cx.new(|cx| ProfileForm::new(state.clone(), Some(id), window, cx));
                 form = Some(f.clone());
                 cx.new(|_| Host(f))
             })
@@ -621,6 +656,16 @@ mod tests {
             (window, form.unwrap())
         });
         cx.run_until_parked();
+        (window, form)
+    }
+
+    #[gpui_kit::test]
+    fn save_enabled_only_when_dirty(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = profile(dir.path().join("m"));
+        let path = dir.path().join("config.toml");
+        let state = app_state(cx, &profile, &path);
+        let (window, form) = open(cx, &state, profile.id);
         let can_save = |cx: &mut TestAppContext| form.read_with(cx, |f, cx| f.can_save(cx));
         assert!(!can_save(cx));
 
@@ -640,5 +685,44 @@ mod tests {
         };
         assert_eq!(saved.profiles[0].host, "a.examplex");
         assert!(!can_save(cx));
+    }
+
+    /// Opened while mounted, the table holds the profile's own mount point; once it is
+    /// unmounted, that stale entry must not block the form.
+    #[gpui_kit::test]
+    fn own_unmount_refreshes_mount_table(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mount = dir.path().join("m");
+        std::fs::create_dir(&mount).unwrap();
+        let profile = profile(mount.clone());
+        let state = app_state(cx, &profile, &dir.path().join("config.toml"));
+        let key = Key {
+            id: profile.id,
+            run: Run::Mount,
+        };
+        let send = |cx: &mut TestAppContext, state_: MountState| {
+            state.update(cx, |s, cx| {
+                s.handle(key, WorkerMsg::Event(Event::State { state: state_ }), cx)
+            })
+        };
+        state.update(cx, |s, _| {
+            s.supervisor().fake_start(Run::Mount, &profile, false)
+        });
+        send(
+            cx,
+            MountState::Mounted {
+                path: mount.to_string_lossy().into_owned(),
+                read_only: false,
+            },
+        );
+        let (_, form) = open(cx, &state, profile.id);
+        let own = mount.canonicalize().unwrap().to_string_lossy().into_owned();
+        form.update(cx, |f, _| f.mount_table = vec![own]);
+        let valid = |cx: &mut TestAppContext| form.read_with(cx, |f, cx| f.validated(cx).is_some());
+        assert!(valid(cx));
+
+        send(cx, MountState::Unmounted);
+        cx.run_until_parked();
+        assert!(valid(cx));
     }
 }
