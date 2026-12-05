@@ -7,7 +7,7 @@ Amarre combines the client (like `sshfs`) and the connection manager (like `sshf
 - **macOS**: a small embedded NFSv3 server, mounted with `mount_nfs` over loopback. No kernel extension, no administrator rights.
 - **Windows**: [WinFsp](https://github.com/winfsp/winfsp), mounted on a drive letter or a folder.
 
-> **Status: pre-alpha.** The engine and the command-line mount work and are tested in CI on macOS and Windows. The graphical interface (window, menu bar, profiles, keychain) does not exist yet. No release is published.
+> **Status: pre-alpha.** The engine and the command-line mount work and are tested in CI on macOS and Windows. The desktop app is implemented, pending final manual checks on both platforms. No release is published.
 
 ## What works today
 
@@ -17,6 +17,7 @@ Amarre combines the client (like `sshfs`) and the connection manager (like `sshf
 - Automatic reconnection after a network drop or sleep, without unmounting.
 - Read-only mount when the server cannot make writes durable (no `fsync@openssh.com`).
 - Tested in CI against OpenSSH on macOS and Windows: 1 GiB copy, `git clone` of 2,000 files, full remote disk.
+- Connection profiles, native credential storage, SSH config import, menu bar/tray controls, automatic mounts and launch at login.
 
 ## Requirements
 
@@ -25,9 +26,33 @@ Amarre combines the client (like `sshfs`) and the connection manager (like `sshf
 - An OpenSSH server with the SFTP subsystem.
 - To build: Rust (the version is pinned by `rust-toolchain.toml`).
 
+## Try the app
+
+From the repository root:
+
+```bash
+cargo run -p amarre
+```
+
+On macOS, use the development bundle to test system notifications and launch at login:
+
+```bash
+bash scripts/macos-dev-bundle.sh
+open target/debug/Amarre.app
+```
+
+Quit any running instance before switching builds. The bundle is signed ad hoc for local development, not notarized.
+
+Profiles and settings live in `config.toml`; secrets saved by the app are stored separately in the OS credential store. The app and its workers share a logs folder, also accessible from Settings.
+
+| Platform | Configuration | Logs |
+|---|---|---|
+| macOS | `~/Library/Application Support/amarre/config.toml` | `~/Library/Application Support/amarre/logs` |
+| Windows | `%APPDATA%\amarre\config.toml` | `%APPDATA%\amarre\logs` |
+
 ## Try it from the command line
 
-Until the interface lands, the `amarre` binary runs as a worker: it reads JSON commands (one per line) on stdin and writes events on stdout.
+The same `amarre` binary can also run as a headless worker: it reads JSON commands (one per line) on stdin and writes events on stdout.
 
 ```bash
 cargo build --release
@@ -57,13 +82,13 @@ Secrets only travel through stdin, never on the command line.
 - **Permissions of new folders (macOS).** The mode requested when creating a folder is ignored: it is created as 0755 minus the remote umask. Run `chmod` afterwards if needed.
 - **Non-atomic rename** on a server without `posix-rename@openssh.com`: the target is deleted before the rename.
 - **After a reconnection**, the first `fsync` of a file that had unsynced writes fails once: the server may have restarted in between.
-- macOS writes `._*` and `.DS_Store` files to the server, as with `sshfs`.
+- macOS writes `._*` and `.DS_Store` files to the server, as with `sshfs`, unless "Hide macOS files" is enabled for the profile.
 - No Linux, no Windows arm64, no ProxyJump or two-factor authentication yet.
 
 ## Roadmap
 
 1. ~~SSH/SFTP engine, macOS and Windows mounts, write-failure tests~~
-2. Application: window, menu bar, profiles, keychain, `~/.ssh/config` import, auto-mount
+2. Application: window, menu bar, profiles, keychain, `~/.ssh/config` import, auto-mount (implemented; manual checks pending)
 3. Performance: 20 ms latency bench, warm `git status` on 10,000 files under 2 s
 4. Distribution: signed installers, notarization, automatic updates
 

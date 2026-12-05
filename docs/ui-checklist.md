@@ -1,10 +1,19 @@
 # UI checklist
 
-Manual checks an agent cannot perform (clicks, Dock, menus, dialogs, notifications). Run on a build of `feature/app-gpui`; each UI task adds its lines.
+Manual checks an agent cannot perform (clicks, Dock, menus, dialogs, notifications). For gate 2, run all checks against the final `feature/app-gpui` build: a local build on macOS and the `amarre-windows` CI artefact on Windows 11. Check each box only after observing the expected behavior; record failures, unavailable checks (N/A) and their reasons in the result fields below each platform.
+
+Use disposable test profiles, SSH credentials, configuration and mount points; back up existing `config.toml`, `~/.ssh/config` and `~/.ssh/known_hosts` before replacing them, and restore them afterwards. Use a reachable OpenSSH server with an authorized SSH key, a passphrase-protected key and a disposable password account for the connection and prompt checks. Quit Amarre before changing its files outside the app.
 
 ## macOS
 
+- Build/version:
+- OS version:
+- Date:
+- Gate 2 result and notes:
+
 ### App shell (Task 9)
+
+Start with no profiles. Use `cargo run -p amarre` for the development binary and the development bundle (`bash scripts/macos-dev-bundle.sh`, then `open target/debug/Amarre.app`) for the Finder relaunch. Back up the test config before making it unreadable.
 
 - [ ] `cargo run -p amarre`: the window opens centered at 900 × 600, transparent title bar with traffic lights, two empty panes (sidebar on the left), theme follows the OS.
 - [ ] The sidebar is slightly translucent (blurred desktop behind it); the detail pane is opaque; the sidebar text, grey state lines included, stays readable over a dark window behind it in the light theme and over a white one in the dark theme.
@@ -21,7 +30,7 @@ Manual checks an agent cannot perform (clicks, Dock, menus, dialogs, notificatio
 
 ### Tray (Task 10)
 
-Needs at least two profiles in `config.toml` (the profile form comes with Task 12).
+Needs at least two profiles in `config.toml` (create them with the profile form), with working remote folders and distinct mount points; one should need a secret or host-key prompt.
 
 - [ ] The menu bar shows a ring icon that follows the menu bar's light or dark appearance.
 - [ ] Its menu lists the profiles in config order, each as "○ <name>", then a separator, "Unmount All", "Open Amarre…", a separator and "Quit" (French: « Tout démonter », « Ouvrir Amarre… », « Quitter »). A name with `&` shows it literally.
@@ -34,7 +43,7 @@ Needs at least two profiles in `config.toml` (the profile form comes with Task 1
 
 ### Sidebar (Task 11)
 
-Same profiles as the tray, plus one with `host = "127.0.0.1"`, `port = 1` (fails at once).
+Same profiles as the tray, plus one with `host = "127.0.0.1"`, `port = 1` (fails at once). For the empty-screen check use no profiles and no concrete hosts in `~/.ssh/config`.
 
 - [ ] Each row shows the state shape, the name and the state line in grey: ○ Unmounted, ◌ (turning) while connecting, ● Mounted, ▲ red on failure; the state reads without color.
 - [ ] At launch the first profile is selected and the filter field has focus; ⌘F puts the focus back in it from anywhere in the window.
@@ -43,9 +52,11 @@ Same profiles as the tray, plus one with `host = "127.0.0.1"`, `port = 1` (fails
 - [ ] Tab and Shift+Tab reach the filter, "New Connection" and the Settings button; the focused button shows a focus ring; the filter field shows its caret.
 - [ ] Hovering the Settings icon shows the "Settings" tooltip ("Réglages" in French); "New Connection" shows its ⌘N shortcut in its tooltip.
 - [ ] With System Settings → Accessibility → Display → Reduce motion on, the connecting spinner is static.
-- [ ] With no profiles: "No connections" ("Aucune connexion") and a "New Connection" button, no import button yet.
+- [ ] With no profiles: "No connections" ("Aucune connexion") and a "New Connection" button, no import button when no concrete SSH hosts exist.
 
 ### Profile form (Task 12)
+
+Use the tray profiles, an empty writable mount folder, a non-empty folder and an existing private key; keep one profile mounted for the save/delete checks.
 
 - [ ] Selecting a profile shows its form on the right: Name, Host, Port (with − and + steppers), User, Remote folder, Mount point with "Choose…", Authentication (SSH agent, Key, Password), "Mount at launch", "Hide macOS files (._*, .DS_Store)" with its description; "Delete" and "Save" stay visible at the bottom while the fields scroll.
 - [ ] Mount point "Choose…" opens a folder picker; the chosen folder fills the field. Choosing Key shows "Private key" with "Choose…", which opens a file picker; the chosen file fills the field.
@@ -57,7 +68,7 @@ Same profiles as the tray, plus one with `host = "127.0.0.1"`, `port = 1` (fails
 
 ### Detail view (Task 13)
 
-Against a local sshd (the engine's test image `amarre-test-sshd`, its host key in `~/.ssh/known_hosts`), plus a profile on `127.0.0.1` port 1.
+Against a reachable local sshd (e.g. the engine's test image `amarre-test-sshd`, its host key in `~/.ssh/known_hosts`), plus a profile on `127.0.0.1` port 1 and a password profile for the draft test.
 
 - [ ] Above the form: the profile name, then `user@host:path` in monospace, then a card with the state shape and text, the mount point in monospace, "Mount" and "Open" (disabled).
 - [ ] "Test" sits next to "Save"; clicking it shows a spinner with "Testing…" under the form while "Test" is disabled, then "Connection successful" in green. On the port-1 profile it shows the full error in red ("The server cannot be reached. Check the host, the port and your network, then try again."). Editing any field afterwards hides the result.
@@ -96,7 +107,7 @@ With no profile and a `~/.ssh/config` holding a few concrete hosts (one with `Us
 
 ### Settings, launch at login, About (Task 16)
 
-Every dialog appears without animation and its buttons are labelled in the app's language.
+Launch from the development bundle, with a working profile set to mount at launch; use a disposable account or restore LaunchAgents permissions and disable launch at login when finished. Have concrete unimported hosts in `~/.ssh/config` for the import check. Every dialog appears without animation and its buttons are labelled in the app's language.
 
 - [ ] The "Amarre" menu shows "About Amarre", "Settings…", a separator, then "Quit Amarre" (French: « À propos d'Amarre », « Réglages… », « Quitter Amarre »); each opens its dialog over the window. With a dialog already open (a password prompt, Settings), choosing either does nothing.
 - [ ] The sidebar's Settings button opens "Settings": "Launch at login" switch, "Language" (Automatic, Français, English), "Theme" (System, Light, Dark), "Open Logs Folder", "Import from ~/.ssh/config" and "About Amarre".
@@ -121,7 +132,16 @@ System notifications need the development bundle: `bash scripts/macos-dev-bundle
 
 ## Windows
 
+- Build/version (CI run/artifact):
+- OS version:
+- Date:
+- Gate 2 result and notes:
+
+Extract `amarre-windows` to a stable location, install [WinFsp](https://winfsp.dev/rel/) 2.1 or later, and use a local sshd with a writable test folder. For checks referring to macOS, use the equivalent Windows paths and shortcuts. The opaque fallback check below is N/A on Windows 11 22H2 or later unless an older system is also available.
+
 ### App shell (Task 9)
+
+Start with no profiles and no running Amarre process.
 
 - [ ] `amarre.exe`: the window opens centered at 900 × 600 with the custom title bar (minimize, maximize, close icons drawn), two empty panes, theme follows the OS.
 - [ ] Windows 11 22H2 or later: Mica shows through the sidebar; the detail pane is opaque; any text stays readable.
@@ -134,6 +154,8 @@ System notifications need the development bundle: `bash scripts/macos-dev-bundle
 
 ### Tray (Task 10)
 
+Create at least ten disposable profiles with distinct mount points; use two working profiles for mounting and a prompt-requiring profile as on macOS.
+
 - [ ] The notification area shows a blue ring icon, readable on light and dark taskbars.
 - [ ] Its menu lists the profiles as "1 ○ <name>"… with the digit underlined; pressing "1" with the menu open toggles the first profile; the 10th entry has no digit.
 - [ ] Clicking a profile mounts it, clicking it again unmounts it; the glyph follows (◌, ●, ○).
@@ -142,11 +164,15 @@ System notifications need the development bundle: `bash scripts/macos-dev-bundle
 
 ### Sidebar (Task 11)
 
+Use the tray profiles and a failing profile (`127.0.0.1`, port 1); clear profiles and concrete SSH hosts for the empty-screen check.
+
 - [ ] Rows, filter, ↑ ↓ Enter, Tab focus (ring on buttons, caret in the filter) and the empty screen behave as on macOS, with Ctrl+F and Ctrl+N.
 - [ ] The sidebar text stays readable over Mica in light and dark themes (secondary grey line included).
 - [ ] With Settings → Accessibility → Visual effects → Animation effects off, the connecting spinner is static.
 
 ### Profile form (Task 12)
+
+Use the tray profiles, free and taken drive letters, empty and non-empty test folders and an existing private key.
 
 - [ ] Mount point offers "Drive letter" and "Folder": "Drive letter" shows a list of free letters (labelled "Choose a letter"), "Folder" a path with "Choose…" (folder picker).
 - [ ] A new draft (Ctrl+N) gets the highest free letter, from Z: down; a letter used by another profile or already in use shows an error under the field.
@@ -155,19 +181,27 @@ System notifications need the development bundle: `bash scripts/macos-dev-bundle
 
 ### Detail view (Task 13)
 
+Use a working SSH profile and a port-1 profile, as in the macOS detail view.
+
 - [ ] Header, state card, "Test" with its result, "Mount"/"Unmount"/"Retry" and the mount time behave as on macOS; the mount point shows "Z:" (mounted or not) for a drive letter, or the folder.
 - [ ] "Open" and Ctrl+O open the mounted drive or folder in the Explorer.
 
 ### Prompt dialogs (Task 14)
 
+Use disposable `known_hosts` entries and the password and passphrase-protected key profiles from the macOS prompt prerequisites.
+
 - [ ] Unknown host, changed key (Enter, Escape and Tab then Enter cancel; only a click or Tab then Space on "Replace Key" replaces it), password and passphrase with "Remember" behave as on macOS. There is no force unmount dialog on Windows.
 
 ### Import from ~/.ssh/config (Task 15)
+
+Start with no profiles and concrete hosts in `%USERPROFILE%\.ssh\config`, including one with `User` and `IdentityFile`; for the shortage check, have more checked hosts than available drive letters.
 
 - [ ] With `%USERPROFILE%\.ssh\config`, the empty screen's "Import N hosts", the dialog, the created profiles (each on its own free drive letter, from Z: down) and a second import behave as on macOS.
 - [ ] With fewer free drive letters than checked hosts, "Import N" creates one profile per free letter and shows a warning "<k> hosts were not imported" that says to free a drive letter or use a folder mount point.
 
 ### Settings, launch at login, About (Task 16)
+
+Run the extracted executable from its stable path; set a working profile to mount at launch and have concrete unimported SSH hosts. Disable launch at login when finished.
 
 - [ ] Settings opens from the sidebar's Settings button; its controls, the language and theme switches and "Import from ~/.ssh/config" behave as on macOS.
 - [ ] Turning "Launch at login" on creates the value `io.github.greite.amarre` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (the executable with `--background`); turning it off removes it.
@@ -176,6 +210,8 @@ System notifications need the development bundle: `bash scripts/macos-dev-bundle
 - [ ] "About Amarre" (in Settings) shows the version, the license, the repository link, "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos" with the link https://github.com/winfsp/winfsp, and the BSD-3-Clause notices (`sha1_smol` included, no `nfs3_server`).
 
 ### Notifications (Task 17)
+
+Use a mounted profile exporting a disposable 64 MiB VHD through local sshd, provisioned as in the CI Windows job; never fill a real disk. Enable Windows notifications for Amarre.
 
 - [ ] The plan-1 full-disk failure (64 MiB VHD as `S:`, `WriteFile` then `CloseHandle` without flush on the mounted drive) shows the red toast in the window and a Windows notification from "Amarre" with the same text (no bundle or installer needed).
 - [ ] Repeated failures on the same profile replace its notification instead of stacking; clicking the notification opens the window on that profile, also when the window was closed.

@@ -110,6 +110,8 @@ Pour exécuter ces tests localement, `AMARRE_TEST_SSH=<user>@127.0.0.1:22` et `A
 
 Spike du 2026-12-01 : `spikes/gpui-tray`, une fenêtre GPUI (`Label` avec un compteur, `Input`, `Button` de gpui-component, barre de titre transparente, thème clair/sombre suivant l'OS) et une icône de tray avec un menu à deux entrées, « Incrémenter » (compteur + 1, rouvre la fenêtre si elle a été fermée) et « Quitter ». Fermer la fenêtre laisse l'app vivante dans le tray.
 
+Le spike et son job CI sont retirés à la fin du plan 2 (Task 18), au profit du build de l'app `amarre` et de l'artefact `amarre-windows`.
+
 | Crate | Version | Licence | Rôle |
 |---|---|---|---|
 | `gpui-kit` | `=0.12.0` | Apache-2.0 | façade : GPUI + `gpui-base` + `gpui-component` + icônes, features par défaut |
@@ -166,6 +168,19 @@ Spike du 2026-12-01 : `spikes/gpui-tray`, une fenêtre GPUI (`Label` avec un com
 - **Remplacement par `tag`.** Le `tag` d'une notification est l'id du profil : une nouvelle notification du même profil remplace la précédente, dans la fenêtre (`Notification::id1`) comme dans le centre de notifications, d'où l'absence de rafale pendant un disque plein.
 - **Gestionnaire de clic.** GPUI n'a qu'un gestionnaire `on_system_notification_response` ; `gpui_component::init` y pose le sien, qui ne sert que les toasts `delivery(System)` de gpui-component. L'app ne s'en sert pas et le remplace par le sien (sélection du profil, puis ouverture de la fenêtre).
 - **Vérifié par l'implémenteur (macOS 27.2, 2026-12-05)** : bundle construit, `plutil -lint` et `codesign --verify` OK ; lancé avec un `config.toml` illisible (dossier personnel jetable), la demande d'autorisation « Notifications « Amarre » » apparaît et la fenêtre montre le toast. Non vérifié par l'implémenteur : la notification elle-même (autorisation non accordée, aucun clic possible), le clic, Windows.
+
+## Audit des licences du plan 2
+
+Audit du 2026-12-05 : `cargo metadata --format-version 1` filtré par `jq` sur `.packages[]` (nom, version, licence), puis intersection par couple nom/version avec `cargo tree -p amarre -e normal --target <cible> --prefix none` pour les deux cibles de distribution. Le worker est le même binaire ; ses dépendances (`engine`, `winfsp-ffi` sous Windows) sont incluses. Un second passage avec `-e normal,build` inclut les dépendances de compilation ; les dépendances de test et les cibles non utilisées ne sont pas comptées.
+
+| Graphe (paquets distincts, workspace inclus) | macOS arm64 | Windows x64 | Union |
+|---|---:|---:|---:|
+| Dépendances normales | 512 | 483 | 544 |
+| Normales + build | 528 | 496 | 560 |
+
+- **Aucune GPL, LGPL ou AGPL** dans les deux graphes ; aucun champ `license` manquant. Les 988 paquets de la résolution globale ne constituent pas le graphe effectivement compilé pour ces cibles.
+- **MPL-2.0** : `option-ext` 0.2.0 (les deux cibles) et `cbindgen` 0.28.0 (build macOS). Acceptés sans modification. `dwrote`, `self_cell` et `r-efi`, relevés dans la résolution globale, sont hors du graphe audité.
+- Autres licences relevées : MIT, Apache-2.0 (dont l'exception LLVM), 0BSD, BSD-2-Clause, BSD-3-Clause, BSL-1.0, ISC, CC0-1.0, MIT-0, Unicode-3.0, Unlicense et Zlib, seules ou en combinaison. Les avis BSD-3-Clause sont déjà présents dans « À propos » ; la liste complète des licences tierces est prévue au plan 3, avec le packaging.
 
 ## Banc
 

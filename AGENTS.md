@@ -2,7 +2,7 @@
 
 Rust desktop app that mounts remote SSH/SFTP folders as local volumes: embedded NFSv3 and `mount_nfs` on macOS, WinFsp on Windows. User-facing docs are in README.md; this file only covers what a contributor needs beyond it. Review priorities are in WATCHDOG.md.
 
-Status: engine and headless worker shipped (plan 1). The GPUI UI, supervisor, profiles and tray come with plan 2.
+Status: engine and headless worker shipped (plan 1). The GPUI app (plan 2) is implemented, pending manual gate 2 on macOS and Windows. Plan 3 covers performance and packaging.
 
 ## Commands
 
@@ -14,7 +14,8 @@ cargo test -p engine --test macos_mount         # real NFS mount, macOS only
 cargo test -p engine --test winfsp_mount -- --include-ignored   # real WinFsp mount, Windows with WinFsp and a local sshd
 AMARRE_TEST_SSH=<user>@127.0.0.1:22 AMARRE_TEST_SSH_KEY=<key> AMARRE_TEST_SMALL_VOLUME=<disposable 64 MiB image> \
   cargo test -p amarre --test e2e_mount -- --include-ignored --test-threads=1 --nocapture   # macOS/Windows E2E
-cd spikes/gpui-tray && cargo run                # GPUI + tray spike, with its own toolchain
+cargo run -p amarre                            # GPUI app (macOS/Windows)
+bash scripts/macos-dev-bundle.sh && open target/debug/Amarre.app   # macOS development bundle
 ```
 
 ## Layout
@@ -28,12 +29,17 @@ cd spikes/gpui-tray && cargo run                # GPUI + tray spike, with its ow
   - `worker/`: JSON-lines protocol (`protocol.rs`) and the subprocess loop (`run.rs`).
   - `config.rs`: every tuning constant (TTLs, keepalive, windows, `mount_nfs` options).
 - `crates/winfsp-ffi`: hand-written FFI bindings to WinFsp 2.1, loads `winfsp-x64.dll` at runtime.
-- `crates/app`: the `amarre` binary. Today only `--mount <id>` and `--test <id>`.
+- `crates/app`: the `amarre` binary, running the desktop app by default and the headless worker with `--mount <id>` or `--test <id>`.
+  - `src/ui/`: GPUI window, tray, forms, dialogs, settings and notifications.
+  - `src/`: profiles, supervisor, secrets, validation and SSH config import.
+  - `locales/`: English and French UI strings.
+  - `assets/notices/`: third-party licence notices.
 - `crates/engine/tests/fixtures/sshd`: OpenSSH bench (Alpine) for the integration tests. Its keys are public and for tests only.
-- `spikes/gpui-tray`: GPUI + tray spike, outside the workspace.
+- `scripts/macos-dev-bundle.sh`: ad hoc signed macOS development bundle for system notifications and login testing.
 - `ci/`: sshd setup on the macOS and Windows runners.
 - `docs/spikes.md`: spike measurements and real-run results, engine limitations included.
-- `docs/superpowers/`: the design spec (authoritative, kept true) and the plan-1 implementation plan (historical). Both, like `docs/spikes.md`, are in French.
+- `docs/ui-checklist.md`: manual UI checks on macOS and Windows.
+- `docs/superpowers/`: the design spec (authoritative, kept true) and historical implementation plans. Both, like `docs/spikes.md`, are in French.
 
 ## Conventions
 
@@ -43,7 +49,7 @@ cd spikes/gpui-tray && cargo run                # GPUI + tray spike, with its ow
 - Every `ErrorKind` has its NFS3 status, `NTSTATUS` and i18n key, through exhaustive `match`es (no `_`).
 - A known, accepted ceiling gets a `ponytail:` comment naming the limit and the upgrade path.
 - Integration tests run against a real OpenSSH, never a mocked SFTP. A test that needs the environment is `#[ignore]` and panics with a clear message when its variables are missing: never a silent skip.
-- Permissively licensed dependencies only. No GPL: the `winfsp`/`winfsp-sys` crates are excluded, hence `winfsp-ffi`.
+- Permissive dependencies only, with MPL-2.0 accepted for unmodified files. No required GPL/LGPL/AGPL terms: the `winfsp`/`winfsp-sys` crates are excluded, hence `winfsp-ffi`.
 - Public repo: no person name, hostname, private address or personal context in files or commit messages.
 - Git: `main` is the only permanent branch, linear history; `feature/*` or `fix/*` branches rebased then merged with `--ff-only`. Every commit builds. Conventional commits in English, no attribution trailer. Annotated CalVer tags.
 
