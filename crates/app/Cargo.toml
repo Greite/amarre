@@ -3,6 +3,7 @@ name = "amarre"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/Greite/amarre"
 publish = false
 
 [dependencies]
@@ -28,6 +29,7 @@ windows-native-keyring-store = "1"
 windows-version = "=0.1.7"
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
+auto-launch = "0.6"
 gpui-kit = "=0.12.0"
 tray-icon = "=0.27.0"
 

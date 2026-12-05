@@ -12,8 +12,9 @@ use rust_i18n::t;
 use uuid::Uuid;
 
 use crate::config::{self, Config, Settings};
-use crate::i18n::error_message;
+use crate::i18n::{self, error_message};
 use crate::supervisor::{Effect, Key, QUIT_GRACE, Run, Status, Supervisor, WorkerMsg};
+use crate::ui::window::apply_theme;
 use crate::vault::{self, Identity, Slot};
 
 /// Built from `Effect::Prompt`. `can_remember`: a saved profile with this id exists and its
@@ -286,14 +287,19 @@ impl AppState {
         self.save(cx)
     }
 
-    /// Config saved; Task 16 adds the language, the theme and the tray.
+    /// Config saved, then the language and the theme applied live, even if the save failed.
+    /// The `cx.notify()` of the save makes the tray rebuild its menu and the macOS menus.
     pub fn set_settings(
         &mut self,
         settings: Settings,
         cx: &mut Context<Self>,
     ) -> std::io::Result<()> {
         self.config.settings = settings;
-        self.save(cx)
+        let saved = self.save(cx);
+        i18n::apply(self.config.settings.language);
+        apply_theme(self.config.settings.theme, None, cx);
+        cx.refresh_windows();
+        saved
     }
 
     /// `Supervisor::shutdown`, then `Shutdown::wait(QUIT_GRACE)` off the main thread, then

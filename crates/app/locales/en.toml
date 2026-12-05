@@ -37,6 +37,8 @@ config_recovered_body = "It was set aside as %{path}. Amarre starts with empty s
 
 [menu]
 quit = "Quit Amarre"
+about = "About Amarre"
+settings = "Settings…"
 
 [cause]
 auth_rejected = "credentials rejected"
@@ -154,3 +156,26 @@ connect = "Connect"
 force_title = "Force unmount %{name}?"
 force_body = "Files are open on %{name}. Forcing the unmount may lose unsaved changes."
 force = "Force"
+
+[settings]
+title = "Settings"
+launch_at_login = "Launch at login"
+login_failed = "Launch at login could not be changed"
+language = "Language"
+language_auto = "Automatic"
+language_fr = "Français"
+language_en = "English"
+theme = "Theme"
+theme_system = "System"
+theme_light = "Light"
+theme_dark = "Dark"
+open_logs = "Open Logs Folder"
+logs_failed = "The logs folder could not be created"
+about = "About Amarre"
+
+[about]
+title = "About %{name}"
+version = "Version %{version}"
+license = "License: %{license}"
+winfsp = "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos"
+notices = "Third-party notices (BSD-3-Clause)"

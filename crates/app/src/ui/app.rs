@@ -1,7 +1,7 @@
 //! Startup sequence, app menus and quit.
 
 use std::cell::OnceCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use engine::config::LOG_FILES;
@@ -16,8 +16,8 @@ use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::config::{self, Loaded};
 use crate::ui::state::{AppEvent, AppState, Notice};
-use crate::ui::tray;
-use crate::ui::window::{self, Quit, open_main_window};
+use crate::ui::window::{self, About, OpenSettings, Quit, open_in_main_window, open_main_window};
+use crate::ui::{about, login, settings, tray};
 use crate::{i18n, instance, vault};
 
 pub const APP_ID: &str = "io.github.greite.amarre";
@@ -25,12 +25,27 @@ pub const APP_NAME: &str = "Amarre";
 
 /// macOS menus, translated. Called again by the tray when the language changes.
 pub fn set_app_menus(cx: &mut App) {
-    cx.set_menus([Menu::new(APP_NAME).items([MenuItem::action(t!("menu.quit"), Quit)])]);
+    cx.set_menus([Menu::new(APP_NAME).items([
+        MenuItem::action(t!("menu.about"), About),
+        MenuItem::action(t!("menu.settings"), OpenSettings),
+        MenuItem::separator(),
+        MenuItem::action(t!("menu.quit"), Quit),
+    ])]);
+}
+
+/// `dirs::data_dir()/amarre`: the instance lock and the logs.
+fn data_dir() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("amarre"))
+}
+
+/// The app's and the workers' log files.
+pub fn logs_dir() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("logs"))
 }
 
 pub fn run(background: bool) -> ! {
     // 1. Single instance, before anything that could touch the first instance's mounts.
-    let Some(data_dir) = dirs::data_dir().map(|d| d.join("amarre")) else {
+    let Some(data_dir) = data_dir() else {
         fail("no data directory");
     };
     let _lock = match instance::acquire(&data_dir) {
@@ -56,6 +71,7 @@ pub fn run(background: bool) -> ! {
         Err(e) => fail(&format!("cannot read {}: {e}", config_path.display())),
     };
     i18n::apply(config.settings.language);
+    login::reconcile(config.settings.launch_at_login);
     vault::init();
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
@@ -102,6 +118,12 @@ pub fn run(background: bool) -> ! {
 
         let quit = state.clone();
         cx.on_action(move |_: &Quit, cx| quit.update(cx, |s, cx| s.quit(cx)));
+        let open = state.clone();
+        cx.on_action(move |_: &OpenSettings, cx| open_in_main_window(&open, cx, settings::open));
+        let open = state.clone();
+        cx.on_action(move |_: &About, cx| {
+            open_in_main_window(&open, cx, |_, window, cx| about::open(window, cx))
+        });
         window::bind_keys(cx);
         set_app_menus(cx);
         #[cfg(target_os = "macos")]

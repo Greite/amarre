@@ -9,6 +9,7 @@ use crate::config::ThemeChoice;
 use crate::ui::detail::Detail;
 use crate::ui::import_dialog;
 use crate::ui::prompts;
+use crate::ui::settings;
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
 use crate::ui::state::{AppState, Notice};
 
@@ -21,7 +22,9 @@ actions!(
         OpenInFiles,
         ToggleMount,
         CloseWindow,
-        Quit
+        Quit,
+        About,
+        OpenSettings
     ]
 );
 
@@ -119,6 +122,31 @@ pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
     cx.activate(true);
 }
 
+/// Opens (or activates) the main window, then runs `f` in it: dialogs need its Root. Deferred:
+/// a menu action runs while the focused window is borrowed, and `update` on it would fail.
+pub fn open_in_main_window(
+    state: &Entity<AppState>,
+    cx: &mut App,
+    f: impl FnOnce(&Entity<AppState>, &mut Window, &mut App) + 'static,
+) {
+    let state = state.clone();
+    cx.defer(move |cx| {
+        open_main_window(&state, cx);
+        if let Some(window) = cx.windows().first() {
+            let _ = window.update(cx, |_, window, cx| f(&state, window, cx));
+        }
+    });
+}
+
+/// The theme is global to the app: `window` only serves to read the system appearance.
+pub fn apply_theme(choice: ThemeChoice, window: Option<&mut Window>, cx: &mut App) {
+    match choice {
+        ThemeChoice::System => Theme::sync_system_appearance(window, cx),
+        ThemeChoice::Light => Theme::change(ThemeMode::Light, window, cx),
+        ThemeChoice::Dark => Theme::change(ThemeMode::Dark, window, cx),
+    }
+}
+
 struct MainWindow {
     state: Entity<AppState>,
     sidebar: Entity<Sidebar>,
@@ -133,11 +161,7 @@ struct MainWindow {
 
 impl MainWindow {
     fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        match state.read(cx).config.settings.theme {
-            ThemeChoice::System => Theme::sync_system_appearance(Some(window), cx),
-            ThemeChoice::Light => Theme::change(ThemeMode::Light, Some(window), cx),
-            ThemeChoice::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
-        }
+        apply_theme(state.read(cx).config.settings.theme, Some(window), cx);
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             if this.state.read(cx).config.settings.theme == ThemeChoice::System {
                 Theme::sync_system_appearance(Some(window), cx);
@@ -164,7 +188,7 @@ impl MainWindow {
             |this, _, e: &SidebarEvent, window, cx| match e {
                 SidebarEvent::New => this.detail.update(cx, |d, cx| d.new_draft(window, cx)),
                 SidebarEvent::Import => import_dialog::open(&this.state, window, cx),
-                SidebarEvent::Settings => {}
+                SidebarEvent::Settings => settings::open(&this.state, window, cx),
             },
         );
         let prompts = prompts::watch(&state, window, cx);

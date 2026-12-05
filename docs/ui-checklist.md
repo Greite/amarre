@@ -12,7 +12,7 @@ Manual checks an agent cannot perform (clicks, Dock, menus, dialogs, notificatio
 - [ ] Dragging the divider resizes the sidebar between 180 and 400 points; the window cannot shrink below 720 × 480.
 - [ ] Closing the window (red button or ⌘W) removes the Dock icon; the process stays alive (`pgrep -f amarre`).
 - [ ] After closing the window, relaunching from the Finder or with `open` on the app brings the window back, in front, with the Dock icon.
-- [ ] The menu bar shows an "Amarre" menu with "Quit Amarre" ("Quitter Amarre" in French) only.
+- [ ] The menu bar shows an "Amarre" menu ending with "Quit Amarre" ("Quitter Amarre" in French).
 - [ ] ⌘Q quits: the process ends.
 - [ ] "Quit Amarre" from the menu quits: the process ends.
 - [ ] `amarre --background` opens no window and shows no Dock icon; the process stays alive.
@@ -94,6 +94,21 @@ With no profile and a `~/.ssh/config` holding a few concrete hosts (one with `Us
 - [ ] "Import N" creates one profile per checked host and selects the first: name = alias, remote path "~", mount point ~/Mounts/<alias> (distinct, "<alias> 2" when taken; a `/` in the alias becomes `-`), key authentication with the `IdentityFile` when that file exists, the SSH agent otherwise.
 - [ ] A second import (Settings, Task 16) no longer offers the imported hosts; when every host is imported it shows "No new host in ~/.ssh/config." and only "Cancel".
 
+### Settings, launch at login, About (Task 16)
+
+Every dialog appears without animation and its buttons are labelled in the app's language.
+
+- [ ] The "Amarre" menu shows "About Amarre", "Settings…", a separator, then "Quit Amarre" (French: « À propos d'Amarre », « Réglages… », « Quitter Amarre »); "Settings…" and "About Amarre" open the window if it was closed, then their dialog.
+- [ ] The sidebar's Settings button opens "Settings": "Launch at login" switch, "Language" (Automatic, Français, English), "Theme" (System, Light, Dark), "Open Logs Folder", "Import from ~/.ssh/config" and "About Amarre".
+- [ ] Turning "Launch at login" on creates `~/Library/LaunchAgents/io.github.greite.amarre.plist` (runs the executable with `--background`); turning it off removes it.
+- [ ] With `~/Library/LaunchAgents` made read-only (`chmod a-w`, restored afterwards), turning "Launch at login" on shows the error "Launch at login could not be changed" and the switch stays off.
+- [ ] With "Launch at login" on and a profile with "Mount at launch", log out and back in: Amarre starts with no window and no Dock icon, its tray icon appears and the profile is mounted.
+- [ ] Picking "English" then "Français" switches the window, the open dialog, the tray menu and the "Amarre" menu at once; "Automatic" follows the system language. The choice survives a restart.
+- [ ] Picking "Dark", "Light" then "System" changes the theme at once; "System" follows the OS again when it switches. The choice survives a restart.
+- [ ] "Open Logs Folder" opens `~/Library/Application Support/amarre/logs` in the Finder (created if missing), holding the `app.*.log` and worker logs.
+- [ ] "Import from ~/.ssh/config" closes Settings and opens the import dialog.
+- [ ] "About Amarre" shows the name, "Version 0.1.0", "License: MIT OR Apache-2.0", the repository link (opens the browser) and the BSD-3-Clause notices, `nfs3_server` included, in a scrolling list.
+
 ## Windows
 
 ### App shell (Task 9)
@@ -141,3 +156,11 @@ With no profile and a `~/.ssh/config` holding a few concrete hosts (one with `Us
 
 - [ ] With `%USERPROFILE%\.ssh\config`, the empty screen's "Import N hosts", the dialog, the created profiles (each on its own free drive letter, from Z: down) and a second import behave as on macOS.
 - [ ] With fewer free drive letters than checked hosts, "Import N" creates one profile per free letter and shows a warning "<k> hosts were not imported" that says to free a drive letter or use a folder mount point.
+
+### Settings, launch at login, About (Task 16)
+
+- [ ] Settings opens from the sidebar's Settings button; its controls, the language and theme switches and "Import from ~/.ssh/config" behave as on macOS.
+- [ ] Turning "Launch at login" on creates the value `io.github.greite.amarre` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (the executable with `--background`); turning it off removes it.
+- [ ] With "Launch at login" on and a profile with "Mount at launch", sign out and back in: Amarre starts with no window, its tray icon appears and the profile is mounted.
+- [ ] "Open Logs Folder" opens `%APPDATA%\amarre\logs` in the Explorer.
+- [ ] "About Amarre" (in Settings) shows the version, the license, the repository link, "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos" with the link https://github.com/winfsp/winfsp, and the BSD-3-Clause notices (`sha1_smol` included, no `nfs3_server`).

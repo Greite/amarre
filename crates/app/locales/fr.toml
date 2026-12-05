@@ -37,6 +37,8 @@ config_recovered_body = "Il a été mis de côté sous %{path}. Amarre démarre 
 
 [menu]
 quit = "Quitter Amarre"
+about = "À propos d'Amarre"
+settings = "Réglages…"
 
 [cause]
 auth_rejected = "identifiants refusés"
@@ -154,3 +156,26 @@ connect = "Se connecter"
 force_title = "Forcer le démontage de %{name} ?"
 force_body = "Des fichiers sont ouverts sur %{name}. Forcer le démontage peut perdre les modifications non enregistrées."
 force = "Forcer"
+
+[settings]
+title = "Réglages"
+launch_at_login = "Lancer à l'ouverture de session"
+login_failed = "Impossible de modifier le lancement à l'ouverture de session"
+language = "Langue"
+language_auto = "Automatique"
+language_fr = "Français"
+language_en = "English"
+theme = "Thème"
+theme_system = "Système"
+theme_light = "Clair"
+theme_dark = "Sombre"
+open_logs = "Ouvrir le dossier des logs"
+logs_failed = "Impossible de créer le dossier des logs"
+about = "À propos d'Amarre"
+
+[about]
+title = "À propos de %{name}"
+version = "Version %{version}"
+license = "Licence : %{license}"
+winfsp = "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos"
+notices = "Avis des composants tiers (BSD-3-Clause)"
