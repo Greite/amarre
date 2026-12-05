@@ -2,7 +2,7 @@
 
 use engine::profile::Profile;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::list::{List, ListDelegate, ListItem, ListState};
+use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
 use gpui_kit::component::{ActiveTheme, IconName, IndexPath, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -37,7 +37,7 @@ pub enum SidebarEvent {
 pub struct Sidebar {
     state: Entity<AppState>,
     list: Entity<ListState<ProfileList>>,
-    _observe: Subscription,
+    _observe: [Subscription; 2],
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -56,10 +56,16 @@ impl Sidebar {
         };
         let list = cx.new(|cx| ListState::new(delegate, window, cx).searchable(true));
         let observe = cx.observe_in(&state, window, |this, _, window, cx| this.sync(window, cx));
+        // Escape clears the List's highlight, not the selection: put the highlight back.
+        let cancel = cx.subscribe_in(&list, window, |this, _, e: &ListEvent, window, cx| {
+            if matches!(e, ListEvent::Cancel) {
+                this.sync(window, cx);
+            }
+        });
         let mut this = Self {
             state,
             list,
-            _observe: observe,
+            _observe: [observe, cancel],
         };
         this.sync(window, cx);
         this
@@ -116,6 +122,10 @@ impl Render for Sidebar {
         v_flex()
             .key_context(LIST_CONTEXT)
             .on_action(cx.listener(|this, _: &ToggleMount, _, cx| {
+                // A filter that hides every row keeps the selection: Enter acts on rows shown.
+                if this.list.read(cx).delegate().selected_ix(cx).is_none() {
+                    return;
+                }
                 if let Some(id) = this.state.read(cx).selected() {
                     this.state.update(cx, |s, cx| s.toggle(id, cx));
                 }
@@ -152,8 +162,8 @@ pub struct ProfileList {
     query: String,
     /// Visible profiles, in config order.
     ids: Vec<Uuid>,
-    /// Set by a search that keeps the selected profile visible: the List then highlights its
-    /// first row, which must not overwrite the selection.
+    /// Set by every search: the List's own highlight that follows (first row of its stale row
+    /// cache, or nothing) must not touch the selection; the search task settles it.
     keep: bool,
 }
 
@@ -184,14 +194,16 @@ impl ListDelegate for ProfileList {
     ) -> Task<()> {
         self.query = query.to_string();
         self.refresh(cx);
-        self.keep = self.selected_ix(cx).is_some();
-        // After the List's own highlight of the first row: back to the kept selection.
+        self.keep = true;
+        // After the List's own highlight: the selection if visible, else the first row takes
+        // it, else (no rows) it stays, hidden.
         cx.spawn_in(window, async move |list, window| {
             let _ = list.update_in(window, |list, window, cx| {
-                let ix = list.delegate().selected_ix(cx);
-                if ix.is_some() {
-                    list.set_selected_index(ix, window, cx);
-                }
+                let delegate = list.delegate();
+                let ix = delegate
+                    .selected_ix(cx)
+                    .or_else(|| (!delegate.ids.is_empty()).then(|| IndexPath::new(0)));
+                list.set_selected_index(ix, window, cx);
             });
         })
     }
@@ -262,14 +274,101 @@ mod tests {
     use std::rc::Rc;
 
     use engine::profile::{Auth, MountTarget, Profile};
-    use gpui_kit::{AppContext, TestAppContext};
+    use gpui_kit::component::IndexPath;
+    use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions};
     use uuid::Uuid;
 
-    use super::filter;
+    use super::{Sidebar, filter};
     use crate::config::Config;
     use crate::ui::state::{AppEvent, AppState};
-    use crate::ui::window::{bind_keys, open_main_window};
+    use crate::ui::window::{bind_keys, open_main_window, shortcut};
     use crate::vault;
+
+    /// A window holding the sidebar alone, filter focused, over Work, NAS and Backup.
+    struct Fixture {
+        state: Entity<AppState>,
+        sidebar: Entity<Sidebar>,
+        window: AnyWindowHandle,
+        events: Rc<RefCell<Vec<AppEvent>>>,
+        ids: [Uuid; 3],
+        _dir: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        fn new(cx: &mut TestAppContext) -> Self {
+            vault::use_mock();
+            let dir = tempfile::tempdir().unwrap();
+            let profiles = vec![
+                profile("Work", "files.example.com", "alice"),
+                profile("NAS", "nas.local", "bob"),
+                profile("Backup", "example.org", "ALICE"),
+            ];
+            let ids = [profiles[0].id, profiles[1].id, profiles[2].id];
+            let config = Config {
+                profiles,
+                ..Config::default()
+            };
+            let path = dir.path().join("config.toml");
+            let state = cx.new(|cx| AppState::new(config, path, "/nonexistent/amarre".into(), cx));
+            state.update(cx, |s, _| s.set_ready());
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let sink = events.clone();
+            let (window, sidebar) = cx.update(|cx| {
+                cx.subscribe(&state, move |_, e: &AppEvent, _| {
+                    sink.borrow_mut().push(e.clone())
+                })
+                .detach();
+                gpui_kit::init(cx);
+                bind_keys(cx);
+                let state = state.clone();
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| Sidebar::new(state, window, cx))
+                })
+                .unwrap()
+            });
+            cx.update_window(window, |_, window, cx| {
+                sidebar.update(cx, |s, cx| s.focus(window, cx))
+            })
+            .unwrap();
+            cx.run_until_parked();
+            Self {
+                state,
+                sidebar,
+                window,
+                events,
+                ids,
+                _dir: dir,
+            }
+        }
+
+        fn keys(&self, cx: &mut TestAppContext, keys: &str) {
+            cx.simulate_keystrokes(self.window, keys);
+            cx.run_until_parked();
+        }
+
+        fn notified(&self) -> Vec<String> {
+            self.events
+                .borrow()
+                .iter()
+                .filter_map(|e| match e {
+                    AppEvent::Notify(n) => Some(n.tag.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn selected(&self, cx: &mut TestAppContext) -> Option<Uuid> {
+            self.state.read_with(cx, |s, _| s.selected())
+        }
+
+        /// The List's highlighted row, and the selected profile's visible row.
+        fn rows(&self, cx: &mut TestAppContext) -> (Option<IndexPath>, Option<IndexPath>) {
+            self.sidebar.read_with(cx, |s, cx| {
+                let list = s.list.read(cx);
+                (list.selected_index(), list.delegate().selected_ix(cx))
+            })
+        }
+    }
 
     fn profile(name: &str, host: &str, user: &str) -> Profile {
         Profile {
@@ -344,5 +443,52 @@ mod tests {
             })
             .collect();
         assert_eq!(tags, [b.id.to_string()]);
+    }
+
+    #[gpui_kit::test]
+    fn enter_ignores_hidden_selection(cx: &mut TestAppContext) {
+        let f = Fixture::new(cx);
+        f.keys(cx, "z z z enter");
+        assert!(f.notified().is_empty());
+        assert_eq!(f.selected(cx), Some(f.ids[0]));
+
+        // From no rows straight to rows without the selection: the first row takes it.
+        f.keys(cx, &format!("{} n", shortcut("a")));
+        assert_eq!(f.selected(cx), Some(f.ids[1]));
+        assert_eq!(
+            f.rows(cx),
+            (Some(IndexPath::new(0)), Some(IndexPath::new(0)))
+        );
+        f.keys(cx, "enter");
+        assert_eq!(f.notified(), [f.ids[1].to_string()]);
+    }
+
+    #[gpui_kit::test]
+    fn escape_keeps_highlight(cx: &mut TestAppContext) {
+        let f = Fixture::new(cx);
+        f.keys(cx, "down escape");
+        assert_eq!(f.selected(cx), Some(f.ids[1]));
+        assert_eq!(
+            f.rows(cx),
+            (Some(IndexPath::new(1)), Some(IndexPath::new(1)))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn selection_survives_filtering(cx: &mut TestAppContext) {
+        let f = Fixture::new(cx);
+        f.keys(cx, "down down e x a m");
+        assert_eq!(f.selected(cx), Some(f.ids[2]));
+        assert_eq!(
+            f.rows(cx),
+            (Some(IndexPath::new(1)), Some(IndexPath::new(1)))
+        );
+
+        f.keys(cx, "backspace backspace backspace backspace n");
+        assert_eq!(f.selected(cx), Some(f.ids[1]));
+        assert_eq!(
+            f.rows(cx),
+            (Some(IndexPath::new(0)), Some(IndexPath::new(0)))
+        );
     }
 }

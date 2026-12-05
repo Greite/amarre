@@ -39,8 +39,8 @@ Same profiles as the tray, plus one with `host = "127.0.0.1"`, `port = 1` (fails
 - [ ] Each row shows the state shape, the name and the state line in grey: ○ Unmounted, ◌ (turning) while connecting, ● Mounted, ▲ red on failure; the state reads without color.
 - [ ] At launch the first profile is selected and the filter field has focus; ⌘F puts the focus back in it from anywhere in the window.
 - [ ] Typing in the filter narrows the list by name, host or user, ignoring case; the selection stays while its profile is visible; clearing the field shows every profile again.
-- [ ] ↑ and ↓ move the selection (from the filter field too); Enter mounts the selected profile, Enter again unmounts it. A click selects without mounting.
-- [ ] Tab and Shift+Tab reach the filter, "New Connection" and the Settings button; the focused control shows a visible focus ring.
+- [ ] ↑ and ↓ move the selection (from the filter field too); Enter mounts the selected profile, Enter again unmounts it. A click selects without mounting. With a filter that matches nothing, Enter does nothing; Escape in the filter keeps the selected row highlighted.
+- [ ] Tab and Shift+Tab reach the filter, "New Connection" and the Settings button; the focused button shows a focus ring; the filter field shows its caret.
 - [ ] Hovering the Settings icon shows the "Settings" tooltip ("Réglages" in French); "New Connection" shows its ⌘N shortcut in its tooltip.
 - [ ] With System Settings → Accessibility → Display → Reduce motion on, the connecting spinner is static.
 - [ ] With no profiles: "No connections" ("Aucune connexion") and a "New Connection" button, no import button yet.
@@ -77,7 +77,7 @@ Same profiles as the tray, plus one with `host = "127.0.0.1"`, `port = 1` (fails
 
 ### Sidebar (Task 11)
 
-- [ ] Rows, filter, ↑ ↓ Enter, Tab focus ring and the empty screen behave as on macOS, with Ctrl+F and Ctrl+N.
+- [ ] Rows, filter, ↑ ↓ Enter, Tab focus (ring on buttons, caret in the filter) and the empty screen behave as on macOS, with Ctrl+F and Ctrl+N.
 - [ ] The sidebar text stays readable over Mica in light and dark themes (secondary grey line included).
 - [ ] With Settings → Accessibility → Visual effects → Animation effects off, the connecting spinner is static.
 
