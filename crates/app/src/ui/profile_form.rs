@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use engine::profile::{MountTarget, Profile};
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
-use gpui_kit::component::dialog::DialogEntrance;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::dialog::{DialogClose, DialogEntrance, DialogFooter};
 use gpui_kit::component::form::{Field as FormField, field, v_form};
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_kit::component::radio::{Radio, RadioGroup};
@@ -324,20 +324,27 @@ impl ProfileForm {
             return;
         };
         let (state, id) = (self.state.clone(), self.id);
+        // Custom footer: Enter (Confirm) and Escape only close the dialog; deleting takes a
+        // click or Tab then Space on "Delete".
         window.open_alert_dialog(cx, move |alert, _, _| {
             let state = state.clone();
             alert
                 .title(SharedString::from(t!("form.delete_title", name = name)))
                 .description(SharedString::from(t!("form.delete_body")))
-                .ok_text(t!("form.delete"))
-                .ok_variant(ButtonVariant::Danger)
-                .cancel_text(t!("form.cancel"))
-                .show_cancel(true)
                 .entrance(DialogEntrance::None)
-                .on_ok(move |_, _, cx| {
-                    state.update(cx, |s, cx| s.delete_profile(id, cx));
-                    true
-                })
+                .footer(
+                    DialogFooter::new()
+                        .child(DialogClose::new().trigger(|b| b.label(t!("form.cancel"))))
+                        .child(
+                            Button::new("delete")
+                                .danger()
+                                .label(t!("form.delete"))
+                                .on_click(move |_, window, cx| {
+                                    state.update(cx, |s, cx| s.delete_profile(id, cx));
+                                    window.close_dialog(cx);
+                                }),
+                        ),
+                )
         });
     }
 }
@@ -596,7 +603,8 @@ mod tests {
     use engine::worker::protocol::{Event, MountState};
     use gpui_kit::{
         AnyWindowHandle, AppContext, Context, Entity, InteractiveElement, IntoElement,
-        ParentElement, Render, Styled, TestAppContext, Window, WindowOptions, div,
+        KeyDownEvent, KeyUpEvent, Keystroke, ParentElement, Render, Styled, TestAppContext,
+        VisualTestContext, Window, WindowOptions, div,
     };
     use uuid::Uuid;
 
@@ -729,5 +737,47 @@ mod tests {
         send(cx, MountState::Unmounted);
         cx.run_until_parked();
         assert!(valid(cx));
+    }
+
+    /// Enter in the delete confirmation cancels: only an explicit activation of "Delete" deletes.
+    #[gpui_kit::test]
+    fn delete_dialog_enter_keeps_profile(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = profile(dir.path().join("m"));
+        let state = app_state(cx, &profile, &dir.path().join("config.toml"));
+        let (window, form) = open(cx, &state, profile.id);
+        let count = |cx: &mut TestAppContext| state.read_with(cx, |s, _| s.config.profiles.len());
+        let confirm = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |_, window, cx| {
+                    form.update(cx, |f, cx| f.confirm_delete(window, cx))
+                })
+                .unwrap();
+            cx.run_until_parked();
+            // The dialog focuses its first button on draw.
+            for _ in 0..2 {
+                window
+                    .update(cx, |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap();
+            }
+        };
+        confirm(cx);
+        cx.simulate_keystrokes(window, "enter");
+        cx.run_until_parked();
+        assert_eq!(count(cx), 1);
+
+        // Focus opens on Cancel; Tab reaches "Delete", Space (down then up) activates it.
+        confirm(cx);
+        cx.simulate_keystrokes(window, "tab");
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        let space = Keystroke::parse("space").unwrap();
+        vcx.simulate_event(KeyDownEvent {
+            keystroke: space.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        vcx.simulate_event(KeyUpEvent { keystroke: space });
+        cx.run_until_parked();
+        assert_eq!(count(cx), 0);
     }
 }
