@@ -492,10 +492,9 @@ mod tests {
         let empty = tmp.path().join("empty");
         fs::create_dir(&empty).unwrap();
         assert_eq!(windows_folder(&empty), Ok(()));
-        assert_eq!(
-            windows_folder(&dir.join("f")),
-            Err("form.error.mount_not_folder")
-        );
+        let file = tmp.path().join("file");
+        fs::write(&file, "x").unwrap();
+        assert_eq!(windows_folder(&file), Err("form.error.mount_not_folder"));
     }
 
     #[test]
