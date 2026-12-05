@@ -69,6 +69,20 @@ Against a local sshd (the engine's test image `amarre-test-sshd`, its host key i
 - [ ] Mounting the port-1 profile shows ▲ "Failed · server unreachable", the full error in red and "Retry", which mounts again.
 - [ ] ⌘N with one profile selected: the sidebar highlights nothing; clicking that profile (or any other) leaves the draft and shows its detail. Draft edits are dropped without asking.
 
+### Prompt dialogs (Task 14)
+
+Against the local sshd of Task 13, with a password profile and a key profile whose key has a passphrase. Every dialog appears without animation and its buttons are labelled in the app's language.
+
+- [ ] Unknown host (remove the server's line from `~/.ssh/known_hosts`), then "Mount": "Unknown host: <host>" with the SHA256 fingerprint in monospace, which can be selected and copied; Enter (or "Trust") mounts and adds the key; Escape (or "Cancel") fails with "unknown server key".
+- [ ] Changed key (replace the key in the server's `known_hosts` line with another valid key): a warning triangle, "Server key changed: <host>", the saved and the new fingerprints and the risk explained. Enter cancels, Escape cancels, and Enter with "Replace Key" focused (Tab) still cancels; "Replace Key" (red) replaces the key only on a click or on Tab then Space.
+- [ ] Password: "Password for <name>" with a masked field, the eye button that shows it, and "Remember" unchecked; typing it and pressing Enter (or "Connect") mounts. Escape (or "Cancel") fails without asking again.
+- [ ] With "Remember" checked, unmount then mount again: no password asked. A draft whose host differs (Test) shows no "Remember".
+- [ ] Passphrase: "Passphrase for <name>" with the key path in monospace above the field; the rest as for a password.
+- [ ] Two profiles asking at once (mount both from the tray): their dialogs come one after the other, each for its own profile.
+- [ ] A prompt left open while the worker dies (`pkill -f 'amarre --mount'`): the dialog closes by itself.
+- [ ] With the window closed, a mount from the tray that needs a password opens the window with its dialog.
+- [ ] Force unmount: open the mounted folder in the Terminal (`cd` into it), then "Unmount": "Force unmount <name>?" with "Files are open on <name>. Forcing the unmount may lose unsaved changes." Enter and Escape cancel (the volume stays mounted); "Force" (red) unmounts.
+
 ## Windows
 
 ### App shell (Task 9)
@@ -107,3 +121,7 @@ Against a local sshd (the engine's test image `amarre-test-sshd`, its host key i
 
 - [ ] Header, state card, "Test" with its result, "Mount"/"Unmount"/"Retry" and the mount time behave as on macOS; the mount point shows the drive letter ("Z:") or the folder.
 - [ ] "Open" and Ctrl+O open the mounted drive or folder in the Explorer.
+
+### Prompt dialogs (Task 14)
+
+- [ ] Unknown host, changed key (Enter, Escape and Tab then Enter cancel; only a click or Tab then Space on "Replace Key" replaces it), password and passphrase with "Remember" behave as on macOS. There is no force unmount dialog on Windows.

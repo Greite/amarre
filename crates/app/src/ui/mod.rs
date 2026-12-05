@@ -3,6 +3,7 @@
 pub mod app;
 pub mod detail;
 pub mod profile_form;
+pub mod prompts;
 pub mod sidebar;
 pub mod state;
 pub mod status;

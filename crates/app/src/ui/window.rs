@@ -7,6 +7,7 @@ use gpui_kit::*;
 
 use crate::config::ThemeChoice;
 use crate::ui::detail::Detail;
+use crate::ui::prompts;
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
 use crate::ui::state::{AppState, Notice};
 
@@ -126,6 +127,7 @@ struct MainWindow {
     _focus_lost: Subscription,
     detail: Entity<Detail>,
     _new: Subscription,
+    _prompts: Subscription,
 }
 
 impl MainWindow {
@@ -160,6 +162,7 @@ impl MainWindow {
                 this.detail.update(cx, |d, cx| d.new_draft(window, cx));
             }
         });
+        let prompts = prompts::watch(&state, window, cx);
         Self {
             state,
             sidebar,
@@ -168,6 +171,7 @@ impl MainWindow {
             _focus_lost: focus_lost,
             detail,
             _new: new,
+            _prompts: prompts,
         }
     }
 }
