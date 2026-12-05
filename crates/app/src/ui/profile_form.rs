@@ -173,6 +173,11 @@ impl ProfileForm {
         self.check(cx).ok()
     }
 
+    /// The profile's id: the saved one, or the id a new draft is saved and tested under.
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
     /// View in the form's footer, next to Save ("Test", Task 13).
     pub fn set_footer(&mut self, footer: AnyView, cx: &mut Context<Self>) {
         self.footer = Some(footer);

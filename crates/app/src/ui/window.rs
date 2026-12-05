@@ -6,10 +6,9 @@ use gpui_kit::component::{ActiveTheme, Theme, ThemeMode, TitleBar, WindowExt, v_
 use gpui_kit::*;
 
 use crate::config::ThemeChoice;
-use crate::ui::profile_form::ProfileForm;
+use crate::ui::detail::Detail;
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
 use crate::ui::state::{AppState, Notice};
-use uuid::Uuid;
 
 actions!(
     amarre,
@@ -125,11 +124,8 @@ struct MainWindow {
     focus: FocusHandle,
     _appearance: Subscription,
     _focus_lost: Subscription,
-    /// Provisional detail pane (Task 13 replaces it): the selected profile, or a ⌘N draft.
-    form: Option<Entity<ProfileForm>>,
-    /// Selection the form was built for: a new draft stays until the selection changes.
-    shown: Option<Uuid>,
-    _detail: [Subscription; 2],
+    detail: Entity<Detail>,
+    _new: Subscription,
 }
 
 impl MainWindow {
@@ -157,49 +153,22 @@ impl MainWindow {
         let focus_lost = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx));
         let sidebar = cx.new(|cx| Sidebar::new(state.clone(), window, cx));
         sidebar.update(cx, |s, cx| s.focus(window, cx));
-        let selection = cx.observe_in(&state, window, |this, state, window, cx| {
-            let selected = state.read(cx).selected();
-            if selected != this.shown {
-                this.shown = selected;
-                this.show_form(selected, window, cx);
-            }
-        });
+        // After the sidebar: its constructor selects the first profile.
+        let detail = cx.new(|cx| Detail::new(state.clone(), window, cx));
         let new = cx.subscribe_in(&sidebar, window, |this, _, e: &SidebarEvent, window, cx| {
             if matches!(e, SidebarEvent::New) {
-                this.form = Some(this.new_form(None, window, cx));
-                cx.notify();
+                this.detail.update(cx, |d, cx| d.new_draft(window, cx));
             }
         });
-        let shown = state.read(cx).selected();
-        let mut this = Self {
+        Self {
             state,
             sidebar,
             focus,
             _appearance: appearance,
             _focus_lost: focus_lost,
-            form: None,
-            shown,
-            _detail: [selection, new],
-        };
-        this.show_form(shown, window, cx);
-        this
-    }
-
-    /// The selected profile's form, or nothing.
-    fn show_form(&mut self, id: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
-        self.form = id.map(|id| self.new_form(Some(id), window, cx));
-        cx.notify();
-    }
-
-    /// `id`: a saved profile; None: a new draft.
-    fn new_form(
-        &self,
-        id: Option<Uuid>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<ProfileForm> {
-        let state = self.state.clone();
-        cx.new(|cx| ProfileForm::new(state, id, window, cx))
+            detail,
+            _new: new,
+        }
     }
 }
 
@@ -227,9 +196,10 @@ impl Render for MainWindow {
             }))
             // From the sidebar too: the form handles Save itself while it has focus.
             .on_action(cx.listener(|this, action: &Save, window, cx| {
-                if let Some(form) = &this.form {
-                    form.update(cx, |f, cx| f.save(action, window, cx));
-                }
+                this.detail.update(cx, |d, cx| d.save(action, window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &OpenInFiles, _, cx| {
+                this.detail.update(cx, |d, cx| d.open(cx))
             }))
             .size_full()
             .text_color(theme.foreground)
@@ -254,7 +224,7 @@ impl Render for MainWindow {
                                 div()
                                     .size_full()
                                     .bg(theme.background)
-                                    .children(self.form.clone()),
+                                    .child(self.detail.clone()),
                             ),
                         ),
                 ),

@@ -1,0 +1,370 @@
+//! The detail pane: header, state card, the profile form with its Test button.
+
+use std::path::Path;
+use std::time::Duration;
+
+use engine::profile::{MountTarget, Profile};
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::{ActiveTheme, Disableable, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use rust_i18n::t;
+use uuid::Uuid;
+
+use crate::i18n::error_message;
+use crate::supervisor::Status;
+use crate::ui::profile_form::ProfileForm;
+use crate::ui::state::{AppState, TestState};
+use crate::ui::status::{Shape, shape_element, status_view};
+use crate::ui::window::{CONTEXT, OpenInFiles, Save};
+
+/// How often the mount time is redrawn.
+const MOUNT_TIME_REFRESH: Duration = Duration::from_secs(30);
+
+/// "42 s", "5 min", "2 h 05", "3 d" ("3 j" in French).
+pub fn format_duration(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        0..60 => t!("detail.seconds", n = s),
+        60..3600 => t!("detail.minutes", n = s / 60),
+        3600..86_400 => t!(
+            "detail.hours",
+            h = s / 3600,
+            m = format!("{:02}", s % 3600 / 60)
+        ),
+        _ => t!("detail.days", n = s / 86_400),
+    }
+    .into_owned()
+}
+
+/// The selected profile (`AppState::selected`), or a new draft.
+pub struct Detail {
+    state: Entity<AppState>,
+    form: Option<Entity<ProfileForm>>,
+    /// Selection the form was built for: a new draft stays until the selection changes.
+    shown: Option<Uuid>,
+    _selection: Subscription,
+    _refresh: Task<()>,
+}
+
+impl Detail {
+    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let selection = cx.observe_in(&state, window, |this, state, window, cx| {
+            let selected = state.read(cx).selected();
+            if selected != this.shown {
+                this.shown = selected;
+                this.form = selected.map(|id| this.new_form(Some(id), window, cx));
+            }
+            cx.notify();
+        });
+        let refresh = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(MOUNT_TIME_REFRESH).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        let shown = state.read(cx).selected();
+        let mut this = Self {
+            state,
+            form: None,
+            shown,
+            _selection: selection,
+            _refresh: refresh,
+        };
+        this.form = shown.map(|id| this.new_form(Some(id), window, cx));
+        this
+    }
+
+    /// Shows a new draft. The selection is cleared: picking any profile, the one that was
+    /// selected included, leaves the draft (its edits are dropped).
+    pub fn new_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown = None;
+        self.state.update(cx, |s, cx| s.select(None, cx));
+        self.form = Some(self.new_form(None, window, cx));
+        cx.notify();
+    }
+
+    /// `MainWindow` forwards ⌘S when the focus is outside the form.
+    pub fn save(&mut self, action: &Save, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(form) = &self.form {
+            form.update(cx, |f, cx| f.save(action, window, cx));
+        }
+    }
+
+    /// ⌘O: the mounted folder in the Finder or the Explorer.
+    pub fn open(&mut self, cx: &mut Context<Self>) {
+        if let Some(Status::Mounted { path, .. }) =
+            self.shown.map(|id| self.state.read(cx).status(id))
+        {
+            cx.open_with_system(Path::new(&path));
+        }
+    }
+
+    /// `id`: a saved profile; None: a new draft. Its footer gets the Test button.
+    fn new_form(
+        &self,
+        id: Option<Uuid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ProfileForm> {
+        let state = self.state.clone();
+        let form = cx.new(|cx| ProfileForm::new(state.clone(), id, window, cx));
+        let test = cx.new(|cx| TestButton {
+            _observe: cx.observe(&state, |_, _, cx| cx.notify()),
+            state,
+            form: form.downgrade(),
+        });
+        form.update(cx, |f, cx| f.set_footer(test.into(), cx));
+        form
+    }
+
+    fn header(&self, p: &Profile, cx: &App) -> impl IntoElement {
+        v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(p.name.clone()),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("{}@{}:{}", p.user, p.host, p.remote_path)),
+            )
+    }
+
+    fn card(&self, p: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
+        let status = self.state.read(cx).status(p.id);
+        let (shape, text) = status_view(&status);
+        let theme = cx.theme();
+        let (mount_point, since) = match &status {
+            Status::Mounted { path, since, .. } => (path.clone(), Some(since.elapsed())),
+            _ => match &p.mount_point {
+                MountTarget::Path(path) => (path.display().to_string(), None),
+                MountTarget::Drive(c) => (format!("{c}:"), None),
+            },
+        };
+        let (label, error) = match &status {
+            Status::Unmounted => ("detail.mount", None),
+            Status::Failed { error } => ("detail.retry", Some(error_message(*error))),
+            _ => ("detail.unmount", None),
+        };
+        let id = p.id;
+        v_flex()
+            .gap_2()
+            .p_3()
+            .border_1()
+            .border_color(theme.border)
+            .rounded(theme.radius)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(shape_element(shape, cx))
+                    .child(text)
+                    .when_some(since, |this, since| {
+                        this.child(div().text_color(theme.muted_foreground).child(
+                            t!("detail.since", duration = format_duration(since)).into_owned(),
+                        ))
+                    }),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .font_family(theme.mono_font_family.clone())
+                    .child(mount_point),
+            )
+            .when_some(error, |this, error| {
+                this.child(div().text_sm().text_color(theme.danger).child(error))
+            })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("toggle")
+                            .primary()
+                            .label(t!(label))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.state.update(cx, |s, cx| s.toggle(id, cx))
+                            })),
+                    )
+                    .child(
+                        Button::new("open")
+                            .label(t!("detail.open"))
+                            .tooltip_with_action(t!("detail.open"), &OpenInFiles, Some(CONTEXT))
+                            .disabled(since.is_none())
+                            .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
+                    ),
+            )
+    }
+
+    /// Under the form: the spinner while the test runs, then its result.
+    fn test_result(&self, form: &Entity<ProfileForm>, cx: &App) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let line = match self.state.read(cx).test_state(form.read(cx).id())? {
+            TestState::Running => h_flex()
+                .gap_2()
+                .items_center()
+                .child(shape_element(Shape::Spinner, cx))
+                .child(t!("detail.testing").into_owned()),
+            TestState::Done(Ok(())) => h_flex()
+                .text_color(theme.success)
+                .child(t!("detail.test_ok").into_owned()),
+            TestState::Done(Err(e)) => h_flex().text_color(theme.danger).child(error_message(*e)),
+        };
+        Some(line.px_4().pb_4().text_sm().into_any_element())
+    }
+}
+
+impl Render for Detail {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let saved = self.shown.and_then(|id| {
+            self.state
+                .read(cx)
+                .config
+                .profiles
+                .iter()
+                .find(|p| p.id == id)
+                .cloned()
+        });
+        let result = self.form.as_ref().and_then(|f| self.test_result(f, cx));
+        v_flex()
+            .size_full()
+            .when_some(saved, |this, p| {
+                this.child(
+                    v_flex()
+                        .gap_3()
+                        .p_4()
+                        .pb_0()
+                        .child(self.header(&p, cx))
+                        .child(self.card(&p, cx)),
+                )
+            })
+            .when_some(self.form.clone(), |this, form| {
+                this.child(div().flex_1().min_h_0().child(form))
+            })
+            .children(result)
+    }
+}
+
+/// "Test", next to Save: tests the form's validated draft.
+struct TestButton {
+    state: Entity<AppState>,
+    /// Weak: the form holds this view.
+    form: WeakEntity<ProfileForm>,
+    _observe: Subscription,
+}
+
+impl TestButton {
+    fn validated(&self, cx: &App) -> Option<Profile> {
+        self.form.upgrade()?.read(cx).validated(cx)
+    }
+}
+
+impl Render for TestButton {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = self.validated(cx).map(|p| p.id);
+        // A second start of the same Key would fail.
+        let running = id.is_some_and(|id| {
+            matches!(self.state.read(cx).test_state(id), Some(TestState::Running))
+        });
+        Button::new("test")
+            .label(t!("detail.test"))
+            .disabled(id.is_none() || running)
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(profile) = this.validated(cx) {
+                    this.state.update(cx, |s, cx| s.test(profile, cx));
+                }
+            }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use engine::profile::{Auth, MountTarget, Profile};
+    use gpui_kit::{AppContext, TestAppContext, WindowOptions};
+    use uuid::Uuid;
+
+    use super::{Detail, format_duration};
+    use crate::config::{Config, Language};
+    use crate::i18n::locale_lock;
+    use crate::ui::state::AppState;
+
+    #[test]
+    fn duration_format() {
+        let secs = [0, 59, 60, 3599, 3600, 7500, 90_000];
+        let fmt = || secs.map(|s| format_duration(Duration::from_secs(s)));
+        let _lock = locale_lock(Language::Fr);
+        assert_eq!(
+            fmt(),
+            ["0 s", "59 s", "1 min", "59 min", "1 h 00", "2 h 05", "1 j"]
+        );
+        crate::i18n::apply(Language::En);
+        assert_eq!(
+            fmt(),
+            ["0 s", "59 s", "1 min", "59 min", "1 h 00", "2 h 05", "1 d"]
+        );
+    }
+
+    /// With a single profile, selecting it again must leave a ⌘N draft.
+    #[gpui_kit::test]
+    fn selecting_a_profile_leaves_the_draft(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = Profile {
+            id: Uuid::new_v4(),
+            name: "a".into(),
+            host: "a.example".into(),
+            port: 22,
+            user: "u".into(),
+            remote_path: "/".into(),
+            mount_point: MountTarget::Path(dir.path().join("m")),
+            auth: Auth::Agent,
+            auto_mount: false,
+            hide_macos_metadata: false,
+        };
+        let config = Config {
+            profiles: vec![profile.clone()],
+            ..Config::default()
+        };
+        let path = dir.path().join("config.toml");
+        cx.update(gpui_kit::init);
+        let state = cx.new(|cx| AppState::new(config, path, "/nonexistent/amarre".into(), cx));
+        state.update(cx, |s, cx| s.select(Some(profile.id), cx));
+        let (window, detail) = cx.update(|cx| {
+            let mut detail = None;
+            let (window, _) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let d = cx.new(|cx| Detail::new(state.clone(), window, cx));
+                detail = Some(d.clone());
+                d
+            })
+            .unwrap();
+            (window, detail.unwrap())
+        });
+        let shown = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            detail.read_with(cx, |d, cx| d.form.as_ref().map(|f| f.read(cx).id()))
+        };
+        assert_eq!(shown(cx), Some(profile.id));
+
+        window
+            .update(cx, |_, window, cx| {
+                detail.update(cx, |d, cx| d.new_draft(window, cx))
+            })
+            .unwrap();
+        let draft = shown(cx);
+        assert!(draft.is_some_and(|id| id != profile.id));
+        // A status change notifies the state: the draft stays.
+        state.update(cx, |_, cx| cx.notify());
+        assert_eq!(shown(cx), draft);
+
+        state.update(cx, |s, cx| s.select(Some(profile.id), cx));
+        assert_eq!(shown(cx), Some(profile.id));
+    }
+}

@@ -114,3 +114,17 @@ drive_in_use = "Cette lettre de lecteur est déjà utilisée. Choisissez une let
 key_missing = "Ce fichier de clé est introuvable. Choisissez une clé privée existante."
 key_relative = "Saisissez le chemin complet de la clé privée, par exemple ~/.ssh/id_ed25519."
 path_not_utf8 = "Ce chemin contient des caractères qu'Amarre ne sait pas traiter. Choisissez un chemin qui n'en contient pas."
+
+[detail]
+since = "depuis %{duration}"
+seconds = "%{n} s"
+minutes = "%{n} min"
+hours = "%{h} h %{m}"
+days = "%{n} j"
+mount = "Monter"
+unmount = "Démonter"
+retry = "Réessayer"
+open = "Ouvrir"
+test = "Tester"
+testing = "Test en cours…"
+test_ok = "Connexion réussie"

@@ -52,7 +52,22 @@ Same profiles as the tray, plus one with `host = "127.0.0.1"`, `port = 1` (fails
 - [ ] Errors show in red under their field as you type, and say what to do: empty name, host, user or remote folder; port 0 or above 65535 (letters cannot be typed); a relative mount point; a folder with files in it (a lone `.DS_Store` is fine); a mount point used by another profile; a missing key file.
 - [ ] "Save" is disabled until something changes and while an error shows; ⌘S saves like the button, then "Save" is disabled again. Saving a mounted profile shows "Applied at next mount".
 - [ ] "Delete" asks for confirmation (dialog appears without animation, "Delete" in red, "Cancel"); Cancel keeps the profile, Delete removes it from the list (a mounted one is unmounted first).
+- [ ] In the delete dialog, Enter activates "Delete" (the red button) and deletes the profile; Escape cancels.
 - [ ] ⌘N (or "New Connection") shows a new draft: "New Connection", port 22, your user name, remote folder `~`, mount point `~/Mounts/New Connection`, SSH agent; nothing is saved until "Save", which then selects the new profile in the list.
+
+### Detail view (Task 13)
+
+Against a local sshd (the engine's test image `amarre-test-sshd`, its host key in `~/.ssh/known_hosts`), plus a profile on `127.0.0.1` port 1.
+
+- [ ] Above the form: the profile name, then `user@host:path` in monospace, then a card with the state shape and text, the mount point in monospace, "Mount" and "Open" (disabled).
+- [ ] "Test" sits next to "Save"; clicking it shows a spinner with "Testing…" under the form while "Test" is disabled, then "Connection successful" in green. On the port-1 profile it shows the full error in red ("The server cannot be reached. Check the host, the port and your network, then try again.").
+- [ ] "Test" on a draft whose host or user differs from the saved profile asks for the password or passphrase without "Remember" (password profiles; needs the prompt dialog of Task 14).
+- [ ] "Mount" mounts: the card shows ● "Mounted for 0 s", the live mount point, and the button becomes "Unmount"; "Open" is enabled.
+- [ ] "Open" and ⌘O open the mounted folder in the Finder; ⌘O does nothing while unmounted.
+- [ ] Left alone, the mount time advances by itself ("for 1 min", "for 2 min"…) without moving the mouse.
+- [ ] "Unmount" unmounts: back to ○ "Unmounted" with "Mount".
+- [ ] Mounting the port-1 profile shows ▲ "Failed · server unreachable", the full error in red and "Retry", which mounts again.
+- [ ] ⌘N with one profile selected: the sidebar highlights nothing; clicking that profile (or any other) leaves the draft and shows its detail. Draft edits are dropped without asking.
 
 ## Windows
 
@@ -87,3 +102,8 @@ Same profiles as the tray, plus one with `host = "127.0.0.1"`, `port = 1` (fails
 - [ ] A new draft (Ctrl+N) gets the highest free letter, from Z: down; a letter used by another profile or already in use shows an error under the field.
 - [ ] Folder mode: a missing parent folder, a non-empty folder (even one holding only `.DS_Store`) or a file shows an error; an absent folder whose parent exists is accepted.
 - [ ] Key picker, inline errors, Ctrl+S and the delete confirmation behave as on macOS.
+
+### Detail view (Task 13)
+
+- [ ] Header, state card, "Test" with its result, "Mount"/"Unmount"/"Retry" and the mount time behave as on macOS; the mount point shows the drive letter ("Z:") or the folder.
+- [ ] "Open" and Ctrl+O open the mounted drive or folder in the Explorer.
