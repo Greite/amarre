@@ -84,6 +84,11 @@ pub fn default_mount(name: &str, taken: &[MountTarget]) -> MountChoice {
     }
 }
 
+/// The session's user name, empty if unknown.
+pub fn current_user() -> String {
+    std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default()
+}
+
 impl Draft {
     /// Err(path_not_utf8) if a path of the profile is not UTF-8.
     pub fn from_profile(p: &Profile) -> Result<Self, &'static str> {
@@ -110,13 +115,12 @@ impl Draft {
     /// "New Connection", port 22, the session's user, remote path "~", the SSH agent.
     pub fn new_default(taken: &[MountTarget]) -> Self {
         let name = rust_i18n::t!("form.new_name").into_owned();
-        let user_var = if cfg!(windows) { "USERNAME" } else { "USER" };
         Self {
             mount: default_mount(&name, taken),
             name,
             host: String::new(),
             port: "22".into(),
-            user: std::env::var(user_var).unwrap_or_default(),
+            user: current_user(),
             remote_path: "~".into(),
             auth: AuthChoice::Agent,
             auto_mount: false,
@@ -184,7 +188,7 @@ impl Draft {
 }
 
 /// `~` and `~/…` (also `~\…` on Windows) under the home folder; anything else as typed.
-fn expand(text: &str) -> PathBuf {
+pub fn expand(text: &str) -> PathBuf {
     let rest = text
         .strip_prefix('~')
         .filter(|r| r.is_empty() || r.starts_with('/') || (cfg!(windows) && r.starts_with('\\')));

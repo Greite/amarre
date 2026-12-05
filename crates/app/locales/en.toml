@@ -60,6 +60,8 @@ filter = "Filter"
 new = "New Connection"
 settings = "Settings"
 empty = "No connections"
+import_one = "Import 1 host"
+import_many = "Import %{count} hosts"
 
 [tray]
 unmount_all = "Unmount All"
@@ -114,6 +116,11 @@ drive_in_use = "This drive letter is in use. Choose a free letter."
 key_missing = "This key file cannot be found. Choose an existing private key."
 key_relative = "Enter the full path of the private key, for example ~/.ssh/id_ed25519."
 path_not_utf8 = "This path contains characters Amarre cannot handle. Choose a path whose name has none."
+
+[import]
+title = "Import"
+none = "No new host in ~/.ssh/config."
+confirm = "Import %{count}"
 
 [detail]
 since = "for %{duration}"

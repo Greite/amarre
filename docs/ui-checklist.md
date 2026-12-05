@@ -84,6 +84,15 @@ Against the local sshd of Task 13, with a password profile and a key profile who
 - [ ] With the window closed, a mount from the tray that needs a password opens the window with its dialog.
 - [ ] Force unmount: open the mounted folder in the Terminal (`cd` into it), then "Unmount": "Force unmount <name>?" with "Files are open on <name>. Forcing the unmount may lose unsaved changes." Enter and Escape cancel (the volume stays mounted); "Force" (red) unmounts.
 
+### Import from ~/.ssh/config (Task 15)
+
+With no profile and a `~/.ssh/config` holding a few concrete hosts (one with `User` and `IdentityFile`, one without either). The dialog appears without animation and its buttons are labelled in the app's language.
+
+- [ ] The empty screen shows "Import N hosts" (tooltip "Import from ~/.ssh/config") under "New Connection", N being the number of concrete `Host` aliases; with one host it reads "Import 1 host"; without `~/.ssh/config` (or without a concrete host) the button is absent.
+- [ ] Clicking it opens "Import from ~/.ssh/config": one checked box per host with its alias and `user@host:port` in monospace (the session's user when `User` is absent). Unchecking a box lowers the count of "Import N"; with every box unchecked the button is disabled. "Cancel" and Escape close without importing.
+- [ ] "Import N" creates one profile per checked host and selects the first: name = alias, remote path "~", mount point ~/Mounts/<alias> (distinct, "<alias> 2" when taken), key authentication with the `IdentityFile` when that file exists, the SSH agent otherwise.
+- [ ] A second import (Settings, Task 16) no longer offers the imported hosts; when every host is imported it shows "No new host in ~/.ssh/config." and only "Cancel".
+
 ## Windows
 
 ### App shell (Task 9)
@@ -126,3 +135,7 @@ Against the local sshd of Task 13, with a password profile and a key profile who
 ### Prompt dialogs (Task 14)
 
 - [ ] Unknown host, changed key (Enter, Escape and Tab then Enter cancel; only a click or Tab then Space on "Replace Key" replaces it), password and passphrase with "Remember" behave as on macOS. There is no force unmount dialog on Windows.
+
+### Import from ~/.ssh/config (Task 15)
+
+- [ ] With `%USERPROFILE%\.ssh\config`, the empty screen's "Import N hosts", the dialog, the created profiles (each on its own free drive letter, from Z: down) and a second import behave as on macOS.

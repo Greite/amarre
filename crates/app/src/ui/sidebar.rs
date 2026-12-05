@@ -9,6 +9,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 use uuid::Uuid;
 
+use crate::import;
 use crate::ui::state::AppState;
 use crate::ui::status::{shape_element, status_view};
 use crate::ui::window::{CONTEXT, LIST_CONTEXT, NewProfile, ToggleMount};
@@ -37,6 +38,8 @@ pub enum SidebarEvent {
 pub struct Sidebar {
     state: Entity<AppState>,
     list: Entity<ListState<ProfileList>>,
+    /// Hosts of ~/.ssh/config offered by the empty screen; 0 while profiles exist.
+    importable: usize,
     _observe: [Subscription; 2],
 }
 
@@ -65,6 +68,7 @@ impl Sidebar {
         let mut this = Self {
             state,
             list,
+            importable: 0,
             _observe: [observe, cancel],
         };
         this.sync(window, cx);
@@ -80,6 +84,12 @@ impl Sidebar {
 
     /// Profiles, states and selection changed in `AppState`: rows and highlight follow.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let profiles = &self.state.read(cx).config.profiles;
+        self.importable = if profiles.is_empty() {
+            import::candidates(import::read_hosts(), profiles).len()
+        } else {
+            0
+        };
         self.list.update(cx, |list, cx| {
             list.delegate_mut().refresh(cx);
             let ix = list.delegate().selected_ix(cx);
@@ -103,8 +113,6 @@ impl Render for Sidebar {
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::New)))
         };
         let body = if empty {
-            // The "Import N hosts from ~/.ssh/config" button comes with `import::candidates`
-            // (Task 15).
             v_flex()
                 .flex_1()
                 .items_center()
@@ -112,6 +120,19 @@ impl Render for Sidebar {
                 .gap_3()
                 .child(t!("sidebar.empty"))
                 .child(new("sidebar-new-empty").primary())
+                .when(self.importable > 0, |this| {
+                    let label = match self.importable {
+                        1 => t!("sidebar.import_one"),
+                        n => t!("sidebar.import_many", count = n),
+                    };
+                    this.child(
+                        Button::new("sidebar-import")
+                            .ghost()
+                            .label(label)
+                            .tooltip(t!("import.title"))
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Import))),
+                    )
+                })
                 .into_any_element()
         } else {
             List::new(&self.list)

@@ -60,6 +60,8 @@ filter = "Filtrer"
 new = "Nouvelle connexion"
 settings = "Réglages"
 empty = "Aucune connexion"
+import_one = "Importer 1 hôte"
+import_many = "Importer %{count} hôtes"
 
 [tray]
 unmount_all = "Tout démonter"
@@ -114,6 +116,11 @@ drive_in_use = "Cette lettre de lecteur est déjà utilisée. Choisissez une let
 key_missing = "Ce fichier de clé est introuvable. Choisissez une clé privée existante."
 key_relative = "Saisissez le chemin complet de la clé privée, par exemple ~/.ssh/id_ed25519."
 path_not_utf8 = "Ce chemin contient des caractères qu'Amarre ne sait pas traiter. Choisissez un chemin qui n'en contient pas."
+
+[import]
+title = "Importer"
+none = "Aucun nouvel hôte dans ~/.ssh/config."
+confirm = "Importer %{count}"
 
 [detail]
 since = "depuis %{duration}"

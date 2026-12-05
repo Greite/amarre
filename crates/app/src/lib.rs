@@ -4,6 +4,7 @@ pub mod cli;
 pub mod config;
 pub mod form;
 pub mod i18n;
+pub mod import;
 pub mod instance;
 pub mod supervisor;
 #[cfg(any(target_os = "macos", windows))]

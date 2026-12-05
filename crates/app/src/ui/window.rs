@@ -7,6 +7,7 @@ use gpui_kit::*;
 
 use crate::config::ThemeChoice;
 use crate::ui::detail::Detail;
+use crate::ui::import_dialog;
 use crate::ui::prompts;
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
 use crate::ui::state::{AppState, Notice};
@@ -157,11 +158,15 @@ impl MainWindow {
         sidebar.update(cx, |s, cx| s.focus(window, cx));
         // After the sidebar: its constructor selects the first profile.
         let detail = cx.new(|cx| Detail::new(state.clone(), window, cx));
-        let new = cx.subscribe_in(&sidebar, window, |this, _, e: &SidebarEvent, window, cx| {
-            if matches!(e, SidebarEvent::New) {
-                this.detail.update(cx, |d, cx| d.new_draft(window, cx));
-            }
-        });
+        let new = cx.subscribe_in(
+            &sidebar,
+            window,
+            |this, _, e: &SidebarEvent, window, cx| match e {
+                SidebarEvent::New => this.detail.update(cx, |d, cx| d.new_draft(window, cx)),
+                SidebarEvent::Import => import_dialog::open(&this.state, window, cx),
+                SidebarEvent::Settings => {}
+            },
+        );
         let prompts = prompts::watch(&state, window, cx);
         Self {
             state,
