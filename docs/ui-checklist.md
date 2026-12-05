@@ -45,6 +45,15 @@ Same profiles as the tray, plus one with `host = "127.0.0.1"`, `port = 1` (fails
 - [ ] With System Settings → Accessibility → Display → Reduce motion on, the connecting spinner is static.
 - [ ] With no profiles: "No connections" ("Aucune connexion") and a "New Connection" button, no import button yet.
 
+### Profile form (Task 12)
+
+- [ ] Selecting a profile shows its form on the right: Name, Host, Port (with − and + steppers), User, Remote folder, Mount point with "Choose…", Authentication (SSH agent, Key, Password), "Mount at launch", "Hide macOS files (._*, .DS_Store)" with its description; "Delete" and "Save" stay visible at the bottom while the fields scroll.
+- [ ] Mount point "Choose…" opens a folder picker; the chosen folder fills the field. Choosing Key shows "Private key" with "Choose…", which opens a file picker; the chosen file fills the field.
+- [ ] Errors show in red under their field as you type, and say what to do: empty name, host, user or remote folder; port 0 or above 65535 (letters cannot be typed); a relative mount point; a folder with files in it (a lone `.DS_Store` is fine); a mount point used by another profile; a missing key file.
+- [ ] "Save" is disabled until something changes and while an error shows; ⌘S saves like the button, then "Save" is disabled again. Saving a mounted profile shows "Applied at next mount".
+- [ ] "Delete" asks for confirmation (dialog appears without animation, "Delete" in red, "Cancel"); Cancel keeps the profile, Delete removes it from the list (a mounted one is unmounted first).
+- [ ] ⌘N (or "New Connection") shows a new draft: "New Connection", port 22, your user name, remote folder `~`, mount point `~/Mounts/New Connection`, SSH agent; nothing is saved until "Save", which then selects the new profile in the list.
+
 ## Windows
 
 ### App shell (Task 9)
@@ -71,3 +80,10 @@ Same profiles as the tray, plus one with `host = "127.0.0.1"`, `port = 1` (fails
 - [ ] Rows, filter, ↑ ↓ Enter, Tab focus ring and the empty screen behave as on macOS, with Ctrl+F and Ctrl+N.
 - [ ] The sidebar text stays readable over Mica in light and dark themes (secondary grey line included).
 - [ ] With Settings → Accessibility → Visual effects → Animation effects off, the connecting spinner is static.
+
+### Profile form (Task 12)
+
+- [ ] Mount point offers "Drive letter" and "Folder": "Drive letter" shows a list of free letters (labelled "Choose a letter"), "Folder" a path with "Choose…" (folder picker).
+- [ ] A new draft (Ctrl+N) gets the highest free letter, from Z: down; a letter used by another profile or already in use shows an error under the field.
+- [ ] Folder mode: a missing parent folder, a non-empty folder (even one holding only `.DS_Store`) or a file shows an error; an absent folder whose parent exists is accepted.
+- [ ] Key picker, inline errors, Ctrl+S and the delete confirmation behave as on macOS.

@@ -6,8 +6,10 @@ use gpui_kit::component::{ActiveTheme, Theme, ThemeMode, TitleBar, WindowExt, v_
 use gpui_kit::*;
 
 use crate::config::ThemeChoice;
+use crate::ui::profile_form::ProfileForm;
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
 use crate::ui::state::{AppState, Notice};
+use uuid::Uuid;
 
 actions!(
     amarre,
@@ -123,6 +125,11 @@ struct MainWindow {
     focus: FocusHandle,
     _appearance: Subscription,
     _focus_lost: Subscription,
+    /// Provisional detail pane (Task 13 replaces it): the selected profile, or a ⌘N draft.
+    form: Option<Entity<ProfileForm>>,
+    /// Selection the form was built for: a new draft stays until the selection changes.
+    shown: Option<Uuid>,
+    _detail: [Subscription; 2],
 }
 
 impl MainWindow {
@@ -150,13 +157,49 @@ impl MainWindow {
         let focus_lost = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx));
         let sidebar = cx.new(|cx| Sidebar::new(state.clone(), window, cx));
         sidebar.update(cx, |s, cx| s.focus(window, cx));
-        Self {
+        let selection = cx.observe_in(&state, window, |this, state, window, cx| {
+            let selected = state.read(cx).selected();
+            if selected != this.shown {
+                this.shown = selected;
+                this.show_form(selected, window, cx);
+            }
+        });
+        let new = cx.subscribe_in(&sidebar, window, |this, _, e: &SidebarEvent, window, cx| {
+            if matches!(e, SidebarEvent::New) {
+                this.form = Some(this.new_form(None, window, cx));
+                cx.notify();
+            }
+        });
+        let shown = state.read(cx).selected();
+        let mut this = Self {
             state,
             sidebar,
             focus,
             _appearance: appearance,
             _focus_lost: focus_lost,
-        }
+            form: None,
+            shown,
+            _detail: [selection, new],
+        };
+        this.show_form(shown, window, cx);
+        this
+    }
+
+    /// The selected profile's form, or nothing.
+    fn show_form(&mut self, id: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        self.form = id.map(|id| self.new_form(Some(id), window, cx));
+        cx.notify();
+    }
+
+    /// `id`: a saved profile; None: a new draft.
+    fn new_form(
+        &self,
+        id: Option<Uuid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ProfileForm> {
+        let state = self.state.clone();
+        cx.new(|cx| ProfileForm::new(state, id, window, cx))
     }
 }
 
@@ -185,20 +228,30 @@ impl Render for MainWindow {
             .size_full()
             .text_color(theme.foreground)
             .child(TitleBar::new())
+            // Below the title bar, not 100 % of the window: the panes' bottom stays visible.
             .child(
-                h_resizable("main")
-                    .child(
-                        resizable_panel()
-                            .size(px(240.))
-                            .size_range(px(180.)..px(400.))
-                            .child(
+                div().flex_1().min_h_0().child(
+                    h_resizable("main")
+                        .child(
+                            resizable_panel()
+                                .size(px(240.))
+                                .size_range(px(180.)..px(400.))
+                                .child(
+                                    div()
+                                        .size_full()
+                                        .bg(theme.sidebar.opacity(SIDEBAR_OPACITY))
+                                        .child(self.sidebar.clone()),
+                                ),
+                        )
+                        .child(
+                            resizable_panel().child(
                                 div()
                                     .size_full()
-                                    .bg(theme.sidebar.opacity(SIDEBAR_OPACITY))
-                                    .child(self.sidebar.clone()),
+                                    .bg(theme.background)
+                                    .children(self.form.clone()),
                             ),
-                    )
-                    .child(resizable_panel().child(div().size_full().bg(theme.background))),
+                        ),
+                ),
             )
     }
 }
