@@ -49,12 +49,13 @@ pub enum AppEvent {
     Quit,
 }
 
-/// Why `save_profile` refused: nothing changed, in memory or on disk.
+/// Why `save_profile` refused: the config, in memory and on disk, is unchanged.
 #[derive(Debug)]
 pub enum SaveError {
     /// The identity changed and the old secrets could not be erased from the vault.
     Vault(keyring_core::Error),
-    /// `config.toml` could not be written.
+    /// `config.toml` could not be written. After an identity change, the old secrets are
+    /// already erased from the vault.
     Write(std::io::Error),
 }
 
@@ -455,7 +456,7 @@ impl AppState {
         }
     }
 
-    /// Removes the profile, saves the config, then forgets its secrets.
+    /// Forgets the profile's secrets, then removes it and saves the config.
     fn remove_profile(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.forget(id, cx);
         self.config.profiles.retain(|p| p.id != id);
