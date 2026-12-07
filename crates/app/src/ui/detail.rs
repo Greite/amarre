@@ -315,7 +315,6 @@ mod tests {
     use std::time::Duration;
 
     use engine::profile::{Auth, MountTarget, Profile};
-    use gpui_kit::component::WindowExt;
     use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions};
     use uuid::Uuid;
 
@@ -417,18 +416,17 @@ mod tests {
                 d.pane.as_ref().and_then(|p| d.test_result(p, cx)).is_some()
             })
         };
-        let test = detail.read_with(cx, |d, _| d.pane.as_ref().unwrap().test.clone());
+        let (test, form) = detail.read_with(cx, |d, _| {
+            let p = d.pane.as_ref().unwrap();
+            (p.test.clone(), p.form.clone())
+        });
         test.update(cx, |t, cx| t.test(cx));
         assert!(shown(cx));
 
-        // The first text field is the form's Name.
+        // Focused directly: the focused-input registry only updates on draw, so a
+        // `focus_next` loop ends on whichever tab stop the count lands on.
         cx.update_window(window, |_, window, cx| {
-            for _ in 0..20 {
-                if window.focused_input(cx).is_some() {
-                    break;
-                }
-                window.focus_next(cx);
-            }
+            form.update(cx, |f, cx| f.focus_name(window, cx))
         })
         .unwrap();
         cx.simulate_keystrokes(window, "x");

@@ -173,6 +173,12 @@ impl ProfileForm {
         self.check(cx).ok()
     }
 
+    /// Tests: focuses the Name field.
+    #[cfg(test)]
+    pub(crate) fn focus_name(&self, window: &mut Window, cx: &mut App) {
+        self.name.update(cx, |s, cx| s.focus(window, cx));
+    }
+
     /// The profile's id: the saved one, or the id a new draft is saved and tested under.
     pub fn id(&self) -> Uuid {
         self.id
