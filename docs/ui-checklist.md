@@ -24,8 +24,9 @@ Start with no profiles. Use `cargo run -p amarre` for the development binary and
 - [ ] The menu bar shows an "Amarre" menu ending with "Quit Amarre" ("Quitter Amarre" in French).
 - [ ] ⌘Q quits: the process ends.
 - [ ] "Quit Amarre" from the menu quits: the process ends.
-- [ ] `amarre --background` opens no window and shows no Dock icon; the process stays alive.
-- [ ] A second `amarre` while one runs exits at once with code 0 and the first one is untouched.
+- [ ] Quit with a mounted volume kept busy (a Terminal `cd` into it): the detail view shows "Unmounting…" at once and the tray glyph follows; the process ends within 15 seconds.
+- [ ] `amarre --background` opens no window and shows no Dock icon; the process stays alive. Note whether the Dock icon flashes briefly: the app switches to no Dock icon only once it runs, so a short flash is possible.
+- [ ] A second `amarre` while one runs exits at once with code 0; the first one brings its window to the front (opening it if it was closed or started with `--background`) and its mounts are untouched.
 - [ ] An unreadable `config.toml` is set aside as `config.invalid-<secs>.toml` and the window shows a notification naming that file.
 
 ### Tray (Task 10)
@@ -60,7 +61,7 @@ Use the tray profiles, an empty writable mount folder, a non-empty folder and an
 
 - [ ] Selecting a profile shows its form on the right: Name, Host, Port (with − and + steppers), User, Remote folder, Mount point with "Choose…", Authentication (SSH agent, Key, Password), "Mount at launch", "Hide macOS files (._*, .DS_Store)" with its description; "Delete" and "Save" stay visible at the bottom while the fields scroll.
 - [ ] Mount point "Choose…" opens a folder picker; the chosen folder fills the field. Choosing Key shows "Private key" with "Choose…", which opens a file picker; the chosen file fills the field.
-- [ ] Errors show in red under their field as you type, and say what to do: empty name, host, user or remote folder; port 0 or above 65535 (letters cannot be typed); a relative mount point; a folder with files in it (a lone `.DS_Store` is fine); a mount point used by another profile; a missing key file.
+- [ ] Errors show in red under their field as you type, and say what to do: empty name, host, user or remote folder; port 0 or above 65535 (letters cannot be typed; record what the port field does with 65536: shows the error, or clamps the value to 65535); a relative mount point; a folder with files in it (a lone `.DS_Store` is fine); a mount point used by another profile; a missing key file.
 - [ ] "Save" is disabled until something changes and while an error shows; ⌘S saves like the button, then "Save" is disabled again. Saving a mounted profile shows "Applied at next mount".
 - [ ] "Delete" asks for confirmation (dialog appears without animation, "Delete" in red, "Cancel"); Cancel keeps the profile, Delete removes it from the list (a mounted one is unmounted first).
 - [ ] In the delete dialog, focus opens on "Cancel"; Enter and Escape both cancel (the profile stays). "Delete" works only by a click, or Tab then Space.
@@ -93,7 +94,7 @@ Against the local sshd of Task 13, with a password profile and a key profile who
 - [ ] Two profiles asking at once (mount both from the tray): their dialogs come one after the other, each for its own profile.
 - [ ] A prompt left open while the worker dies (`pkill -f 'amarre --mount'`): the dialog closes by itself.
 - [ ] With the window closed, a mount from the tray that needs a password opens the window with its dialog.
-- [ ] Closing the window (red button or ⌘W) while a password dialog is open cancels it: the mount fails at once (no endless "Connecting…" in the tray), and the next mount that needs a password opens the window again.
+- [ ] Closing the window with the red button while a password dialog is open cancels it: the mount fails at once (no endless "Connecting…" in the tray), and the next mount that needs a password opens the window again. ⌘W does nothing while a dialog is shown (a modal blocks it, as in other macOS apps).
 - [ ] Force unmount: open the mounted folder in the Terminal (`cd` into it), then "Unmount": "Force unmount <name>?" with "Files are open on <name>. Forcing the unmount may lose unsaved changes." Enter and Escape cancel (the volume stays mounted); "Force" (red) unmounts.
 
 ### Import from ~/.ssh/config (Task 15)
@@ -113,7 +114,7 @@ Launch from the development bundle, with a working profile set to mount at launc
 - [ ] The sidebar's Settings button opens "Settings": "Launch at login" switch, "Language" (Automatic, Français, English), "Theme" (System, Light, Dark), "Open Logs Folder", "Import from ~/.ssh/config" and "About Amarre".
 - [ ] Turning "Launch at login" on creates `~/Library/LaunchAgents/io.github.greite.amarre.plist` (runs the executable with `--background`); turning it off removes it.
 - [ ] With `~/Library/LaunchAgents` made read-only (`chmod a-w`, restored afterwards), turning "Launch at login" on shows the error "Launch at login could not be changed" and the switch stays off.
-- [ ] With "Launch at login" on and a profile with "Mount at launch", log out and back in: Amarre starts with no window and no Dock icon, its tray icon appears and the profile is mounted.
+- [ ] With "Launch at login" on and a profile with "Mount at launch", log out and back in: Amarre starts with no window and no Dock icon, its tray icon appears and the profile is mounted. On Wi-Fi the network may not be up yet: auto-mount has no retry in v1, so the profile may show as failed (▲); use a wired network, or click "Retry", and record it.
 - [ ] Picking "English" then "Français" switches the window, the open dialog, the tray menu and the "Amarre" menu at once; "Automatic" follows the system language. The choice survives a restart.
 - [ ] Picking "Dark", "Light" then "System" changes the theme at once; "System" follows the OS again when it switches. The choice survives a restart.
 - [ ] "Open Logs Folder" opens `~/Library/Application Support/amarre/logs` in the Finder (created if missing), holding the `app.*.log` and worker logs.
@@ -150,7 +151,7 @@ Start with no profiles and no running Amarre process.
 - [ ] Dragging the divider resizes the sidebar between 180 and 400 px; the window cannot shrink below 720 × 480.
 - [ ] Ctrl+W closes the window; the process stays alive (Task Manager).
 - [ ] `amarre.exe --background` opens no window; the process stays alive.
-- [ ] A second `amarre.exe` while one runs exits at once and the first one is untouched.
+- [ ] A second `amarre.exe` while one runs exits at once; the first one brings its window to the front (opening it if it was closed or started with `--background`) and its mounts are untouched.
 
 ### Tray (Task 10)
 
@@ -177,7 +178,7 @@ Use the tray profiles, free and taken drive letters, empty and non-empty test fo
 - [ ] Mount point offers "Drive letter" and "Folder": "Drive letter" shows a list of free letters (labelled "Choose a letter"), "Folder" a path with "Choose…" (folder picker).
 - [ ] A new draft (Ctrl+N) gets the highest free letter, from Z: down; a letter used by another profile or already in use shows an error under the field.
 - [ ] Folder mode: a missing parent folder, a non-empty folder (even one holding only `.DS_Store`) or a file shows an error; an absent folder whose parent exists is accepted.
-- [ ] Key picker, inline errors and Ctrl+S behave as on macOS; in the delete dialog Enter and Escape cancel, "Delete" works only by a click or Tab then Space.
+- [ ] Key picker, inline errors and Ctrl+S behave as on macOS; in the delete dialog Enter and Escape cancel, "Delete" works only by a click or Tab then Space. There is no "Hide macOS files" switch.
 
 ### Detail view (Task 13)
 
@@ -205,7 +206,7 @@ Run the extracted executable from its stable path; set a working profile to moun
 
 - [ ] Settings opens from the sidebar's Settings button; its controls, the language and theme switches and "Import from ~/.ssh/config" behave as on macOS.
 - [ ] Turning "Launch at login" on creates the value `io.github.greite.amarre` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (the executable with `--background`); turning it off removes it.
-- [ ] With "Launch at login" on and a profile with "Mount at launch", sign out and back in: Amarre starts with no window, its tray icon appears and the profile is mounted.
+- [ ] With "Launch at login" on and a profile with "Mount at launch", sign out and back in: Amarre starts with no window, its tray icon appears and the profile is mounted. On Wi-Fi the network may not be up yet: auto-mount has no retry in v1, so the profile may show as failed (▲); use a wired network, or click "Retry", and record it.
 - [ ] "Open Logs Folder" opens `%APPDATA%\amarre\logs` in the Explorer.
 - [ ] "About Amarre" (in Settings) shows the version, the license, the repository link, "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos" with the link https://github.com/winfsp/winfsp, and the BSD-3-Clause notices (`sha1_smol` included, no `nfs3_server`).
 
@@ -214,4 +215,4 @@ Run the extracted executable from its stable path; set a working profile to moun
 Use a mounted profile exporting a disposable 64 MiB VHD through local sshd, provisioned as in the CI Windows job; never fill a real disk. Enable Windows notifications for Amarre.
 
 - [ ] The plan-1 full-disk failure (64 MiB VHD as `S:`, `WriteFile` then `CloseHandle` without flush on the mounted drive) shows the red toast in the window and a Windows notification from "Amarre" with the same text (no bundle or installer needed).
-- [ ] Repeated failures on the same profile replace its notification instead of stacking; clicking the notification opens the window on that profile, also when the window was closed.
+- [ ] Repeated failures on the same profile replace its notification instead of stacking; clicking the notification opens the window on that profile, also when the window was closed. Clicking it later from the Action Center (after the banner timed out) may do nothing: record it.
