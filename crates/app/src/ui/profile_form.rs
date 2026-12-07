@@ -537,19 +537,22 @@ impl Render for ProfileForm {
                         })),
                 ),
             )
-            .child(
-                field()
-                    .child(
-                        Switch::new("hide-macos")
-                            .checked(self.hide_macos_metadata)
-                            .label(tr("form.hide_macos"))
-                            .on_click(cx.listener(|this, on: &bool, _, cx| {
-                                this.hide_macos_metadata = *on;
-                                this.changed(None, cx);
-                            })),
-                    )
-                    .description(t!("form.hide_macos_description").into_owned()),
-            );
+            // The Finder's files only: elsewhere the option is inert (`run.rs`).
+            .when(cfg!(target_os = "macos"), |this| {
+                this.child(
+                    field()
+                        .child(
+                            Switch::new("hide-macos")
+                                .checked(self.hide_macos_metadata)
+                                .label(tr("form.hide_macos"))
+                                .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                    this.hide_macos_metadata = *on;
+                                    this.changed(None, cx);
+                                })),
+                        )
+                        .description(t!("form.hide_macos_description").into_owned()),
+                )
+            });
 
         let footer =
             h_flex()

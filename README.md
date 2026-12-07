@@ -82,7 +82,7 @@ Secrets only travel through stdin, never on the command line.
 - **Permissions of new folders (macOS).** The mode requested when creating a folder is ignored: it is created as 0755 minus the remote umask. Run `chmod` afterwards if needed.
 - **Non-atomic rename** on a server without `posix-rename@openssh.com`: the target is deleted before the rename.
 - **After a reconnection**, the first `fsync` of a file that had unsynced writes fails once: the server may have restarted in between.
-- macOS writes `._*` and `.DS_Store` files to the server, as with `sshfs`, unless "Hide macOS files" is enabled for the profile.
+- macOS writes `._*` and `.DS_Store` files to the server, as with `sshfs`, unless "Hide macOS files" is enabled for the profile. With that option on, tools whose temporary files start with `._` cannot rename them into place: `rsync` of a file whose name starts with `_` (`.__init__.py.XXXXXX`) or an atomic save of `_name` fails.
 - No Linux, no Windows arm64, no ProxyJump or two-factor authentication yet.
 
 ## Roadmap

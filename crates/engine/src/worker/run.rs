@@ -576,7 +576,8 @@ mod mounted {
             session.clone(),
             root,
             cfg!(windows),
-            profile.hide_macos_metadata,
+            // The Finder's files: a stray `true` in a Windows config stays inert.
+            profile.hide_macos_metadata && cfg!(target_os = "macos"),
         );
         let read_only = !fs.can_fsync();
         let path = match &profile.mount_point {
