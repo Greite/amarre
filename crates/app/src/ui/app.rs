@@ -60,9 +60,8 @@ pub fn run(background: bool) -> ! {
     };
 
     // 2. App log.
-    if let Err(e) = logs_dir()
-        .ok_or_else(|| "no data directory".to_string())
-        .and_then(|dir| init_logging(&dir))
+    if let Some(dir) = logs_dir()
+        && let Err(e) = init_logging(&dir)
     {
         eprintln!("amarre: app log disabled: {e}");
     }
@@ -114,7 +113,6 @@ pub fn run(background: bool) -> ! {
                         path = backup.display().to_string()
                     )
                     .into_owned(),
-                    error: true,
                 })
             });
         }

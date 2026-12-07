@@ -17,8 +17,8 @@ use rust_i18n::t;
 use uuid::Uuid;
 
 use crate::form::{AuthChoice, Draft, Env, Field, MountChoice, path_text};
-use crate::supervisor::Status;
 use crate::ui::state::{AppState, SaveError};
+use crate::ui::tr;
 use crate::ui::window::Save;
 
 /// Drive letters offered on Windows, as "Z:".
@@ -92,7 +92,7 @@ impl ProfileForm {
             }
             cx.notify()
         })];
-        let was_mounted = is_up(state.read(cx), id);
+        let was_mounted = !state.read(cx).is_down(id);
         let mut input = |value: &str, field: Option<Field>, cx: &mut Context<Self>| {
             let input = cx.new(|cx| InputState::new(window, cx).default_value(value.to_owned()));
             subs.push(cx.subscribe(&input, move |this, _, e: &InputEvent, cx| {
@@ -229,7 +229,7 @@ impl ProfileForm {
     }
 
     fn mounted(&self, cx: &App) -> bool {
-        is_up(self.state.read(cx), self.id)
+        !self.state.read(cx).is_down(self.id)
     }
 
     /// Valid and different from the saved profile.
@@ -349,11 +349,6 @@ impl ProfileForm {
     }
 }
 
-/// Not Unmounted nor Failed: the mount point may be the live volume.
-fn is_up(state: &AppState, id: Uuid) -> bool {
-    !matches!(state.status(id), Status::Unmounted | Status::Failed { .. })
-}
-
 /// Free letters, plus the profile's own; empty off Windows.
 fn free_letters(own: Option<char>) -> Letters {
     ('D'..='Z')
@@ -391,11 +386,6 @@ fn mount_table() -> Vec<String> {
     }
     #[cfg(not(target_os = "macos"))]
     Vec::new()
-}
-
-/// A translated label.
-fn tr(key: &str) -> SharedString {
-    t!(key).into_owned().into()
 }
 
 /// A labelled form field, with its error under the control.

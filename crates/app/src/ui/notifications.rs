@@ -2,11 +2,13 @@
 //! notification. Both are keyed by the notice's tag (a profile id), so a new notice replaces the
 //! previous one of the same profile instead of piling up during a full disk.
 
+use engine::error::ErrorKind;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 use uuid::Uuid;
 
+use crate::i18n::error_message;
 use crate::ui::state::{AppEvent, AppState, Notice};
 use crate::ui::window::open_main_window;
 
@@ -22,14 +24,18 @@ pub fn system(notice: &Notice) -> SystemNotification {
 
 /// The in-app toast; its id comes from the tag, so it replaces the previous one of that tag.
 pub fn toast(notice: &Notice) -> Notification {
-    let note = if notice.error {
-        Notification::error(notice.body.clone())
-    } else {
-        Notification::info(notice.body.clone())
-    };
-    note.id1::<Notice>(SharedString::from(notice.tag.clone()))
+    Notification::error(notice.body.clone())
+        .id1::<Notice>(SharedString::from(notice.tag.clone()))
         .title(notice.title.clone())
         .autohide(false)
+}
+
+/// A toast in this window for a failure that names no profile (settings, import).
+pub fn push_error(title: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+    let note = Notification::error(error_message(ErrorKind::Io))
+        .title(title)
+        .autohide(false);
+    window.push_notification(note, cx);
 }
 
 /// Subscribes to `AppEvent::Notify`. Called in `run` after the AppState's own subscription and
@@ -81,7 +87,6 @@ mod tests {
             tag: tag.into(),
             title: title.into(),
             body: "body".into(),
-            error: true,
         }
     }
 

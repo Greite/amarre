@@ -483,14 +483,20 @@ mod tests {
         fn last_reply(&self, cx: &mut TestAppContext) -> Option<(PromptAnswer, bool)> {
             self.state.update(cx, |s, _| {
                 s.supervisor()
-                    .last_reply
-                    .as_ref()
+                    .replies
+                    .last()
                     .map(|(_, _, answer, remember)| (answer.clone(), *remember))
             })
         }
 
         fn replies(&self, cx: &mut TestAppContext) -> Vec<(Key, PromptAnswer)> {
-            self.state.update(cx, |s, _| s.supervisor().replies.clone())
+            self.state.update(cx, |s, _| {
+                s.supervisor()
+                    .replies
+                    .iter()
+                    .map(|(key, _, answer, _)| (*key, answer.clone()))
+                    .collect()
+            })
         }
     }
 
@@ -611,7 +617,7 @@ mod tests {
         assert!(!f.still_mounted(cx));
     }
 
-    /// Closing the window (red button and ⌘W both end in `remove_window`) rejects every
+    /// Closing the window (the red button ends in `remove_window`) rejects every
     /// queued prompt with its own Key and declines the force confirmation.
     #[gpui_kit::test]
     fn closing_the_window_rejects_pending_prompts(cx: &mut TestAppContext) {

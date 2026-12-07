@@ -175,11 +175,9 @@ pub struct Supervisor {
     /// (Key, vault secret sent), noted before the spawn.
     #[cfg(test)]
     pub(crate) last_start: Option<(Key, bool)>,
+    /// Every reply, in order: (Key, prompt id, answer, remember).
     #[cfg(test)]
-    pub(crate) last_reply: Option<(Key, u32, PromptAnswer, bool)>,
-    /// Every reply, in order (Task 14).
-    #[cfg(test)]
-    pub(crate) replies: Vec<(Key, PromptAnswer)>,
+    pub(crate) replies: Vec<(Key, u32, PromptAnswer, bool)>,
 }
 
 impl Supervisor {
@@ -193,8 +191,6 @@ impl Supervisor {
             tx,
             #[cfg(test)]
             last_start: None,
-            #[cfg(test)]
-            last_reply: None,
             #[cfg(test)]
             replies: Vec::new(),
         };
@@ -297,10 +293,7 @@ impl Supervisor {
             return;
         };
         #[cfg(test)]
-        {
-            self.last_reply = Some((key, prompt, answer.clone(), remember));
-            self.replies.push((key, answer.clone()));
-        }
+        self.replies.push((key, prompt, answer.clone(), remember));
         let slot = rec
             .prompts
             .remove(&prompt)
@@ -652,7 +645,7 @@ mod tests {
             value: Secret::new("pw".into()),
         };
         s.reply(key, 3, answer.clone(), true);
-        assert_eq!(s.last_reply, Some((key, 3, answer, true)));
+        assert_eq!(s.replies, [(key, 3, answer, true)]);
         assert_eq!(
             s.apply(key, state(MountState::Tested)),
             [

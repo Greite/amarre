@@ -1,10 +1,8 @@
 //! Settings dialog: launch at login, language, theme, logs folder, import, About.
 
-use engine::error::ErrorKind;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::form::{field, v_form};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::searchable_list::SearchableListItem;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
@@ -14,9 +12,8 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use crate::config::{Language, Settings, ThemeChoice};
-use crate::i18n::error_message;
 use crate::ui::state::AppState;
-use crate::ui::{about, app, import_dialog, login};
+use crate::ui::{about, app, import_dialog, login, notifications, tr};
 
 /// Select order.
 const LANGUAGES: [Language; 3] = [Language::Auto, Language::Fr, Language::En];
@@ -97,7 +94,7 @@ impl SettingsView {
         change(&mut settings);
         if let Err(e) = self.state.update(cx, |s, cx| s.set_settings(settings, cx)) {
             tracing::warn!("cannot save the config: {e}");
-            notify_error(t!("notify.save_failed").into_owned(), window, cx);
+            notifications::push_error(t!("notify.save_failed"), window, cx);
         }
     }
 
@@ -107,7 +104,7 @@ impl SettingsView {
             Ok(()) => self.update(window, cx, |s| s.launch_at_login = enabled),
             Err(e) => {
                 tracing::warn!("cannot set launch at login to {enabled}: {e}");
-                notify_error(t!("settings.login_failed").into_owned(), window, cx);
+                notifications::push_error(t!("settings.login_failed"), window, cx);
             }
         }
     }
@@ -120,21 +117,10 @@ impl SettingsView {
             Ok(()) => cx.open_with_system(&dir),
             Err(e) => {
                 tracing::warn!("cannot create {}: {e}", dir.display());
-                notify_error(t!("settings.logs_failed").into_owned(), window, cx);
+                notifications::push_error(t!("settings.logs_failed"), window, cx);
             }
         }
     }
-}
-
-fn notify_error(title: String, window: &mut Window, cx: &mut App) {
-    let note = Notification::error(error_message(ErrorKind::Io))
-        .title(title)
-        .autohide(false);
-    window.push_notification(note, cx);
-}
-
-fn tr(key: &str) -> SharedString {
-    t!(key).into_owned().into()
 }
 
 impl Render for SettingsView {

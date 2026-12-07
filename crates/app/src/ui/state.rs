@@ -39,7 +39,6 @@ pub struct Notice {
     pub tag: String,
     pub title: String,
     pub body: String,
-    pub error: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -188,17 +187,13 @@ impl AppState {
         self.start(Run::Mount, &profile, secret, cx);
     }
 
-    pub fn unmount(&mut self, id: Uuid, force: bool, cx: &mut Context<Self>) {
-        self.supervisor.unmount(id, force);
-        cx.notify();
-    }
-
     /// Mounts if Unmounted or Failed, unmounts otherwise.
     pub fn toggle(&mut self, id: Uuid, cx: &mut Context<Self>) {
         if self.is_down(id) {
             self.mount(id, cx);
         } else {
-            self.unmount(id, false, cx);
+            self.supervisor.unmount(id, false);
+            cx.notify();
         }
     }
 
@@ -333,7 +328,7 @@ impl AppState {
         .detach();
     }
 
-    /// Tests (Tasks 8 and 14): `fake_start`, `last_start`, `last_reply`.
+    /// Tests (Tasks 8 and 14): `fake_start`, `last_start`, `replies`.
     #[cfg(test)]
     pub(crate) fn supervisor(&mut self) -> &mut Supervisor {
         &mut self.supervisor
@@ -489,7 +484,8 @@ impl AppState {
         self.saved(id).map(|p| p.name.clone()).unwrap_or_default()
     }
 
-    fn is_down(&self, id: Uuid) -> bool {
+    /// Unmounted or Failed: no live volume, nothing to unmount.
+    pub fn is_down(&self, id: Uuid) -> bool {
         matches!(self.status(id), Status::Unmounted | Status::Failed { .. })
     }
 
@@ -498,7 +494,6 @@ impl AppState {
             tag: id.to_string(),
             title,
             body,
-            error: true,
         }));
     }
 }
@@ -642,10 +637,7 @@ mod tests {
 
     fn last_reply(f: &Fixture, cx: &mut TestAppContext) -> Option<(Key, u32)> {
         f.state.update(cx, |s, _| {
-            s.supervisor()
-                .last_reply
-                .as_ref()
-                .map(|(k, id, _, _)| (*k, *id))
+            s.supervisor().replies.last().map(|(k, id, _, _)| (*k, *id))
         })
     }
 
@@ -964,7 +956,6 @@ mod tests {
             })
             .expect("a notification");
         assert_eq!(notice.tag, a.id.to_string());
-        assert!(notice.error);
     }
 
     /// A write that fails changes nothing in memory: the form can still save again.

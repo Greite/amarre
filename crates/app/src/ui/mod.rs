@@ -16,3 +16,8 @@ pub mod tray;
 pub mod window;
 
 pub use app::run;
+
+/// A translated label.
+pub fn tr(key: &str) -> gpui_kit::SharedString {
+    rust_i18n::t!(key).into_owned().into()
+}

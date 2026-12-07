@@ -1,6 +1,5 @@
 //! "Import from ~/.ssh/config": one checkbox per host not imported yet, all checked.
 
-use engine::error::ErrorKind;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{DialogClose, DialogEntrance, DialogFooter};
@@ -11,8 +10,8 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use crate::form::current_user;
-use crate::i18n::error_message;
 use crate::import::{self, ImportedHost};
+use crate::ui::notifications;
 use crate::ui::state::AppState;
 
 /// Opens the dialog over the hosts of ~/.ssh/config that no profile has yet.
@@ -75,10 +74,7 @@ impl ImportList {
         }
         if let Err(e) = saved {
             tracing::warn!("cannot save the config: {e}");
-            let note = Notification::error(error_message(ErrorKind::Io))
-                .title(t!("notify.save_failed"))
-                .autohide(false);
-            window.push_notification(note, cx);
+            notifications::push_error(t!("notify.save_failed"), window, cx);
         }
     }
 }
