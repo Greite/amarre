@@ -1,6 +1,13 @@
 //! Mount failures and other notices: a toast in the window if it is open, and always a system
 //! notification. Both are keyed by the notice's tag (a profile id), so a new notice replaces the
-//! previous one of the same profile instead of piling up during a full disk.
+//! previous one of the same profile instead of piling up during a full disk. The system one is
+//! also coalesced over `SYSTEM_WINDOW`: macOS cancels a pending request when the next one with
+//! the same identifier arrives, so a burst of failed writes delivered none.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
 
 use engine::error::ErrorKind;
 use gpui_kit::component::WindowExt;
@@ -11,6 +18,9 @@ use uuid::Uuid;
 use crate::i18n::error_message;
 use crate::ui::state::{AppEvent, AppState, Notice};
 use crate::ui::window::open_main_window;
+
+/// A tag's system notification is posted this long after its first notice, with the newest.
+const SYSTEM_WINDOW: Duration = Duration::from_secs(1);
 
 /// Notice → SystemNotification { tag, title, body, actions: vec![] }.
 pub fn system(notice: &Notice) -> SystemNotification {
@@ -45,14 +55,31 @@ pub fn install(state: &Entity<AppState>, cx: &mut App) {
     if let Some(notice) = &state.read(cx).startup_notice {
         cx.show_system_notification(system(notice));
     }
-    cx.subscribe(state, |_, event, cx| {
+    // Tag → newest notice of its open window. The timer is not restarted by later notices: a
+    // failure that keeps going still gets posted.
+    let pending: Rc<RefCell<HashMap<String, Notice>>> = Rc::default();
+    cx.subscribe(state, move |_, event, cx| {
         if let AppEvent::Notify(notice) = event {
             if let Some(window) = cx.windows().first() {
                 let _ = window.update(cx, |_, window, cx| {
                     window.push_notification(toast(notice), cx)
                 });
             }
-            cx.show_system_notification(system(notice));
+            let opened = pending
+                .borrow_mut()
+                .insert(notice.tag.clone(), notice.clone())
+                .is_none();
+            if opened {
+                let (pending, tag) = (pending.clone(), notice.tag.clone());
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(SYSTEM_WINDOW).await;
+                    let notice = pending.borrow_mut().remove(&tag);
+                    if let Some(notice) = notice {
+                        cx.update(|cx| cx.show_system_notification(system(&notice)));
+                    }
+                })
+                .detach();
+            }
         }
     })
     .detach();
@@ -73,11 +100,13 @@ pub fn install(state: &Entity<AppState>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use gpui_kit::component::WindowExt;
     use gpui_kit::{AppContext, Entity, SystemNotificationResponse, TestAppContext};
     use uuid::Uuid;
 
-    use super::{install, system};
+    use super::{SYSTEM_WINDOW, install, system};
     use crate::config::Config;
     use crate::ui::state::{AppEvent, AppState, Notice};
     use crate::ui::window::open_main_window;
@@ -164,6 +193,8 @@ mod tests {
             .unwrap();
         // One per tag: the second notice of `a` replaced the first, in the window and the system.
         assert_eq!(toasts, 2);
+        cx.executor().advance_clock(SYSTEM_WINDOW);
+        cx.run_until_parked();
         let delivered = cx.delivered_system_notifications();
         assert_eq!(delivered.len(), 2);
         assert!(
@@ -177,9 +208,49 @@ mod tests {
     fn notify_without_window_still_posts_system(cx: &mut TestAppContext) {
         let (state, _dir) = setup(cx);
         state.update(cx, |_, cx| cx.emit(AppEvent::Notify(notice("a", "t"))));
+        // The timer starts when its task first runs.
+        cx.run_until_parked();
+        cx.executor().advance_clock(SYSTEM_WINDOW);
         cx.run_until_parked();
         assert!(cx.update(|cx| cx.windows().is_empty()));
         assert_eq!(cx.delivered_system_notifications().len(), 1);
+    }
+
+    /// The test platform keeps one notification per tag, so a count cannot tell one post from
+    /// three: nothing before the deadline and the last title after it can.
+    #[gpui_kit::test]
+    fn burst_posts_the_last_notice_once_the_window_ends(cx: &mut TestAppContext) {
+        let (state, _dir) = setup(cx);
+        for title in ["1", "2", "3"] {
+            state.update(cx, |_, cx| cx.emit(AppEvent::Notify(notice("a", title))));
+        }
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(SYSTEM_WINDOW - Duration::from_millis(1));
+        cx.run_until_parked();
+        assert!(cx.delivered_system_notifications().is_empty());
+        cx.executor().advance_clock(Duration::from_millis(1));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.delivered_system_notifications(),
+            [system(&notice("a", "3"))]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn steady_notices_do_not_postpone_the_post(cx: &mut TestAppContext) {
+        let (state, _dir) = setup(cx);
+        let half = SYSTEM_WINDOW / 2;
+        for title in ["1", "2"] {
+            state.update(cx, |_, cx| cx.emit(AppEvent::Notify(notice("a", title))));
+            cx.run_until_parked();
+            cx.executor().advance_clock(half);
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            cx.delivered_system_notifications(),
+            [system(&notice("a", "2"))]
+        );
     }
 
     #[gpui_kit::test]
