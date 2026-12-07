@@ -1,5 +1,6 @@
 use engine::profile::Profile;
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{fs, io};
@@ -81,14 +82,18 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     }
 }
 
-/// Crée le dossier parent, écrit `config.toml.tmp`, puis le renomme : jamais de fichier à moitié écrit.
+/// Creates the parent folder, writes and flushes `config.toml.tmp`, then renames it: never a
+/// half-written or empty file, even after a power loss.
 pub fn save(path: &Path, config: &Config) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     let text = toml::to_string(config).map_err(io::Error::other)?;
     let tmp = path.with_extension("toml.tmp");
-    fs::write(&tmp, text)?;
+    let mut file = fs::File::create(&tmp)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
     fs::rename(&tmp, path)
 }
 
