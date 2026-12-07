@@ -333,7 +333,7 @@ impl Supervisor {
     }
 
     /// Tests: a status with a chosen `since`, which a worker event cannot give.
-    #[cfg(test)]
+    #[cfg(all(test, any(target_os = "macos", windows)))]
     pub(crate) fn set_status(&mut self, id: Uuid, status: Status) {
         self.statuses.insert(id, status);
     }
