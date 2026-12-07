@@ -377,6 +377,9 @@ impl AppState {
             Effect::Tested { id, result } => {
                 self.tests.insert(id, TestState::Done(result));
             }
+            Effect::TestCancelled { id } => {
+                self.tests.remove(&id);
+            }
             Effect::Lost { id, error } => {
                 let title = t!("notify.lost", name = self.name(id)).into_owned();
                 self.notify(id, title, error_message(error), cx);

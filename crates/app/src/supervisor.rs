@@ -92,6 +92,10 @@ pub enum Effect {
         id: Uuid,
         result: Result<(), ErrorKind>,
     },
+    /// A test whose secret prompt was cancelled: no result to show.
+    TestCancelled {
+        id: Uuid,
+    },
     /// A mount that had been `Mounted` failed.
     Lost {
         id: Uuid,
@@ -123,6 +127,9 @@ struct RunRecord {
     last_mounted: Option<Status>,
     /// Test: `Tested` or `Failed` received.
     result_seen: bool,
+    /// A password or passphrase prompt was answered `Reject`: the engine reports it as
+    /// `AuthRejected`, which is then a cancel, not a refusal.
+    secret_cancelled: bool,
     /// None: process-less test run, or after `shutdown`.
     child: Option<Child>,
 }
@@ -141,6 +148,7 @@ impl RunRecord {
             remember: None,
             last_mounted: None,
             result_seen: false,
+            secret_cancelled: false,
             child: None,
         }
     }
@@ -299,6 +307,9 @@ impl Supervisor {
             .remove(&prompt)
             .as_ref()
             .and_then(Slot::for_prompt);
+        if slot.is_some() && answer == PromptAnswer::Reject {
+            rec.secret_cancelled = true;
+        }
         if remember && let (Some(slot), PromptAnswer::Secret { value }) = (slot, &answer) {
             rec.remember = Some((slot, value.clone()));
         }
@@ -370,17 +381,25 @@ impl Supervisor {
                 }
                 MountState::Failed { error, .. } => {
                     rec.remember = None;
+                    let cancelled = error == ErrorKind::AuthRejected && rec.secret_cancelled;
                     if mount {
-                        if fail(&mut self.statuses, id, error) {
+                        if cancelled {
+                            set(Status::Unmounted);
+                        } else if fail(&mut self.statuses, id, error) {
                             effects.push(Effect::Lost { id, error });
                         }
                     } else {
                         rec.result_seen = true;
-                        effects.push(Effect::Tested {
-                            id,
-                            result: Err(error),
+                        effects.push(if cancelled {
+                            Effect::TestCancelled { id }
+                        } else {
+                            Effect::Tested {
+                                id,
+                                result: Err(error),
+                            }
                         });
                     }
+                    // Never true after a prompt: the worker only asks for a secret it was not sent.
                     if error == ErrorKind::AuthRejected && rec.vault_secret_sent {
                         effects.push(Effect::ForgetSecret {
                             id,
@@ -748,5 +767,33 @@ mod tests {
                 }
             ]
         );
+    }
+
+    #[test]
+    fn cancelled_secret_prompt_is_not_a_failure() {
+        let p = profile();
+        let mut s = supervisor();
+        for run in [Run::Mount, Run::Test] {
+            let key = Key { id: p.id, run };
+            s.fake_start(run, &p, false);
+            s.apply(
+                key,
+                WorkerMsg::Event(Event::Prompt {
+                    id: 1,
+                    kind: PromptKind::Password,
+                }),
+            );
+            s.reply(key, 1, PromptAnswer::Reject, false);
+            let effects = s.apply(key, failed(ErrorKind::AuthRejected));
+            assert_eq!(s.status(p.id), Status::Unmounted);
+            assert_eq!(
+                s.apply(key, WorkerMsg::Exited),
+                [Effect::PromptsClosed { key }]
+            );
+            match run {
+                Run::Mount => assert!(effects.is_empty()),
+                Run::Test => assert_eq!(effects, [Effect::TestCancelled { id: p.id }]),
+            }
+        }
     }
 }
