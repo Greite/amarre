@@ -239,6 +239,7 @@ fn init_logging(dir: &Path) -> Result<(), String> {
 }
 
 fn fail(message: &str) -> ! {
+    tracing::error!("{message}");
     eprintln!("amarre: {message}");
     std::process::exit(1)
 }
