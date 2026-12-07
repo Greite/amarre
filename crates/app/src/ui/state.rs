@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use engine::error::ErrorKind;
 use engine::profile::{Profile, Secret};
-use engine::worker::protocol::{PromptAnswer, PromptKind};
+use engine::worker::protocol::{Event, PromptAnswer, PromptKind};
 use futures::StreamExt;
 use gpui_kit::{AppContext, Context, EventEmitter};
 use rust_i18n::t;
@@ -106,12 +106,20 @@ impl AppState {
     }
 
     pub fn handle(&mut self, key: Key, msg: WorkerMsg, cx: &mut Context<Self>) {
+        // The worker has its own log file and the UI shows nothing of it: no re-render.
+        if let WorkerMsg::Event(Event::Log { .. }) = msg {
+            return;
+        }
         for effect in self.supervisor.apply(key, msg) {
             self.run(effect, cx);
         }
-        if self.pending_delete.contains(&key.id) && self.is_down(key.id) {
-            self.pending_delete.remove(&key.id);
-            self.remove_profile(key.id, cx);
+        if self.is_down(key.id) {
+            if self.confirm_force == Some(key.id) {
+                self.confirm_force = None;
+            }
+            if self.pending_delete.remove(&key.id) {
+                self.remove_profile(key.id, cx);
+            }
         }
         cx.notify();
     }
@@ -278,13 +286,18 @@ impl AppState {
         cx.notify();
     }
 
+    /// Like `save_profile`: memory changes only once the file is written.
     pub fn add_profiles(
         &mut self,
         profiles: Vec<Profile>,
         cx: &mut Context<Self>,
     ) -> std::io::Result<()> {
-        self.config.profiles.extend(profiles);
-        self.save(cx)
+        let mut config = self.config.clone();
+        config.profiles.extend(profiles);
+        config::save(&self.config_path, &config)?;
+        self.config = config;
+        cx.notify();
+        Ok(())
     }
 
     /// Config saved, then the language and the theme applied live, even if the save failed.
@@ -302,14 +315,15 @@ impl AppState {
         saved
     }
 
-    /// `Supervisor::shutdown`, then `Shutdown::wait(QUIT_GRACE)` off the main thread, then
-    /// `AppEvent::Quit`. Runs once.
+    /// `Supervisor::shutdown` (live mounts show Unmounting), then `Shutdown::wait(QUIT_GRACE)`
+    /// off the main thread, then `AppEvent::Quit`. Runs once.
     pub fn quit(&mut self, cx: &mut Context<Self>) {
         if self.quitting {
             return;
         }
         self.quitting = true;
         let shutdown = self.supervisor.shutdown();
+        cx.notify();
         let wait = cx.background_spawn(async move { shutdown.wait(QUIT_GRACE) });
         cx.spawn(async move |this, cx| {
             wait.await;
@@ -875,6 +889,63 @@ mod tests {
         assert!(f.saved().profiles.is_empty());
     }
 
+    /// A force confirmation never outlives its mount: a later Force cannot hit a new mount.
+    #[gpui_kit::test]
+    fn force_confirmation_ends_with_its_mount(cx: &mut TestAppContext) {
+        let a = profile("a");
+        let f = Fixture::new(cx, vec![a.clone()]);
+        let k = key(&a, Run::Mount);
+        fake_start(&f, cx, Run::Mount, &a, false);
+        f.send(cx, k, mounted());
+        f.send(
+            cx,
+            k,
+            WorkerMsg::Event(Event::UnmountFailed {
+                error: ErrorKind::MountPointBusy,
+                detail: String::new(),
+            }),
+        );
+        assert_eq!(f.state.read_with(cx, |s, _| s.confirm_force()), Some(a.id));
+        f.send(cx, k, failed(ErrorKind::SessionLost));
+        assert_eq!(f.state.read_with(cx, |s, _| s.confirm_force()), None);
+    }
+
+    /// The UI ignores worker logs: they must not re-render every view.
+    #[gpui_kit::test]
+    fn worker_logs_do_not_notify(cx: &mut TestAppContext) {
+        let a = profile("a");
+        let f = Fixture::new(cx, vec![a.clone()]);
+        fake_start(&f, cx, Run::Mount, &a, false);
+        let notified = Rc::new(std::cell::Cell::new(0));
+        let count = notified.clone();
+        cx.update(|cx| {
+            cx.observe(&f.state, move |_, _| count.set(count.get() + 1))
+                .detach()
+        });
+        let log = WorkerMsg::Event(Event::Log {
+            level: engine::worker::protocol::LogLevel::Warn,
+            msg: "slow".into(),
+        });
+        f.send(cx, key(&a, Run::Mount), log);
+        assert_eq!(notified.get(), 0);
+        f.send(cx, key(&a, Run::Mount), mounted());
+        assert_eq!(notified.get(), 1);
+    }
+
+    /// Quit shows the mounts as unmounting while the workers finish.
+    #[gpui_kit::test]
+    fn quit_shows_unmounting(cx: &mut TestAppContext) {
+        let a = profile("a");
+        let f = Fixture::new(cx, vec![a.clone()]);
+        fake_start(&f, cx, Run::Mount, &a, false);
+        f.send(cx, key(&a, Run::Mount), mounted());
+        f.state.update(cx, |s, cx| s.quit(cx));
+        assert_eq!(
+            f.state.read_with(cx, |s, _| s.status(a.id)),
+            Status::Unmounting
+        );
+    }
+
     #[gpui_kit::test]
     fn lost_mount_notifies(cx: &mut TestAppContext) {
         let a = profile("a");
@@ -918,5 +989,25 @@ mod tests {
         let new = profile("new");
         assert!(state.update(cx, |s, cx| s.save_profile(new, cx)).is_err());
         assert_eq!(state.read_with(cx, |s, _| s.config.profiles.len()), 1);
+    }
+
+    /// A failed import save leaves memory unchanged: the next unrelated save cannot persist it.
+    #[gpui_kit::test]
+    fn failed_import_keeps_memory(cx: &mut TestAppContext) {
+        vault::use_mock();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        let state = cx.new(|cx| {
+            AppState::new(
+                Config::default(),
+                file.join("config.toml"),
+                "/nonexistent/amarre".into(),
+                cx,
+            )
+        });
+        let result = state.update(cx, |s, cx| s.add_profiles(vec![profile("a")], cx));
+        assert!(result.is_err());
+        assert!(state.read_with(cx, |s, _| s.config.profiles.is_empty()));
     }
 }

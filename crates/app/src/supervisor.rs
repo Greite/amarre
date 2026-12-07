@@ -459,8 +459,14 @@ impl Supervisor {
     }
 
     /// Takes the processes and closes their stdin (the worker unmounts cleanly, and forces after
-    /// `UNMOUNT_GRACE`). Statuses and runs stay readable while waiting.
+    /// `UNMOUNT_GRACE`). Live mounts show Unmounting; statuses and runs stay readable while
+    /// waiting.
     pub fn shutdown(&mut self) -> Shutdown {
+        for status in self.statuses.values_mut() {
+            if matches!(status, Status::Mounted { .. } | Status::Reconnecting { .. }) {
+                *status = Status::Unmounting;
+            }
+        }
         Shutdown(
             self.runs
                 .values_mut()
