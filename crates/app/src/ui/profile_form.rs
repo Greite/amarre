@@ -84,11 +84,15 @@ impl ProfileForm {
         };
 
         // Its own mount coming or going changes the table: a stale entry would block Save.
+        // Once unmounted, "Applied at next mount" no longer means anything; errors stay.
         let mut subs = vec![cx.observe(&state, |this, _, cx| {
             let mounted = this.mounted(cx);
             if mounted != this.was_mounted {
                 this.was_mounted = mounted;
                 this.mount_table = mount_table();
+                if !mounted && matches!(this.notice, Some((_, false))) {
+                    this.notice = None;
+                }
             }
             cx.notify()
         })];
@@ -700,7 +704,7 @@ mod tests {
     }
 
     /// Opened while mounted, the table holds the profile's own mount point; once it is
-    /// unmounted, that stale entry must not block the form.
+    /// unmounted, that stale entry must not block the form, and "Applied at next mount" goes.
     #[gpui_kit::test]
     fn own_unmount_refreshes_mount_table(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -732,10 +736,12 @@ mod tests {
         form.update(cx, |f, _| f.mount_table = vec![own]);
         let valid = |cx: &mut TestAppContext| form.read_with(cx, |f, cx| f.validated(cx).is_some());
         assert!(valid(cx));
+        form.update(cx, |f, _| f.notice = Some(("applied".into(), false)));
 
         send(cx, MountState::Unmounted);
         cx.run_until_parked();
         assert!(valid(cx));
+        assert_eq!(form.read_with(cx, |f, _| f.notice.clone()), None);
     }
 
     /// Enter in the delete confirmation cancels: only an explicit activation of "Delete" deletes.
