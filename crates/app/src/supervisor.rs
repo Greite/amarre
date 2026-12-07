@@ -332,6 +332,12 @@ impl Supervisor {
         self.statuses.get(&id).cloned().unwrap_or(Status::Unmounted)
     }
 
+    /// Tests: a status with a chosen `since`, which a worker event cannot give.
+    #[cfg(test)]
+    pub(crate) fn set_status(&mut self, id: Uuid, status: Status) {
+        self.statuses.insert(id, status);
+    }
+
     /// A run exists for this Key.
     pub fn is_running(&self, key: Key) -> bool {
         self.runs.contains_key(&key)

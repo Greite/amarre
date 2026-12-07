@@ -18,9 +18,8 @@ use crate::ui::state::{AppState, TestState};
 use crate::ui::status::{Shape, shape_element, status_view};
 use crate::ui::window::{CONTEXT, OpenInFiles, Save};
 
-/// The mount time is redrawn every tick while it shows seconds, then every `SLOW_TICKS` ticks.
+/// The mount time is checked this often and redrawn when its text changes.
 const MOUNT_TIME_TICK: Duration = Duration::from_secs(1);
-const SLOW_TICKS: u32 = 30;
 
 /// "42 s", "5 min", "2 h 05", "3 d" ("3 j" in French).
 pub fn format_duration(d: Duration) -> String {
@@ -66,20 +65,21 @@ impl Detail {
             cx.notify();
         });
         let refresh = cx.spawn(async move |this, cx| {
-            for tick in 1u32.. {
+            // The text last seen, not a tick count: a redraw follows each visible change,
+            // whatever the phase of the ticks against the mount time.
+            let mut shown_time = None;
+            loop {
                 cx.background_executor().timer(MOUNT_TIME_TICK).await;
-                let alive = this.update(cx, |this, cx| {
-                    let seconds = match this.shown.map(|id| this.state.read(cx).status(id)) {
-                        Some(Status::Mounted { since, .. }) => since.elapsed().as_secs() < 60,
-                        _ => false,
-                    };
-                    if seconds || tick.is_multiple_of(SLOW_TICKS) {
+                let Ok(time) = this.update(cx, |this, cx| {
+                    let time = this.mount_time(cx);
+                    if time != shown_time {
                         cx.notify();
                     }
-                });
-                if alive.is_err() {
+                    time
+                }) else {
                     break;
-                }
+                };
+                shown_time = time;
             }
         });
         let shown = state.read(cx).selected();
@@ -92,6 +92,14 @@ impl Detail {
         };
         this.pane = shown.map(|id| this.new_pane(Some(id), window, cx));
         this
+    }
+
+    /// The shown profile's mount time as displayed, if it is mounted.
+    fn mount_time(&self, cx: &App) -> Option<String> {
+        match self.state.read(cx).status(self.shown?) {
+            Status::Mounted { since, .. } => Some(format_duration(since.elapsed())),
+            _ => None,
+        }
     }
 
     /// Shows a new draft. The selection is cleared: picking any profile, the one that was
@@ -322,15 +330,18 @@ impl Render for TestButton {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
 
     use engine::profile::{Auth, MountTarget, Profile};
     use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions};
     use uuid::Uuid;
 
-    use super::{Detail, format_duration};
+    use super::{Detail, MOUNT_TIME_TICK, format_duration};
     use crate::config::{Config, Language};
     use crate::i18n::locale_lock;
+    use crate::supervisor::Status;
     use crate::ui::state::AppState;
 
     /// One saved, selected profile and a window holding only the Detail.
@@ -386,6 +397,44 @@ mod tests {
             fmt(),
             ["0 s", "59 s", "1 min", "59 min", "1 h 00", "2 h 05", "1 d"]
         );
+    }
+
+    /// The tick redraws when the shown text changes (here "30 s" → "1 min"), not on a fixed
+    /// count of ticks from the view's creation, and not while the text stays the same.
+    #[gpui_kit::test]
+    fn mount_time_redraws_when_its_text_changes(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (profile, state, _window, detail) = open(cx, dir.path());
+        let mounted = |secs| Status::Mounted {
+            path: "/tmp/x".into(),
+            read_only: false,
+            since: Instant::now() - Duration::from_secs(secs),
+        };
+        let redraws = Rc::new(Cell::new(0));
+        let _count = cx.update(|cx| {
+            let redraws = redraws.clone();
+            cx.observe(&detail, move |_, _| redraws.set(redraws.get() + 1))
+        });
+        let tick = |cx: &mut TestAppContext| {
+            cx.executor().advance_clock(MOUNT_TIME_TICK);
+            cx.run_until_parked();
+        };
+        // Mounted 5 ticks after the view opened, then 30 s → 60 s between two ticks.
+        for _ in 0..5 {
+            tick(cx);
+        }
+        state.update(cx, |s, _| {
+            s.supervisor().set_status(profile.id, mounted(30))
+        });
+        tick(cx);
+        state.update(cx, |s, _| {
+            s.supervisor().set_status(profile.id, mounted(60))
+        });
+        redraws.set(0);
+        tick(cx);
+        assert_eq!(redraws.get(), 1);
+        tick(cx);
+        assert_eq!(redraws.get(), 1);
     }
 
     /// With a single profile, selecting it again must leave a ⌘N draft.
