@@ -69,7 +69,7 @@ No personal data in files or commit messages: no host name, private address or r
 
 ## Dependencies
 
-Only permissively licensed dependencies (MIT, Apache-2.0, BSD, ISC, Zlib and similar). GPL, LGPL and AGPL crates are refused, including through a transitive dependency. Say why a new dependency is needed and what it costs in build time.
+Only permissively licensed dependencies (MIT, Apache-2.0, BSD, ISC, Zlib and similar), with MPL-2.0 accepted for unmodified files. GPL, LGPL and AGPL crates are refused, including through a transitive dependency, unless a permissive `OR` branch applies. Say why a new dependency is needed and what it costs in build time.
 
 ## License
 

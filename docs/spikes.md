@@ -171,15 +171,15 @@ Le spike et son job CI sont retirés à la fin du plan 2 (Task 18), au profit du
 
 ## Audit des licences du plan 2
 
-Audit du 2026-12-05 : `cargo metadata --format-version 1` filtré par `jq` sur `.packages[]` (nom, version, licence), puis intersection par couple nom/version avec `cargo tree -p amarre -e normal --target <cible> --prefix none` pour les deux cibles de distribution. Le worker est le même binaire ; ses dépendances (`engine`, `winfsp-ffi` sous Windows) sont incluses. Un second passage avec `-e normal,build` inclut les dépendances de compilation ; les dépendances de test et les cibles non utilisées ne sont pas comptées.
+Audit du 2026-12-05 : `cargo metadata --format-version 1` filtré par `jq` sur `.packages[]` (nom, version, licence), puis intersection par couple nom/version avec `cargo tree -p amarre -e normal --target <cible> --prefix none` pour les trois cibles de distribution (macOS arm64, macOS x86_64, Windows x64). Le worker est le même binaire ; ses dépendances (`engine`, `winfsp-ffi` sous Windows) sont incluses. Un second passage avec `-e normal,build` inclut les dépendances de compilation ; les dépendances de test et les cibles non utilisées ne sont pas comptées.
 
-| Graphe (paquets distincts, workspace inclus) | macOS arm64 | Windows x64 | Union |
-|---|---:|---:|---:|
-| Dépendances normales | 512 | 483 | 544 |
-| Normales + build | 528 | 496 | 560 |
+| Graphe (paquets distincts, workspace inclus) | macOS arm64 | macOS x86_64 | Windows x64 | Union |
+|---|---:|---:|---:|---:|
+| Dépendances normales | 512 | 516 | 483 | 544 |
+| Normales + build | 528 | 532 | 496 | 560 |
 
-- **Aucune GPL, LGPL ou AGPL** dans les deux graphes ; aucun champ `license` manquant. Les 988 paquets de la résolution globale ne constituent pas le graphe effectivement compilé pour ces cibles.
-- **MPL-2.0** : `option-ext` 0.2.0 (les deux cibles) et `cbindgen` 0.28.0 (build macOS). Acceptés sans modification. `dwrote`, `self_cell` et `r-efi`, relevés dans la résolution globale, sont hors du graphe audité.
+- **Aucune GPL, LGPL ou AGPL** dans les trois graphes ; aucun champ `license` manquant. Les 988 paquets de la résolution globale ne constituent pas le graphe effectivement compilé pour ces cibles.
+- **MPL-2.0** : `option-ext` 0.2.0 (les trois cibles) et `cbindgen` 0.28.0 (build macOS). macOS x86_64 ajoute quatre paquets à arm64, tous MIT/Apache-2.0 : `curve25519-dalek-derive`, `multiversion`, `multiversion-macros`, `target-features`. Acceptés sans modification. `dwrote`, `self_cell` et `r-efi`, relevés dans la résolution globale, sont hors du graphe audité.
 - Autres licences relevées : MIT, Apache-2.0 (dont l'exception LLVM), 0BSD, BSD-2-Clause, BSD-3-Clause, BSL-1.0, ISC, CC0-1.0, MIT-0, Unicode-3.0, Unlicense et Zlib, seules ou en combinaison. Les avis BSD-3-Clause sont déjà présents dans « À propos » ; la liste complète des licences tierces est prévue au plan 3, avec le packaging.
 
 ## Banc

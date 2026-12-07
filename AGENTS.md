@@ -14,7 +14,7 @@ cargo test -p engine --test macos_mount         # real NFS mount, macOS only
 cargo test -p engine --test winfsp_mount -- --include-ignored   # real WinFsp mount, Windows with WinFsp and a local sshd
 AMARRE_TEST_SSH=<user>@127.0.0.1:22 AMARRE_TEST_SSH_KEY=<key> AMARRE_TEST_SMALL_VOLUME=<disposable 64 MiB image> \
   cargo test -p amarre --test e2e_mount -- --include-ignored --test-threads=1 --nocapture   # macOS/Windows E2E
-cargo run -p amarre                            # GPUI app (macOS/Windows)
+cargo run -p amarre                             # GPUI app (macOS/Windows)
 bash scripts/macos-dev-bundle.sh && open target/debug/Amarre.app   # macOS development bundle
 ```
 
@@ -49,7 +49,7 @@ bash scripts/macos-dev-bundle.sh && open target/debug/Amarre.app   # macOS devel
 - Every `ErrorKind` has its NFS3 status, `NTSTATUS` and i18n key, through exhaustive `match`es (no `_`).
 - A known, accepted ceiling gets a `ponytail:` comment naming the limit and the upgrade path.
 - Integration tests run against a real OpenSSH, never a mocked SFTP. A test that needs the environment is `#[ignore]` and panics with a clear message when its variables are missing: never a silent skip.
-- Permissive dependencies only, with MPL-2.0 accepted for unmodified files. No required GPL/LGPL/AGPL terms: the `winfsp`/`winfsp-sys` crates are excluded, hence `winfsp-ffi`.
+- Permissive dependencies only, with MPL-2.0 accepted for unmodified files. No GPL/LGPL/AGPL outside a permissive `OR` branch: the `winfsp`/`winfsp-sys` crates are excluded, hence `winfsp-ffi`.
 - Public repo: no person name, hostname, private address or personal context in files or commit messages.
 - Git: `main` is the only permanent branch, linear history; `feature/*` or `fix/*` branches rebased then merged with `--ff-only`. Every commit builds. Conventional commits in English, no attribution trailer. Annotated CalVer tags.
 

@@ -1,6 +1,6 @@
 # UI checklist
 
-Manual checks an agent cannot perform (clicks, Dock, menus, dialogs, notifications). For gate 2, run all checks against the final `feature/app-gpui` build: a local build on macOS and the `amarre-windows` CI artefact on Windows 11. Check each box only after observing the expected behavior; record failures, unavailable checks (N/A) and their reasons in the result fields below each platform.
+Manual checks an agent cannot perform (clicks, Dock, menus, dialogs, notifications). For gate 2, run all checks against the final `feature/app-gpui` build: a local build on macOS and the `amarre-windows` CI artifact on Windows 11. Check each box only after observing the expected behavior; record failures, unavailable checks (N/A) and their reasons in the result fields below each platform.
 
 Use disposable test profiles, SSH credentials, configuration and mount points; back up existing `config.toml`, `~/.ssh/config` and `~/.ssh/known_hosts` before replacing them, and restore them afterwards. Use a reachable OpenSSH server with an authorized SSH key, a passphrase-protected key and a disposable password account for the connection and prompt checks. Quit Amarre before changing its files outside the app.
 

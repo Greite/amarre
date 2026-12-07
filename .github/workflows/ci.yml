@@ -107,11 +107,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - run: choco install winfsp -y
-      - name: Check WinFsp
-        shell: pwsh
-        run: |
-          if (-not (Test-Path 'C:\Program Files (x86)\WinFsp\bin\winfsp-x64.dll')) { throw 'winfsp-x64.dll missing' }
       - run: cargo build --release -p amarre
       - uses: actions/upload-artifact@v7
         with:
