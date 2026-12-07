@@ -18,8 +18,9 @@ use crate::ui::state::{AppState, TestState};
 use crate::ui::status::{Shape, shape_element, status_view};
 use crate::ui::window::{CONTEXT, OpenInFiles, Save};
 
-/// How often the mount time is redrawn.
-const MOUNT_TIME_REFRESH: Duration = Duration::from_secs(30);
+/// The mount time is redrawn every tick while it shows seconds, then every `SLOW_TICKS` ticks.
+const MOUNT_TIME_TICK: Duration = Duration::from_secs(1);
+const SLOW_TICKS: u32 = 30;
 
 /// "42 s", "5 min", "2 h 05", "3 d" ("3 j" in French).
 pub fn format_duration(d: Duration) -> String {
@@ -65,9 +66,18 @@ impl Detail {
             cx.notify();
         });
         let refresh = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(MOUNT_TIME_REFRESH).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+            for tick in 1u32.. {
+                cx.background_executor().timer(MOUNT_TIME_TICK).await;
+                let alive = this.update(cx, |this, cx| {
+                    let seconds = match this.shown.map(|id| this.state.read(cx).status(id)) {
+                        Some(Status::Mounted { since, .. }) => since.elapsed().as_secs() < 60,
+                        _ => false,
+                    };
+                    if seconds || tick.is_multiple_of(SLOW_TICKS) {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
                     break;
                 }
             }
