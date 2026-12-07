@@ -7,6 +7,7 @@ use std::rc::Rc;
 use engine::config::LOG_FILES;
 #[cfg(target_os = "macos")]
 use engine::profile::MountTarget;
+use futures::StreamExt;
 use gpui_kit::*;
 use rust_i18n::t;
 use tracing_subscriber::Layer;
@@ -48,11 +49,13 @@ pub fn run(background: bool) -> ! {
     let Some(data_dir) = data_dir() else {
         fail("no data directory");
     };
-    let _lock = match instance::acquire(&data_dir) {
-        Ok(Some(lock)) => lock,
-        // ponytail: the second instance does not wake the first; on macOS, `on_reopen` covers a
-        // relaunch from the Finder.
-        Ok(None) => std::process::exit(0),
+    let (_lock, listener) = match instance::acquire(&data_dir) {
+        Ok(Some(owned)) => owned,
+        // The first instance shows its window (macOS also has `on_reopen` for the Finder).
+        Ok(None) => {
+            instance::wake(&data_dir);
+            std::process::exit(0)
+        }
         Err(e) => fail(&format!("cannot lock {}: {e}", data_dir.display())),
     };
 
@@ -81,7 +84,12 @@ pub fn run(background: bool) -> ! {
         Err(e) => fail(&format!("cannot locate the executable: {e}")),
     };
 
-    // 4. GPUI.
+    // 4. GPUI. A full channel means a wake-up is already pending: a flood of connections
+    // queues nothing more.
+    let (mut wake, mut wakes) = futures::channel::mpsc::channel::<()>(0);
+    instance::serve(listener, move || {
+        let _ = wake.try_send(());
+    });
     let shared: Rc<OnceCell<Entity<AppState>>> = Rc::default();
     let app = gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -114,6 +122,13 @@ pub fn run(background: bool) -> ! {
             AppEvent::ShowWindow => open_main_window(&state, cx),
             AppEvent::Quit => cx.quit(),
             AppEvent::Notify(_) => {}
+        })
+        .detach();
+        let woken = state.clone();
+        cx.spawn(async move |cx| {
+            while wakes.next().await.is_some() {
+                cx.update(|cx| open_main_window(&woken, cx));
+            }
         })
         .detach();
         // Tray, then notifications, before any emission (after `startup_notice` is set).
