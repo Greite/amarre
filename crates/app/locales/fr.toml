@@ -124,6 +124,7 @@ title = "Importer depuis ~/.ssh/config"
 none = "Aucun nouvel hôte dans ~/.ssh/config."
 confirm = "Importer %{count}"
 skipped_title = "%{count} hôtes n'ont pas été importés"
+skipped_title_one = "1 hôte n'a pas été importé"
 skipped_body = "Aucune lettre de lecteur n'est libre. Libérez une lettre, ou créez ces connexions avec un dossier comme point de montage."
 
 [detail]

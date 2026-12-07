@@ -124,6 +124,7 @@ title = "Import from ~/.ssh/config"
 none = "No new host in ~/.ssh/config."
 confirm = "Import %{count}"
 skipped_title = "%{count} hosts were not imported"
+skipped_title_one = "1 host was not imported"
 skipped_body = "No drive letter is free. Free a drive letter, or create these connections with a folder mount point."
 
 [detail]
