@@ -144,7 +144,10 @@ System notifications need the development bundle: `bash scripts/macos-dev-bundle
   - Setup: the OpenSSH server ran in a container on another machine; the notification checks used a profile whose remote folder is a 64 MiB tmpfs instead of a local VHD, so the failing `Write` reports an input/output error rather than a full disk.
   - Fixed and retested: the window woken after `--background` opened behind the active app (a new window was shown but never activated); at 900 × 600, About's nested notices list never received the mouse wheel (now a single scroll area).
   - N/A: Mica (the VM renders no backdrop; the opaque fallback stays readable); the pre-22H2 fallback (no older system available); the sign-out check (not run on the test VM).
-  - Left unchecked: "Choose a letter" never shows, since a free letter is always preselected (the rest of that check passed).
+  - Left unchecked:
+    - "Choose a letter" never shows, since a free letter is always preselected (the rest of that check passed).
+    - Sidebar readability over Mica: Mica is not rendered in the VM. Over the opaque fallback, the sidebar text and grey secondary lines stay readable in light and dark.
+    - The `S:` VHD full-disk scenario was not run. On the 64 MiB remote tmpfs, a failing `FileStream.Write` showed the red toast and a Windows notification from "Amarre" with the same text, but the cause read "An input/output error occurred" rather than a full disk. The repeated-failure and click checks below passed on that setup.
   - Minor, for later: the unknown-host dialog draws the focus ring on "Cancel" while Enter trusts; an imported key path mixes separators (`C:\Users\…\.ssh/key`); the empty screen's Settings button sits bottom-left; the folder error example reads `~/Mounts/server`; Windows lists the tray icon as "amarre.exe"; a toast shown before a language switch keeps its old text; the warning toast stays until dismissed; a dropped connection is noticed only on the next file access; ◌ looks like ○; Animation effects are read at launch only; the tray menu's digit underline shows only with "Underline access keys" on (OS policy).
 
 Extract `amarre-windows` to a stable location, install [WinFsp](https://winfsp.dev/rel/) 2.1 or later, and use a local sshd with a writable test folder. For checks referring to macOS, use the equivalent Windows paths and shortcuts. The opaque fallback check below is N/A on Windows 11 22H2 or later unless an older system is also available.
@@ -177,7 +180,7 @@ Create at least ten disposable profiles with distinct mount points; use two work
 Use the tray profiles and a failing profile (`127.0.0.1`, port 1); clear profiles and concrete SSH hosts for the empty-screen check.
 
 - [x] Rows, filter, ↑ ↓ Enter, Tab focus (ring on buttons, caret in the filter) and the empty screen behave as on macOS, with Ctrl+F and Ctrl+N.
-- [x] The sidebar text stays readable over Mica in light and dark themes (secondary grey line included).
+- [ ] The sidebar text stays readable over Mica in light and dark themes (secondary grey line included).
 - [x] With Settings → Accessibility → Visual effects → Animation effects off, the connecting spinner is static.
 
 ### Profile form (Task 12)
@@ -223,5 +226,5 @@ Run the extracted executable from its stable path; set a working profile to moun
 
 Use a mounted profile exporting a disposable 64 MiB VHD through local sshd, provisioned as in the CI Windows job; never fill a real disk. Enable Windows notifications for Amarre.
 
-- [x] The plan-1 full-disk failure (64 MiB VHD as `S:`, `WriteFile` then `CloseHandle` without flush on the mounted drive) shows the red toast in the window and a Windows notification from "Amarre" with the same text (no bundle or installer needed).
+- [ ] The plan-1 full-disk failure (64 MiB VHD as `S:`, `WriteFile` then `CloseHandle` without flush on the mounted drive) shows the red toast in the window and a Windows notification from "Amarre" with the same text (no bundle or installer needed).
 - [x] Repeated failures on the same profile replace its notification instead of stacking; clicking the notification opens the window on that profile, also when the window was closed. Clicking it later from the Action Center (after the banner timed out) may do nothing: record it.
