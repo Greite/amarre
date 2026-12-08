@@ -43,20 +43,7 @@ pub fn wake(dir: &Path) {
     else {
         return;
     };
-    // Foreground lock: the owner, started with --background, has no foreground rights; this
-    // instance, launched by the user, grants them so the owner's window comes to the front.
-    #[cfg(windows)]
-    // SAFETY: plain Win32 call with no pointer arguments.
-    unsafe {
-        AllowSetForegroundWindow(u32::MAX); // ASFW_ANY
-    }
     let _ = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(1));
-}
-
-#[cfg(windows)]
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn AllowSetForegroundWindow(process_id: u32) -> i32;
 }
 
 /// Owner: calls `on_wake` for each accepted connection, on its own thread, until the process

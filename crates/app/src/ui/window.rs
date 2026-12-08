@@ -103,15 +103,18 @@ pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
         }) {
             // gpui-component's Root paints the opaque theme background over the whole window,
             // hiding the backdrop: cleared here, the panes paint their own backgrounds.
+            // Activated too: on Windows a process without foreground rights (started with
+            // `--background`) would open it behind the active app.
             Ok((window, _)) => {
-                if background != WindowBackgroundAppearance::Opaque {
-                    let _ = window.update(cx, |_, window, cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    if background != WindowBackgroundAppearance::Opaque {
                         gpui_kit::base::Root::update(window, cx, |root, _, cx| {
                             root.style().background = Some(transparent_black().into());
                             cx.notify();
-                        })
-                    });
-                }
+                        });
+                    }
+                    window.activate_window();
+                });
             }
             Err(e) => {
                 tracing::error!("cannot open the main window: {e}");
