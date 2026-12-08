@@ -285,9 +285,11 @@ impl AppState {
         }
     }
 
-    /// Cancels the auto-mount retry, then unmounts a live mount.
+    /// Cancels the auto-mount retry and a mount deferred behind a cleanup, then unmounts a live
+    /// mount.
     pub fn unmount(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.retry.remove(&id);
+        self.after_cleanup.retain(|i| *i != id);
         if !self.is_down(id) {
             self.supervisor.unmount(id, false);
         }
@@ -453,7 +455,8 @@ impl AppState {
                 }
             }
             Effect::PromptsClosed { key } => self.prompts.retain(|p| p.key != key),
-            // Late answers to the unmount that quitting sent: nothing left to confirm.
+            // Late answers to the unmount that quitting sent: nothing left to confirm. A delete
+            // pending on a busy unmount stays pending and completes once quit's forced unmount lands.
             Effect::ConfirmForce { .. } | Effect::UnmountRefused { .. } if self.quitting => {}
             Effect::ConfirmForce { id } => {
                 self.pending_delete.remove(&id);
@@ -807,6 +810,23 @@ mod tests {
         assert_eq!(last_start(&f, cx), None);
         cx.run_until_parked();
         assert_eq!(last_start(&f, cx), Some((key(&a, Run::Mount), false)));
+    }
+
+    #[gpui_kit::test]
+    fn unmount_cancels_mount_deferred_by_cleanup(cx: &mut TestAppContext) {
+        let a = profile("a");
+        let f = Fixture::new(cx, vec![a.clone()]);
+        let MountTarget::Path(path) = a.mount_point.clone() else {
+            unreachable!()
+        };
+        f.state.update(cx, |s, cx| {
+            s.set_ready();
+            s.run(Effect::Orphaned { path }, cx);
+            s.mount(a.id, cx);
+            s.unmount(a.id, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(last_start(&f, cx), None);
     }
 
     #[gpui_kit::test]
