@@ -289,3 +289,48 @@ async fn prefetched_chunk_expires_while_buffer_is_fed() {
     let (d, _) = fs.read(ino, at(5), step).await.unwrap();
     assert_eq!(&d[..5], b"fresh");
 }
+
+/// An `lstat` answered before our write lands after it: its old size must not replace the
+/// write's in the cache.
+#[tokio::test]
+async fn fetch_answered_before_a_write_keeps_the_written_size() {
+    let server = TestServer::start();
+    server.exec("printf abc > f");
+    let fs = mount(&server).await;
+    let ino = fs.lookup(ROOT, b"f").await.unwrap().ino;
+    fs.expire_metadata();
+    let (reached, go) = fs.pause_next_fetch();
+    let fetch = tokio::spawn({
+        let fs = fs.clone();
+        async move { fs.getattr(ino).await }
+    });
+    reached.await.unwrap();
+    assert_eq!(fs.write(ino, 0, b"longer data").await.unwrap().size, 11);
+    go.send(()).unwrap();
+    assert_eq!(fetch.await.unwrap().unwrap().size, 11);
+    assert_eq!(fs.getattr(ino).await.unwrap().size, 11);
+}
+
+/// Same race with a listing of the parent: neither the listing nor the entry's attributes
+/// keep the size from before the write.
+#[tokio::test]
+async fn listing_answered_before_a_write_keeps_the_written_size() {
+    let server = TestServer::start();
+    server.exec("printf abc > f");
+    let fs = mount(&server).await;
+    let ino = fs.lookup(ROOT, b"f").await.unwrap().ino;
+    fs.expire_metadata();
+    let (reached, go) = fs.pause_next_fetch();
+    let list = tokio::spawn({
+        let fs = fs.clone();
+        async move { fs.readdir(ROOT).await }
+    });
+    reached.await.unwrap();
+    fs.write(ino, 0, b"longer data").await.unwrap();
+    go.send(()).unwrap();
+    let size =
+        |l: &engine::fs::Listing| l.entries.iter().find(|e| e.name == b"f").unwrap().attr.size;
+    assert_eq!(size(&list.await.unwrap().unwrap()), 11);
+    assert_eq!(size(&fs.readdir(ROOT).await.unwrap()), 11);
+    assert_eq!(fs.getattr(ino).await.unwrap().size, 11);
+}

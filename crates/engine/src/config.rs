@@ -13,14 +13,15 @@ pub const WINDOW_SIZE: u32 = 16 * 1024 * 1024;
 /// at 20 ms RTT needs every entry to outlive a whole run (spec §1): at 5 s each one expired
 /// and was fetched again, one `lstat` per file (30 s). 60 s is also the macOS NFS client's
 /// default `acregmax`/`acdirmax`. Cost: a server-side change shows after up to
-/// `CACHE_TTL + KERNEL_ATTR_TTL` (65 s); our own mutations still invalidate at once.
+/// `CACHE_TTL + KERNEL_ATTR_TTL` (65 s). Our own mutations update or invalidate the caches at
+/// once, and a fetch that started before one of them never caches its older reply.
 pub const CACHE_TTL: Duration = Duration::from_secs(60);
 /// TTL of the kernel's attribute cache (NFS `acregmax`/`acdirmax`, WinFsp `FileInfoTimeout`).
 /// Keep it small: it stacks on `CACHE_TTL`, since the kernel caches anew an attribute that
 /// `RemoteFs` served near the end of its life. Its refills hit the `RemoteFs` cache, no SFTP.
 pub const KERNEL_ATTR_TTL: Duration = Duration::from_secs(5);
-/// Age at which a prefetched read-ahead chunk is dropped: file data stays fresh within 5 s,
-/// whatever the metadata TTL.
+/// Age at which a prefetched read-ahead chunk is dropped: a prefetched chunk is never served
+/// more than 5 s after its fetch, whatever the metadata TTL.
 pub const READAHEAD_TTL: Duration = Duration::from_secs(5);
 /// Open handle cache size.
 pub const HANDLE_CACHE_CAP: usize = 256;

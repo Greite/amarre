@@ -269,6 +269,14 @@ mod tests {
     }
 
     #[test]
+    fn kernel_attribute_ttl_is_kernel_attr_ttl() {
+        let secs = crate::config::KERNEL_ATTR_TTL.as_secs();
+        let opts: Vec<_> = MOUNT_NFS_OPTIONS.split(',').collect();
+        assert!(opts.contains(&format!("acregmax={secs}").as_str()));
+        assert!(opts.contains(&format!("acdirmax={secs}").as_str()));
+    }
+
+    #[test]
     fn parses_macos_mount_output() {
         let t = parse_mount_table(
             "localhost:/abc on /Users/u/Mounts/web (nfs, nodev, nosuid, mounted by u)\n/dev/disk3s1 on / (apfs, local)\n",

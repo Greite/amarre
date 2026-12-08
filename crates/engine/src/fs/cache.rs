@@ -35,6 +35,17 @@ impl<K: Hash + Eq, V: Clone> TtlCache<K, V> {
         }
     }
 
+    /// Changes a live entry in place and returns it. Its insertion time stays: it still
+    /// expires `ttl` after it was inserted.
+    pub fn update(&mut self, k: &K, now: Instant, f: impl FnOnce(&mut V)) -> Option<V> {
+        let (v, at) = self.map.get_mut(k)?;
+        if now.duration_since(*at) >= self.ttl {
+            return None;
+        }
+        f(v);
+        Some(v.clone())
+    }
+
     pub fn remove(&mut self, k: &K) {
         self.map.remove(k);
     }
@@ -62,6 +73,21 @@ mod tests {
         c.insert(3, "c", t0);
         c.clear();
         assert_eq!(c.get(&3, t0), None);
+    }
+
+    #[test]
+    fn update_keeps_the_insertion_time() {
+        let mut c = TtlCache::new(Duration::from_secs(5));
+        let t0 = Instant::now();
+        c.insert(1, 1, t0);
+        assert_eq!(
+            c.update(&1, t0 + Duration::from_secs(4), |v| *v = 2),
+            Some(2)
+        );
+        assert_eq!(c.get(&1, t0 + Duration::from_secs(4)), Some(2));
+        assert_eq!(c.get(&1, t0 + Duration::from_secs(5)), None);
+        assert_eq!(c.update(&1, t0 + Duration::from_secs(5), |v| *v = 3), None);
+        assert_eq!(c.update(&9, t0, |v| *v = 3), None);
     }
 
     #[test]

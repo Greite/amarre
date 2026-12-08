@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{File, FileAttributes, OpenFlags, StatusCode};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 
 use attr::sftp_time;
 pub use attr::{Attr, DirEntry, FileKind, Listing, SetAttr, StatFs};
@@ -67,8 +67,33 @@ struct State {
     unsynced: HashMap<Ino, Unsynced>,
     /// Acknowledged writes so far.
     writes: u64,
+    /// `writes` at each inode's last acknowledged write: a fetch that started before it does
+    /// not cache that inode's attributes, which the write may have made stale.
+    // ponytail: one entry per inode ever written, never pruned; fewer than the inode table's.
+    written: HashMap<Ino, u64>,
     /// Hidden macOS metadata files, with `hide_macos_metadata`.
     overlay: Overlay,
+    /// Test hook of `pause_next_fetch`.
+    pause: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
+}
+
+impl State {
+    /// Start of a fetch, for `settle`.
+    fn since(&self) -> (u64, u64) {
+        (self.epoch, self.writes)
+    }
+
+    /// Caches `attr`, fetched by a fetch that started at `since`, and returns it. After an
+    /// invalidation or one of our writes to that inode since, returns the cached attributes
+    /// instead, newer than the fetch's, or `None` when there are none: nothing is cached.
+    fn settle(&mut self, since: (u64, u64), attr: Attr, now: Instant) -> Option<Attr> {
+        let written = self.written.get(&attr.ino).is_some_and(|&w| w > since.1);
+        if self.epoch == since.0 && !written {
+            self.attrs.insert(attr.ino, attr, now);
+            return Some(attr);
+        }
+        self.attrs.get(&attr.ino, now)
+    }
 }
 
 pub struct RemoteFs {
@@ -154,7 +179,9 @@ impl RemoteFs {
                 generation: 0,
                 unsynced: HashMap::new(),
                 writes: 0,
+                written: HashMap::new(),
                 overlay: Overlay::default(),
+                pause: None,
             }),
         });
         tokio::spawn(io::sweep(Arc::downgrade(&fs)));
@@ -174,6 +201,24 @@ impl RemoteFs {
         st.attrs.clear();
         st.listings.clear();
         st.negative.clear();
+    }
+
+    /// Test hook: the next attribute or listing fetch signals the returned receiver once its
+    /// SFTP replies are in, then waits for the returned sender before caching them.
+    #[doc(hidden)]
+    pub fn pause_next_fetch(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (reached, on_reached) = oneshot::channel();
+        let (go, on_go) = oneshot::channel();
+        self.state().pause = Some((reached, on_go));
+        (on_reached, go)
+    }
+
+    async fn fetch_paused(&self) {
+        let pause = self.state().pause.take();
+        if let Some((reached, go)) = pause {
+            let _ = reached.send(());
+            let _ = go.await;
+        }
     }
 
     pub fn can_fsync(&self) -> bool {
@@ -311,21 +356,19 @@ impl RemoteFs {
 
     /// Fresh attributes of `rel`, cached; a missing path goes to the negative cache.
     async fn load(&self, rel: &[u8]) -> Result<Attr> {
-        let epoch = self.state().epoch;
+        let since = self.state().since();
         let r = self.fetch(rel).await;
+        self.fetch_paused().await;
         let mut st = self.state();
-        let fresh = st.epoch == epoch;
         match r {
             Ok(a) => {
                 let attr = Attr::from_sftp(st.inodes.ino(rel), &a);
-                if fresh {
-                    st.attrs.insert(attr.ino, attr, Instant::now());
-                }
+                let attr = st.settle(since, attr, Instant::now()).unwrap_or(attr);
                 st.negative.remove(&rel.to_vec());
                 Ok(attr)
             }
             Err(Error::NotFound) => {
-                if fresh && !rel.is_empty() {
+                if st.epoch == since.0 && !rel.is_empty() {
                     st.negative.insert(rel.to_vec(), (), Instant::now());
                 }
                 Err(Error::NotFound)
@@ -472,7 +515,7 @@ impl RemoteFs {
             return Ok(l);
         }
         let dir = self.path_of(ino)?;
-        let epoch = self.state().epoch;
+        let since = self.state().since();
         let ch = self.channels().await?;
         let mut files = self.list_remote(&ch, self.remote(&dir)).await?;
         files.retain(|f| !self.hidden(f.filename.as_bytes()));
@@ -487,17 +530,20 @@ impl RemoteFs {
                 }
             }
         }
+        self.fetch_paused().await;
 
         let now = Instant::now();
         let mut st = self.state();
-        let fresh = st.epoch == epoch;
+        // Not cached when an entry's attributes are stale with nothing newer to replace them.
+        let mut fresh = st.epoch == since.0;
         let mut entries = Vec::with_capacity(files.len());
         for f in files {
             let rel = join(&dir, f.filename.as_bytes());
             let attr = Attr::from_sftp(st.inodes.ino(&rel), &f.attrs);
-            if fresh {
-                st.attrs.insert(attr.ino, attr, now);
-            }
+            let attr = st.settle(since, attr, now).unwrap_or_else(|| {
+                fresh = false;
+                attr
+            });
             st.negative.remove(&rel);
             entries.push(DirEntry {
                 name: f.filename.into_bytes(),

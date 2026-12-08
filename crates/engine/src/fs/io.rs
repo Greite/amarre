@@ -423,25 +423,22 @@ impl RemoteFs {
                 .or_insert(Unsynced { generation, write });
             u.generation = u.generation.min(generation);
             u.write = write;
+            st.written.insert(ino, write);
             st.buffers.remove(ino);
             // The parent listing goes directly, without an epoch bump: a write adds or removes
             // no entry, and a bump per write would stop listings being cached during a copy.
-            // A fetch racing the write may re-cache the old size: the next write's `max`
-            // corrects it, the TTL bounds it.
+            // `written` keeps a fetch racing the write from caching the old size or listing.
             if let Some(parent) = st.inodes.get(parent_of(&rel)) {
                 st.listings.remove(&parent);
             }
-            let now = Instant::now();
-            let attr = st.attrs.get(&ino, now).map(|mut a| {
+            // In place, keeping the fetch's stamp: the server's values (mode, owner, a size
+            // changed by others) are fetched again `CACHE_TTL` after the last fetch, however
+            // often we write.
+            st.attrs.update(&ino, Instant::now(), |a| {
                 a.size = a.size.max(end);
                 // Whole seconds, as the server reports it (SFTP v3).
                 a.mtime = UNIX_EPOCH + Duration::from_secs(sftp_time(SystemTime::now()).into());
-                a
-            });
-            if let Some(a) = attr {
-                st.attrs.insert(ino, a, now);
-            }
-            attr
+            })
         };
         match cached {
             Some(a) => Ok(a),

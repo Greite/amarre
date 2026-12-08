@@ -530,17 +530,29 @@ fn remote_change_visible_within_bound() {
     );
     let listed = Instant::now();
     fs::write(server.path("f"), b"12345678").unwrap();
-    // The first stat through the kernel gets RemoteFs's attribute 2 s before it expires.
+    // The first access through the kernel gets RemoteFs's attribute 2 s before it expires.
     std::thread::sleep(CACHE_TTL - Duration::from_secs(2));
-    let deadline = listed + CACHE_TTL + KERNEL_ATTR_TTL + Duration::from_secs(3);
-    while fs::metadata(&f).unwrap().len() != 8 {
+    let file = File::open(&f).unwrap();
+    assert_eq!(
+        file.metadata().unwrap().len(),
+        4,
+        "the worst case needs the stale attribute"
+    );
+    // On the open handle: reopening the path would bypass WinFsp's FileInfo cache.
+    let bound = CACHE_TTL + KERNEL_ATTR_TTL + Duration::from_secs(3);
+    loop {
+        let len = file.metadata().unwrap().len();
+        let seen = listed.elapsed();
         assert!(
-            Instant::now() < deadline,
-            "server-side change still hidden {:?} after the listing",
-            listed.elapsed()
+            seen <= bound,
+            "server-side change still hidden {seen:?} after the listing"
         );
+        if len == 8 {
+            break;
+        }
         std::thread::sleep(Duration::from_secs(1));
     }
+    drop(file);
     worker.unmount();
 }
 
