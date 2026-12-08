@@ -179,7 +179,7 @@ impl MainWindow {
         // gpui-base reads the system "reduce motion" only when asked.
         let activation = cx.observe_window_activation(window, |_, window, cx| {
             if window.is_window_active() {
-                gpui_base::apply_system_reduce_motion(cx);
+                gpui_kit::base::apply_system_reduce_motion(cx);
             }
         });
         // Shown once, by the first window; the Root that holds notifications exists only after
