@@ -298,6 +298,34 @@ fn open_force(state: &Entity<AppState>, name: String, window: &mut Window, cx: &
     });
 }
 
+/// Unsaved edits to `name` would be lost: Cancel (the default) keeps them, "Discard changes"
+/// runs `discard`.
+pub fn open_discard(
+    name: String,
+    discard: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let discard = Rc::new(discard);
+    window.open_alert_dialog(cx, move |a, _, _| {
+        let discard = discard.clone();
+        let a = a
+            .title(SharedString::from(t!("prompt.discard_title")))
+            .description(SharedString::from(t!("prompt.discard_body", name = name)));
+        cautious(
+            a,
+            t!("prompt.discard").into(),
+            |_, _, _| true,
+            move |_, window, cx| {
+                // The danger button does not close the dialog itself.
+                window.close_dialog(cx);
+                discard(window, cx);
+                true
+            },
+        )
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use engine::error::ErrorKind;

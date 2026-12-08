@@ -194,7 +194,9 @@ impl MainWindow {
             &sidebar,
             window,
             |this, _, e: &SidebarEvent, window, cx| match e {
-                SidebarEvent::New => this.detail.update(cx, |d, cx| d.new_draft(window, cx)),
+                SidebarEvent::New => this
+                    .detail
+                    .update(cx, |d, cx| d.request_show(None, window, cx)),
                 SidebarEvent::Import => import_dialog::open(&this.state, window, cx),
                 SidebarEvent::Settings => settings::open(&this.state, window, cx),
             },

@@ -78,6 +78,9 @@ pub struct AppState {
     /// Deleted once their mount is Unmounted or Failed.
     pending_delete: HashSet<Uuid>,
     selected: Option<Uuid>,
+    /// A profile to show, asked from outside the Detail (sidebar, notification): the Detail
+    /// takes it and asks first if its draft has unsaved edits.
+    show_request: Option<Uuid>,
     confirm_force: Option<Uuid>,
     /// False until the startup orphan cleanup is done: `mount` waits for it (`set_ready`).
     ready: bool,
@@ -113,6 +116,7 @@ impl AppState {
             tests: HashMap::new(),
             pending_delete: HashSet::new(),
             selected: None,
+            show_request: None,
             confirm_force: None,
             ready: false,
             quitting: false,
@@ -167,6 +171,16 @@ impl AppState {
     pub fn select(&mut self, id: Option<Uuid>, cx: &mut Context<Self>) {
         self.selected = id;
         cx.notify();
+    }
+
+    /// Asks the Detail to show `id`; it selects it, or asks first about unsaved edits.
+    pub fn request_show(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.show_request = Some(id);
+        cx.notify();
+    }
+
+    pub fn take_show_request(&mut self) -> Option<Uuid> {
+        self.show_request.take()
     }
 
     /// Profile whose unmount awaits the force confirmation: a state, like the prompt queue.

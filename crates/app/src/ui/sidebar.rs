@@ -284,7 +284,7 @@ impl ListDelegate for ProfileList {
         };
         self.state.update(cx, |s, cx| {
             if s.selected() != Some(id) {
-                s.select(Some(id), cx);
+                s.request_show(id, cx);
             }
         });
     }
@@ -333,6 +333,15 @@ mod tests {
             let path = dir.path().join("config.toml");
             let state = cx.new(|cx| AppState::new(config, path, "/nonexistent/amarre".into(), cx));
             state.update(cx, |s, _| s.set_ready());
+            // No Detail here: show requests select at once, as with a clean draft.
+            cx.update(|cx| {
+                cx.observe(&state, |state, cx| {
+                    if let Some(id) = state.update(cx, |s, _| s.take_show_request()) {
+                        state.update(cx, |s, cx| s.select(Some(id), cx));
+                    }
+                })
+                .detach()
+            });
             let events = Rc::new(RefCell::new(Vec::new()));
             let sink = events.clone();
             let (window, sidebar) = cx.update(|cx| {

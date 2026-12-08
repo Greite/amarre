@@ -187,7 +187,7 @@ Use the tray profiles and a failing profile (`127.0.0.1`, port 1); clear profile
 
 Use the tray profiles, free and taken drive letters, empty and non-empty test folders and an existing private key.
 
-- [ ] Mount point offers "Drive letter" and "Folder": "Drive letter" shows a list of free letters (labelled "Choose a letter"), "Folder" a path with "Choose…" (folder picker).
+- [ ] Mount point offers "Drive letter" and "Folder": "Drive letter" shows a list of free letters, "Folder" a path with "Choose…" (folder picker). The "Choose a letter" placeholder shows only when a folder profile is switched to "Drive letter" (a new draft already has a letter).
 - [x] A new draft (Ctrl+N) gets the highest free letter, from Z: down; a letter used by another profile or already in use shows an error under the field.
 - [x] Folder mode: a missing parent folder, a non-empty folder (even one holding only `.DS_Store`) or a file shows an error; an absent folder whose parent exists is accepted.
 - [x] Key picker, inline errors and Ctrl+S behave as on macOS; in the delete dialog Enter and Escape cancel, "Delete" works only by a click or Tab then Space. There is no "Hide macOS files" switch.
@@ -228,3 +228,8 @@ Use a mounted profile exporting a disposable 64 MiB VHD through local sshd, prov
 
 - [ ] The plan-1 full-disk failure (64 MiB VHD as `S:`, `WriteFile` then `CloseHandle` without flush on the mounted drive) shows the red toast in the window and a Windows notification from "Amarre" with the same text (no bundle or installer needed).
 - [x] Repeated failures on the same profile replace its notification instead of stacking; clicking the notification opens the window on that profile, also when the window was closed. Clicking it later from the Action Center (after the banner timed out) may do nothing: record it.
+
+## Gate 3
+
+- [ ] Discard dialog: edit a profile's name, click another profile in the sidebar; "Unsaved changes" opens. Enter keeps the edited draft and the selection; Tab then Space on "Discard changes" shows the other profile.
+- [ ] With an edited draft, ↑/↓ in the sidebar ask the same way, and Cancel puts the highlight back on the edited profile.

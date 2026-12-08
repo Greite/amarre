@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::i18n::error_message;
 use crate::supervisor::Status;
 use crate::ui::profile_form::ProfileForm;
+use crate::ui::prompts;
 use crate::ui::state::{AppState, TestState};
 use crate::ui::status::{Shape, shape_element, status_view};
 use crate::ui::window::{CONTEXT, OpenInFiles, Save};
@@ -57,6 +58,9 @@ struct Pane {
 impl Detail {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let selection = cx.observe_in(&state, window, |this, state, window, cx| {
+            if let Some(id) = state.update(cx, |s, _| s.take_show_request()) {
+                this.request_show(Some(id), window, cx);
+            }
             let selected = state.read(cx).selected();
             if selected != this.shown {
                 this.shown = selected;
@@ -102,9 +106,39 @@ impl Detail {
         }
     }
 
+    /// Shows `target` (None: a new draft). With unsaved edits, the discard dialog asks first:
+    /// Cancel keeps the selection and the draft. The sidebar, ⌘N and notifications go through it.
+    pub fn request_show(
+        &mut self,
+        target: Option<Uuid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if target.is_some() && target == self.shown {
+            return;
+        }
+        let dirty = self.pane.as_ref().map(|p| p.form.clone());
+        let Some(form) = dirty.filter(|f| f.read(cx).dirty(cx)) else {
+            return self.show(target, window, cx);
+        };
+        let name = form.read(cx).name(cx);
+        let this = cx.entity().downgrade();
+        let discard = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |d, cx| d.show(target, window, cx));
+        };
+        prompts::open_discard(name, discard, window, cx);
+    }
+
+    fn show(&mut self, target: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        match target {
+            Some(id) => self.state.update(cx, |s, cx| s.select(Some(id), cx)),
+            None => self.new_draft(window, cx),
+        }
+    }
+
     /// Shows a new draft. The selection is cleared: picking any profile, the one that was
     /// selected included, leaves the draft (its edits are dropped).
-    pub fn new_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn new_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = None;
         self.state.update(cx, |s, cx| s.select(None, cx));
         self.pane = Some(self.new_pane(None, window, cx));
@@ -335,16 +369,22 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use engine::profile::{Auth, MountTarget, Profile};
-    use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions};
+    use gpui_kit::component::WindowExt;
+    use gpui_kit::{
+        AnyWindowHandle, AppContext, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
+        VisualTestContext, WindowOptions,
+    };
     use uuid::Uuid;
 
     use super::{Detail, MOUNT_TIME_TICK, format_duration};
     use crate::config::{Config, Language};
     use crate::i18n::locale_lock;
     use crate::supervisor::Status;
+    use crate::ui::profile_form::ProfileForm;
     use crate::ui::state::AppState;
+    use crate::ui::window::bind_keys;
 
-    /// One saved, selected profile and a window holding only the Detail.
+    /// Two saved profiles, the first selected, and a window holding only the Detail.
     fn open(
         cx: &mut TestAppContext,
         dir: &std::path::Path,
@@ -362,11 +402,23 @@ mod tests {
             hide_macos_metadata: false,
         };
         let config = Config {
-            profiles: vec![profile.clone()],
+            profiles: vec![
+                profile.clone(),
+                Profile {
+                    id: Uuid::new_v4(),
+                    name: "b".into(),
+                    mount_point: MountTarget::Path(dir.join("n")),
+                    ..profile.clone()
+                },
+            ],
             ..Config::default()
         };
         let path = dir.join("config.toml");
-        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+            cx.set_reduce_motion(true);
+        });
         let state = cx.new(|cx| AppState::new(config, path, "/nonexistent/amarre".into(), cx));
         state.update(cx, |s, cx| s.select(Some(profile.id), cx));
         let (window, detail) = cx.update(|cx| {
@@ -490,5 +542,145 @@ mod tests {
         .unwrap();
         cx.simulate_keystrokes(window, "x");
         assert!(!shown(cx));
+    }
+
+    /// The Detail with a profile picked from outside it (sidebar, notification).
+    struct Switch {
+        state: Entity<AppState>,
+        window: AnyWindowHandle,
+        detail: Entity<Detail>,
+        first: Uuid,
+        other: Uuid,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Switch {
+        fn new(cx: &mut TestAppContext) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let (profile, state, window, detail) = open(cx, dir.path());
+            let other = state.read_with(cx, |s, _| s.config.profiles[1].id);
+            Self {
+                state,
+                window,
+                detail,
+                first: profile.id,
+                other,
+                _dir: dir,
+            }
+        }
+
+        fn form(&self, cx: &mut TestAppContext) -> Entity<ProfileForm> {
+            self.detail
+                .read_with(cx, |d, _| d.pane.as_ref().unwrap().form.clone())
+        }
+
+        fn shown(&self, cx: &mut TestAppContext) -> Uuid {
+            let form = self.form(cx);
+            form.read_with(cx, |f, _| f.id())
+        }
+
+        fn name(&self, cx: &mut TestAppContext) -> String {
+            let form = self.form(cx);
+            form.read_with(cx, |f, cx| f.draft_name(cx))
+        }
+
+        fn type_in_name(&self, cx: &mut TestAppContext) {
+            let form = self.form(cx);
+            cx.update_window(self.window, |_, window, cx| {
+                form.update(cx, |f, cx| f.focus_name(window, cx))
+            })
+            .unwrap();
+            self.keys(cx, "x");
+        }
+
+        fn pick_other(&self, cx: &mut TestAppContext) {
+            let other = self.other;
+            self.state.update(cx, |s, cx| s.request_show(other, cx));
+            cx.run_until_parked();
+        }
+
+        fn selected(&self, cx: &mut TestAppContext) -> Option<Uuid> {
+            self.state.read_with(cx, |s, _| s.selected())
+        }
+
+        fn dialog(&self, cx: &mut TestAppContext) -> bool {
+            cx.update_window(self.window, |_, window, cx| window.has_active_dialog(cx))
+                .unwrap()
+        }
+
+        fn keys(&self, cx: &mut TestAppContext, keys: &str) {
+            cx.simulate_keystrokes(self.window, keys);
+            cx.run_until_parked();
+        }
+
+        /// Down then up: a focused button activates on the key release.
+        fn press(&self, cx: &mut TestAppContext, key: &str) {
+            let mut vcx = VisualTestContext::from_window(self.window, cx);
+            let os = vcx.update(|_, cx| cx.platform_info().os);
+            let keystroke = Keystroke::parse_with_os(key, os).unwrap();
+            vcx.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            vcx.simulate_event(KeyUpEvent { keystroke });
+            cx.run_until_parked();
+        }
+    }
+
+    /// Enter on the discard dialog is Cancel: selection and edited draft stay.
+    #[gpui_kit::test]
+    fn dirty_switch_cancel_keeps_draft(cx: &mut TestAppContext) {
+        let f = Switch::new(cx);
+        f.type_in_name(cx);
+        let edited = f.name(cx);
+        f.pick_other(cx);
+        assert!(f.dialog(cx));
+        f.keys(cx, "enter");
+        assert!(!f.dialog(cx));
+        assert_eq!(f.selected(cx), Some(f.first));
+        assert_eq!(f.shown(cx), f.first);
+        assert_eq!(f.name(cx), edited);
+    }
+
+    /// "Discard changes" (Tab then Space) shows the target; the edits are gone.
+    #[gpui_kit::test]
+    fn dirty_switch_discard_selects(cx: &mut TestAppContext) {
+        let f = Switch::new(cx);
+        f.type_in_name(cx);
+        f.pick_other(cx);
+        assert!(f.dialog(cx));
+        f.keys(cx, "tab");
+        f.press(cx, "space");
+        assert!(!f.dialog(cx));
+        assert_eq!(f.selected(cx), Some(f.other));
+        assert_eq!(f.shown(cx), f.other);
+        assert_eq!(f.name(cx), "b");
+        let form = f.form(cx);
+        assert!(!form.read_with(cx, |f, cx| f.dirty(cx)));
+    }
+
+    /// An empty port: the field's digits-only filter refuses "abc", even from `set_value`.
+    #[gpui_kit::test]
+    fn invalid_edit_counts_as_dirty(cx: &mut TestAppContext) {
+        let f = Switch::new(cx);
+        let form = f.form(cx);
+        cx.update_window(f.window, |_, window, cx| {
+            form.update(cx, |f, cx| f.set_port("", window, cx))
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(form.read_with(cx, |f, cx| f.validated(cx)).is_none());
+        f.pick_other(cx);
+        assert!(f.dialog(cx));
+        assert_eq!(f.selected(cx), Some(f.first));
+    }
+
+    #[gpui_kit::test]
+    fn clean_switch_asks_nothing(cx: &mut TestAppContext) {
+        let f = Switch::new(cx);
+        f.pick_other(cx);
+        assert!(!f.dialog(cx));
+        assert_eq!(f.shown(cx), f.other);
     }
 }

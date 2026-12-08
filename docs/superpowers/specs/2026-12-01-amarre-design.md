@@ -329,7 +329,8 @@ L'anneau qui tourne est la **seule animation** de l'app ; il est statique quand 
 - **Confirmations, uniquement pour** :
   - supprimer un profil (qui est démonté d'abord) ;
   - forcer un démontage avec des fichiers ouverts ;
-  - remplacer une clé d'hôte changée.
+  - remplacer une clé d'hôte changée ;
+  - quitter un profil modifié sans l'enregistrer (barre latérale, ⌘N, notification) : Annuler par défaut garde le brouillon.
 - **Prompts du worker** (clé d'hôte, passphrase, mot de passe) : dialogues modaux. Une case « Mémoriser » est proposée pour les secrets.
 - **À propos** : version, licence de l'app, lien vers le dépôt, avis BSD-3-Clause et mention WinFsp obligatoire (§10). La liste complète des licences tierces arrive au plan 3, avec le packaging.
 

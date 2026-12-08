@@ -192,10 +192,25 @@ pub fn expand(text: &str) -> PathBuf {
     let rest = text
         .strip_prefix('~')
         .filter(|r| r.is_empty() || r.starts_with('/') || (cfg!(windows) && r.starts_with('\\')));
-    match (rest, dirs::home_dir()) {
+    normalize(match (rest, dirs::home_dir()) {
         (Some(rest), Some(home)) => home.join(rest.trim_start_matches(['/', '\\'])),
         _ => PathBuf::from(text),
+    })
+}
+
+/// Windows: rebuilt from its components, so every separator is `\`. Unix: unchanged.
+pub fn normalize(path: PathBuf) -> PathBuf {
+    if cfg!(windows) {
+        path.components().collect()
+    } else {
+        path
     }
+}
+
+/// Example of a full mount path for `form.error.mount_relative`, with native separators.
+pub fn mount_example() -> String {
+    let sep = std::path::MAIN_SEPARATOR;
+    format!("~{sep}Mounts{sep}{}", rust_i18n::t!("form.mount_example"))
 }
 
 fn check_mount(choice: &MountChoice, env: &Env) -> Result<MountTarget, &'static str> {
@@ -574,5 +589,30 @@ mod tests {
             path: bad.to_path_buf(),
         };
         assert_eq!(Draft::from_profile(&k), Err("form.error.path_not_utf8"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalize_uses_native_separators() {
+        assert_eq!(
+            super::normalize(r"C:\Users\dev\.ssh/key".into()),
+            Path::new(r"C:\Users\dev\.ssh\key")
+        );
+    }
+
+    #[test]
+    fn mount_relative_example_matches_os() {
+        let _lock = crate::i18n::locale_lock(crate::config::Language::Fr);
+        let fr = super::mount_example();
+        crate::i18n::apply(crate::config::Language::En);
+        let en = super::mount_example();
+        let (en_want, fr_want) = if cfg!(windows) {
+            (r"~\Mounts\server", r"~\Mounts\serveur")
+        } else {
+            ("~/Mounts/server", "~/Mounts/serveur")
+        };
+        assert_eq!((en.as_str(), fr.as_str()), (en_want, fr_want));
+        let text = rust_i18n::t!("form.error.mount_relative", example = en);
+        assert!(text.contains(en_want), "{text}");
     }
 }

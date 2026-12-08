@@ -92,7 +92,15 @@ pub fn install(state: &Entity<AppState>, cx: &mut App) {
         if let Ok(id) = Uuid::parse_str(&response.tag)
             && state.read(cx).config.profiles.iter().any(|p| p.id == id)
         {
-            state.update(cx, |s, cx| s.select(Some(id), cx));
+            // An open window may hold a draft with unsaved edits: its Detail asks first.
+            let open = !cx.windows().is_empty();
+            state.update(cx, |s, cx| {
+                if open {
+                    s.request_show(id, cx)
+                } else {
+                    s.select(Some(id), cx)
+                }
+            });
         }
         open_main_window(&state, cx);
     });

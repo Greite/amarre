@@ -16,7 +16,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 use uuid::Uuid;
 
-use crate::form::{AuthChoice, Draft, Env, Field, MountChoice, path_text};
+use crate::form::{AuthChoice, Draft, Env, Field, MountChoice, mount_example, path_text};
 use crate::ui::state::{AppState, SaveError};
 use crate::ui::tr;
 use crate::ui::window::Save;
@@ -57,6 +57,8 @@ pub struct ProfileForm {
     pick_error: Option<(Field, &'static str)>,
     /// Next to Save until the next change: "Applied at next mount", or a save error (`true`).
     notice: Option<(SharedString, bool)>,
+    /// The fields as last loaded or saved: `dirty` compares the raw fields against it.
+    baseline: Draft,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -168,6 +170,7 @@ impl ProfileForm {
             footer: None,
             pick_error,
             notice: None,
+            baseline: draft,
             _subscriptions: subs,
         }
     }
@@ -181,6 +184,19 @@ impl ProfileForm {
     #[cfg(test)]
     pub(crate) fn focus_name(&self, window: &mut Window, cx: &mut App) {
         self.name.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    /// Tests: the Name field as typed.
+    #[cfg(test)]
+    pub(crate) fn draft_name(&self, cx: &App) -> String {
+        self.name.read(cx).value().to_string()
+    }
+
+    /// Tests: sets the Port field.
+    #[cfg(test)]
+    pub(crate) fn set_port(&self, text: &str, window: &mut Window, cx: &mut App) {
+        self.port
+            .update(cx, |s, cx| s.set_value(text.to_owned(), window, cx));
     }
 
     /// The profile's id: the saved one, or the id a new draft is saved and tested under.
@@ -245,11 +261,26 @@ impl ProfileForm {
     /// Valid and different from the saved profile.
     #[cfg(test)]
     fn can_save(&self, cx: &App) -> bool {
-        self.dirty(&self.check(cx), cx)
+        self.savable(&self.check(cx), cx)
     }
 
-    fn dirty(&self, checked: &Result<Profile, Vec<(Field, &'static str)>>, cx: &App) -> bool {
+    /// Valid and different from the saved profile: Save is enabled.
+    fn savable(&self, checked: &Result<Profile, Vec<(Field, &'static str)>>, cx: &App) -> bool {
         checked.as_ref().is_ok_and(|p| self.saved(cx) != Some(p))
+    }
+
+    /// A raw field differs from the profile as loaded or last saved (from a new draft's
+    /// defaults), valid or not: leaving it loses the edits.
+    pub fn dirty(&self, cx: &App) -> bool {
+        self.draft(cx) != self.baseline
+    }
+
+    /// The saved name, or the typed one for a new draft.
+    pub fn name(&self, cx: &App) -> String {
+        self.saved(cx).map_or_else(
+            || self.name.read(cx).value().to_string(),
+            |p| p.name.clone(),
+        )
     }
 
     fn changed(&mut self, field: Option<Field>, cx: &mut Context<Self>) {
@@ -263,7 +294,7 @@ impl ProfileForm {
     /// Also dispatched by `MainWindow` when the focus is outside the form.
     pub fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
         let checked = self.check(cx);
-        if !self.dirty(&checked, cx) {
+        if !self.savable(&checked, cx) {
             return;
         }
         let Ok(profile) = checked else {
@@ -273,6 +304,7 @@ impl ProfileForm {
         let mounted = self.mounted(cx);
         match self.state.update(cx, |s, cx| s.save_profile(profile, cx)) {
             Ok(()) => {
+                self.baseline = self.draft(cx);
                 self.notice = mounted.then(|| (t!("form.applied").into(), false));
                 if new {
                     let id = self.id;
@@ -413,7 +445,7 @@ fn row(
                 div()
                     .text_xs()
                     .text_color(danger)
-                    .child(t!(key).into_owned()),
+                    .child(t!(key, example = mount_example()).into_owned()),
             )
         })
 }
@@ -421,7 +453,7 @@ fn row(
 impl Render for ProfileForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let checked = self.check(cx);
-        let can_save = self.dirty(&checked, cx);
+        let can_save = self.savable(&checked, cx);
         let errors = checked.err().unwrap_or_default();
         let error = |f: Field| {
             errors

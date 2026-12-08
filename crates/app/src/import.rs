@@ -3,14 +3,12 @@
 //! ponytail: `Include`d files are read by `ssh2-config` and their `Match` blocks are not
 //! neutralised. It is a one-time copy, reviewed by the user in the dialog.
 
-use std::path::PathBuf;
-
 use engine::profile::{Auth, MountTarget, Profile};
 pub use engine::ssh::config_import::ImportedHost;
 use engine::ssh::config_import::import_ssh_config;
 use uuid::Uuid;
 
-use crate::form::{MountChoice, current_user, default_mount, expand, path_text};
+use crate::form::{MountChoice, current_user, default_mount, expand, normalize, path_text};
 
 /// Reads ~/.ssh/config (absent or unreadable → empty), then `import_ssh_config`.
 pub fn read_hosts() -> Vec<ImportedHost> {
@@ -64,7 +62,7 @@ pub fn to_profiles(hosts: &[ImportedHost], existing: &[Profile]) -> Vec<Profile>
                 .as_deref()
                 .filter(|p| p.is_absolute() && path_text(p).is_ok() && p.is_file())
                 .map_or(Auth::Agent, |p| Auth::Key {
-                    path: PathBuf::from(p),
+                    path: normalize(p.to_path_buf()),
                 }),
             auto_mount: false,
             hide_macos_metadata: false,
@@ -188,5 +186,23 @@ mod tests {
         let path = PathBuf::from(OsStr::from_bytes(b"/tmp/amarre-\xff"));
         let p = to_profiles(&[host("a", None, Some(path))], &[]);
         assert_eq!(p[0].auth, Auth::Agent);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn import_key_path_is_normalized() {
+        let key = tempfile::NamedTempFile::new().unwrap();
+        let (dir, file) = (
+            key.path().parent().unwrap(),
+            key.path().file_name().unwrap(),
+        );
+        let mixed = PathBuf::from(format!("{}/{}", dir.display(), file.to_string_lossy()));
+        let p = to_profiles(&[host("k", None, Some(mixed))], &[]);
+        assert_eq!(
+            p[0].auth,
+            Auth::Key {
+                path: key.path().to_path_buf()
+            }
+        );
     }
 }
