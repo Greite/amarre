@@ -242,3 +242,5 @@ Use a mounted profile exporting a disposable 64 MiB VHD through local sshd, prov
 - [ ] Known limit, not fixed: toasts still slide in under "Reduce motion"; gpui-component codes that entrance without checking `reduce_motion`, and the repository does not fork it.
 - [ ] Known limit, not fixed: on AZERTY the tray shortcuts show as `⌘&`; macOS shows the key of the current layout, and the shortcut stays the "1" key.
 - [ ] About: the third-party licence list scrolls vertically and horizontally, one line per row with no irregular wrapping, in light and dark themes; on Windows the WinFsp notice stays above it.
+- [ ] Windows: the tray shows as "Amarre" in Settings > Personalization > Taskbar.
+- [ ] Windows: amarre.exe shows the app icon in Explorer.
