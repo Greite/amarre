@@ -9,7 +9,7 @@ use engine::worker::protocol::{PromptAnswer, PromptKind};
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::dialog::{AlertDialog, DialogClose, DialogEntrance, DialogFooter};
+use gpui_kit::component::dialog::{AlertDialog, DialogEntrance, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, WindowExt, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -128,6 +128,26 @@ fn body() -> Div {
     v_flex().gap_2().debug_selector(|| "prompt-dialog".into())
 }
 
+/// "Cancel" then `action`, both at their natural width (a `DialogClose` stretches). Cancel runs
+/// `cancel` and, like `on_cancel`, closes the dialog when it returns true.
+fn footer(
+    cancel: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
+    action: Button,
+) -> DialogFooter {
+    DialogFooter::new()
+        .child(
+            Button::new("cancel")
+                .label(t!("form.cancel"))
+                .debug_selector(|| "footer-cancel".into())
+                .on_click(move |e, window, cx| {
+                    if cancel(e, window, cx) {
+                        window.close_dialog(cx);
+                    }
+                }),
+        )
+        .child(action.debug_selector(|| "footer-action".into()))
+}
+
 /// Cancel is the default: Enter (Confirm), Escape and "Cancel" all run `cancel`; `on_danger`
 /// runs only on a click, or Tab then Space, on its own button.
 fn cautious(
@@ -137,21 +157,20 @@ fn cautious(
     on_danger: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
 ) -> AlertDialog {
     let cancel = Rc::new(cancel);
-    let on_ok = cancel.clone();
+    let (on_ok, on_cancel) = (cancel.clone(), cancel.clone());
     alert
         .entrance(DialogEntrance::None)
         .on_ok(move |e, window, cx| on_ok(e, window, cx))
-        .on_cancel(move |e, window, cx| cancel(e, window, cx))
-        .footer(
-            DialogFooter::new()
-                // Dispatches Cancel, hence `on_cancel`.
-                .child(DialogClose::new().trigger(|b| b.label(t!("form.cancel"))))
-                .child(Button::new("danger").danger().label(danger).on_click(
-                    move |e, window, cx| {
-                        on_danger(e, window, cx);
-                    },
-                )),
-        )
+        .on_cancel(move |e, window, cx| on_cancel(e, window, cx))
+        .footer(footer(
+            move |e, window, cx| cancel(e, window, cx),
+            Button::new("danger")
+                .danger()
+                .label(danger)
+                .on_click(move |e, window, cx| {
+                    on_danger(e, window, cx);
+                }),
+        ))
 }
 
 fn open_prompt(state: &Entity<AppState>, p: PendingPrompt, window: &mut Window, cx: &mut App) {
@@ -161,20 +180,34 @@ fn open_prompt(state: &Entity<AppState>, p: PendingPrompt, window: &mut Window, 
             host,
             fingerprint,
             previous: None,
-        } => window.open_alert_dialog(cx, move |a, _, cx| {
-            a.entrance(DialogEntrance::None)
-                .title(SharedString::from(t!(
-                    "prompt.host_unknown_title",
-                    host = host
-                )))
-                .description(SharedString::from(t!("prompt.host_unknown_body")))
-                .child(body().child(mono(fingerprint.clone().into(), "fingerprint", cx)))
-                .ok_text(t!("prompt.trust"))
-                .cancel_text(t!("form.cancel"))
-                .show_cancel(true)
-                .on_ok(reply(&state, &p, accept))
-                .on_cancel(reply(&state, &p, reject))
-        }),
+        } => {
+            // Focus starts on "Trust", the button Enter (Confirm) activates.
+            let trust = cx.focus_handle();
+            let focus = trust.clone();
+            window.open_alert_dialog(cx, move |a, _, cx| {
+                let on_trust = reply(&state, &p, accept);
+                a.entrance(DialogEntrance::None)
+                    .title(SharedString::from(t!(
+                        "prompt.host_unknown_title",
+                        host = host
+                    )))
+                    .description(SharedString::from(t!("prompt.host_unknown_body")))
+                    .child(body().child(mono(fingerprint.clone().into(), "fingerprint", cx)))
+                    .on_ok(reply(&state, &p, accept))
+                    .on_cancel(reply(&state, &p, reject))
+                    .footer(footer(
+                        reply(&state, &p, reject),
+                        Button::new("trust")
+                            .primary()
+                            .label(t!("prompt.trust"))
+                            .track_focus(&trust)
+                            .on_click(move |e, window, cx| {
+                                on_trust(e, window, cx);
+                            }),
+                    ))
+            });
+            focus.focus(window, cx);
+        }
         PromptKind::HostKey {
             host,
             fingerprint,
@@ -563,6 +596,34 @@ mod tests {
         assert!(f.dialog(cx));
         f.send(cx, WorkerMsg::Exited);
         assert!(!f.dialog(cx));
+    }
+
+    /// Focus starts on "Trust", the button Enter activates: Enter and Space both trust.
+    #[gpui_kit::test]
+    fn unknown_host_enter_trusts_and_focus_is_on_trust(cx: &mut TestAppContext) {
+        let f = Fixture::new(cx);
+        f.prompt(cx, host_key(None));
+        f.keys(cx, "enter");
+        assert_eq!(f.last_reply(cx), Some((PromptAnswer::Accept, false)));
+        let f = Fixture::new(cx);
+        f.prompt(cx, host_key(None));
+        f.press(cx, "space");
+        assert!(!f.queued(cx));
+        assert_eq!(f.last_reply(cx), Some((PromptAnswer::Accept, false)));
+    }
+
+    /// Neither footer button stretches over the dialog's width.
+    #[gpui_kit::test]
+    fn cautious_buttons_keep_natural_width(cx: &mut TestAppContext) {
+        let f = Fixture::new(cx);
+        f.force(cx);
+        let mut vcx = f.vcx(cx);
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let dialog = vcx.debug_bounds("dialog-0").expect("dialog");
+        for selector in ["footer-cancel", "footer-action"] {
+            let button = vcx.debug_bounds(selector).expect(selector);
+            assert!(button.size.width < dialog.size.width / 2., "{selector}");
+        }
     }
 
     /// Enter and Escape reject, even with "Replace key" focused; only its own activation

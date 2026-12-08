@@ -160,12 +160,15 @@ impl Render for Sidebar {
                 h_flex()
                     .p_2()
                     .gap_1()
-                    .justify_between()
-                    .when(!empty, |this| this.child(new("sidebar-new").ghost()))
+                    .when(empty, |this| this.justify_end())
+                    .when(!empty, |this| {
+                        this.justify_between().child(new("sidebar-new").ghost())
+                    })
                     .child(
                         Button::new("sidebar-settings")
                             .ghost()
                             .icon(IconName::Settings)
+                            .debug_selector(|| "sidebar-settings".into())
                             .tooltip(t!("sidebar.settings"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Settings))),
                     ),
@@ -408,6 +411,32 @@ mod tests {
                 (list.selected_index(), list.delegate().selected_ix(cx))
             })
         }
+    }
+
+    /// With no profile, the gear still sits on the footer's right edge.
+    #[gpui_kit::test]
+    fn empty_sidebar_gear_is_right_aligned(cx: &mut TestAppContext) {
+        vault::use_mock();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let state =
+            cx.new(|cx| AppState::new(Config::default(), path, "/nonexistent/amarre".into(), cx));
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Sidebar::new(state, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let gear = vcx.debug_bounds("sidebar-settings").expect("gear");
+        let width = vcx.update(|window, _| window.viewport_size().width);
+        assert!(
+            gear.right() > width - gpui_kit::px(20.),
+            "{gear:?} in {width:?}"
+        );
     }
 
     fn profile(name: &str, host: &str, user: &str) -> Profile {

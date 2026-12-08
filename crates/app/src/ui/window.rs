@@ -162,6 +162,7 @@ struct MainWindow {
     focus: FocusHandle,
     _appearance: Subscription,
     _focus_lost: Subscription,
+    _activation: Subscription,
     detail: Entity<Detail>,
     _new: Subscription,
     _prompts: Subscription,
@@ -173,6 +174,12 @@ impl MainWindow {
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             if this.state.read(cx).config.settings.theme == ThemeChoice::System {
                 Theme::sync_system_appearance(Some(window), cx);
+            }
+        });
+        // gpui-base reads the system "reduce motion" only when asked.
+        let activation = cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                gpui_base::apply_system_reduce_motion(cx);
             }
         });
         // Shown once, by the first window; the Root that holds notifications exists only after
@@ -208,6 +215,7 @@ impl MainWindow {
             focus,
             _appearance: appearance,
             _focus_lost: focus_lost,
+            _activation: activation,
             detail,
             _new: new,
             _prompts: prompts,

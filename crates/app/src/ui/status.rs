@@ -18,11 +18,11 @@ pub enum Shape {
 }
 
 impl Shape {
-    /// Tray glyph: ● ◌ ▲ ○.
+    /// Tray glyph: ● ◐ ▲ ○.
     pub fn glyph(self) -> char {
         match self {
             Shape::Filled => '●',
-            Shape::Spinner => '◌',
+            Shape::Spinner => '◐',
             Shape::Triangle => '▲',
             Shape::Ring => '○',
         }
@@ -167,5 +167,6 @@ mod tests {
         ] {
             assert_eq!(shape(&transient), Shape::Spinner);
         }
+        assert_eq!(Shape::Spinner.glyph(), '◐');
     }
 }

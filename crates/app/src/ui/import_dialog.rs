@@ -63,13 +63,11 @@ impl ImportList {
         window.close_dialog(cx);
         // Only on Windows: hosts left without a free drive letter.
         if skipped > 0 {
-            let note = Notification::warning(t!("import.skipped_body"))
-                .title(if skipped == 1 {
-                    t!("import.skipped_title_one")
-                } else {
-                    t!("import.skipped_title", count = skipped)
-                })
-                .autohide(false);
+            let note = Notification::warning(t!("import.skipped_body")).title(if skipped == 1 {
+                t!("import.skipped_title_one")
+            } else {
+                t!("import.skipped_title", count = skipped)
+            });
             window.push_notification(note, cx);
         }
         if let Err(e) = saved {

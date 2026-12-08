@@ -300,7 +300,7 @@ Utilitaire natif et sobre, construit sur les conventions de la plateforme. Une s
 | Échec | ▲, couleur erreur | « Échec · <cause courte> » |
 | Démonté | ○ contour, couleur atténuée | « Démonté » |
 
-L'anneau qui tourne est la **seule animation** de l'app ; il est statique quand l'OS demande de réduire les animations. Rien d'autre n'est animé : ni la navigation dans la liste, ni les actions clavier.
+L'anneau qui tourne est la **seule animation** de l'app ; il est statique quand l'OS demande de réduire les animations. Rien d'autre n'est animé : ni la navigation dans la liste, ni les actions clavier. Limite connue : l'entrée des toasts reste animée sous « réduire les animations » ; elle est codée dans `gpui-component`, sans test de `reduce_motion`, et le dépôt ne le forke pas.
 
 ### Barre des menus (surface principale au quotidien)
 

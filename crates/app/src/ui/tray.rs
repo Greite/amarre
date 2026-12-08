@@ -268,9 +268,9 @@ mod tests {
             .map(|e| e.label)
             .collect();
         let expected = if cfg!(windows) {
-            ["&1 ● R&&D", "&2 ◌ b", "&3 ▲ c", "&4 ○ d"]
+            ["&1 ● R&&D", "&2 ◐ b", "&3 ▲ c", "&4 ○ d"]
         } else {
-            ["● R&&D", "◌ b", "▲ c", "○ d"]
+            ["● R&&D", "◐ b", "▲ c", "○ d"]
         };
         assert_eq!(labels, expected);
         assert_eq!(

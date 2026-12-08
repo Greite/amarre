@@ -78,6 +78,12 @@ impl SettingsView {
                     return;
                 };
                 let language = *language;
+                if language == this.state.read(cx).config.settings.language {
+                    return;
+                }
+                // Before the save: a failure toast pushed by `update` is in the new language.
+                // Only the main window, which holds this dialog, shows toasts.
+                window.clear_notifications(cx);
                 this.update(window, cx, |s| s.language = language);
             },
         );
@@ -190,10 +196,12 @@ impl Render for SettingsView {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::component::WindowExt;
+    use gpui_kit::component::select::SelectEvent;
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use gpui_kit::{AppContext, TestAppContext};
 
-    use super::open;
+    use super::{SettingsView, open};
     use crate::config::{self, Config, Language, Loaded, Settings};
     use crate::i18n::locale_lock;
     use crate::ui::state::AppState;
@@ -264,5 +272,48 @@ mod tests {
             panic!("config not saved");
         };
         assert_eq!(saved.settings.language, Language::Fr);
+    }
+
+    /// No toast keeps the previous language.
+    #[gpui_kit::test]
+    fn language_switch_clears_toasts(cx: &mut TestAppContext) {
+        let _fr = locale_lock(Language::Fr);
+        vault::use_mock();
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            settings: Settings {
+                language: Language::Fr,
+                ..Settings::default()
+            },
+            ..Config::default()
+        };
+        cx.update(gpui_kit::init);
+        let path = dir.path().join("config.toml");
+        let state = cx.new(|cx| AppState::new(config, path, "/nonexistent/amarre".into(), cx));
+        cx.update(|cx| open_main_window(&state, cx));
+        let window = cx.update(|cx| cx.windows()[0]);
+        cx.run_until_parked();
+        let view = cx
+            .update_window(window, |_, window, cx| {
+                window.push_notification("toast", cx);
+                cx.new(|cx| SettingsView::new(state.clone(), window, cx))
+            })
+            .unwrap();
+        let toasts = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| window.notifications(cx).len())
+                .unwrap()
+        };
+        assert_eq!(toasts(cx), 1);
+        cx.update(|cx| {
+            let select = view.read(cx).language.clone();
+            select.update(cx, |_, cx| {
+                cx.emit(SelectEvent::Confirm(Some(Language::En)))
+            });
+        });
+        // The toast leaves through its exit animation.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(toasts(cx), 0);
     }
 }

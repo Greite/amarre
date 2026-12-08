@@ -292,6 +292,7 @@ dependencies = [
  "dirs 7.0.0",
  "engine",
  "futures",
+ "gpui-base",
  "gpui-kit",
  "gpui-pre",
  "keyring-core",

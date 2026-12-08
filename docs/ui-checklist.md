@@ -233,3 +233,11 @@ Use a mounted profile exporting a disposable 64 MiB VHD through local sshd, prov
 
 - [ ] Discard dialog: edit a profile's name, click another profile in the sidebar; "Unsaved changes" opens. Enter keeps the edited draft and the selection; Tab then Space on "Discard changes" shows the other profile.
 - [ ] With an edited draft, ↑/↓ in the sidebar ask the same way, and Cancel puts the highlight back on the edited profile.
+- [ ] With an edited draft, typing a sidebar filter that hides the shown profile opens no discard dialog and keeps the draft.
+- [ ] Unknown host dialog: the focus ring is on "Trust" when it opens; "Cancel" and "Trust" keep their natural width, as do "Cancel" and the red button of the changed-key, force-unmount and discard dialogs.
+- [ ] Turn on the system's "Reduce motion" while Amarre runs, then reactivate its window: the connecting ring is static.
+- [ ] The "hosts not imported" toast (Windows, import without a free drive letter) disappears on its own.
+- [ ] Switching the language in Settings removes every toast shown.
+- [ ] Tray: a connecting profile shows ◐. With no profile, the settings gear sits at the right of the sidebar footer.
+- [ ] Known limit, not fixed: toasts still slide in under "Reduce motion"; gpui-component codes that entrance without checking `reduce_motion`, and the repository does not fork it.
+- [ ] Known limit, not fixed: on AZERTY the tray shortcuts show as `⌘&`; macOS shows the key of the current layout, and the shortcut stays the "1" key.
