@@ -118,7 +118,7 @@ Launch from the development bundle, with a working profile set to mount at launc
 - [x] The sidebar's Settings button opens "Settings": "Launch at login" switch, "Language" (Automatic, Français, English), "Theme" (System, Light, Dark), "Open Logs Folder", "Import from ~/.ssh/config" and "About Amarre".
 - [ ] Turning "Launch at login" on creates `~/Library/LaunchAgents/io.github.greite.amarre.plist` (runs the executable with `--background`); turning it off removes it.
 - [x] With `~/Library/LaunchAgents` made read-only (`chmod a-w`, restored afterwards), turning "Launch at login" on shows the error "Launch at login could not be changed" and the switch stays off.
-- [ ] With "Launch at login" on and a profile with "Mount at launch", log out and back in: Amarre starts with no window and no Dock icon, its tray icon appears and the profile is mounted. On Wi-Fi the network may not be up yet: auto-mount has no retry in v1, so the profile may show as failed (▲); use a wired network, or click "Retry", and record it.
+- [ ] With "Launch at login" on and a profile with "Mount at launch", log out and back in: Amarre starts with no window and no Dock icon, its tray icon appears and the profile is mounted. On Wi-Fi the network may not be up yet: an unreachable server is retried after 5, 10, 20 then 40 s, so the profile may show as failed (▲) for a moment before it mounts; record how long it took.
 - [x] Picking "English" then "Français" switches the window, the open dialog, the tray menu and the "Amarre" menu at once; "Automatic" follows the system language. The choice survives a restart.
 - [x] Picking "Dark", "Light" then "System" changes the theme at once; "System" follows the OS again when it switches. The choice survives a restart.
 - [ ] "Open Logs Folder" opens `~/Library/Application Support/amarre/logs` in the Finder (created if missing), holding the `app.*.log` and worker logs.
@@ -218,7 +218,7 @@ Run the extracted executable from its stable path; set a working profile to moun
 
 - [x] Settings opens from the sidebar's Settings button; its controls, the language and theme switches and "Import from ~/.ssh/config" behave as on macOS.
 - [x] Turning "Launch at login" on creates the value `io.github.greite.amarre` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (the executable with `--background`); turning it off removes it.
-- [ ] With "Launch at login" on and a profile with "Mount at launch", sign out and back in: Amarre starts with no window, its tray icon appears and the profile is mounted. On Wi-Fi the network may not be up yet: auto-mount has no retry in v1, so the profile may show as failed (▲); use a wired network, or click "Retry", and record it.
+- [ ] With "Launch at login" on and a profile with "Mount at launch", sign out and back in: Amarre starts with no window, its tray icon appears and the profile is mounted. On Wi-Fi the network may not be up yet: an unreachable server is retried after 5, 10, 20 then 40 s, so the profile may show as failed (▲) for a moment before it mounts; record how long it took.
 - [x] "Open Logs Folder" opens `%APPDATA%\amarre\logs` in the Explorer.
 - [x] "About Amarre" (in Settings) shows the version, the license, the repository link, "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos" with the link https://github.com/winfsp/winfsp, and the BSD-3-Clause notices (`sha1_smol` included, no `nfs3_server`).
 

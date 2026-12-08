@@ -177,12 +177,12 @@ pub fn run(background: bool) -> ! {
             let state = state.clone();
             cx.spawn(async move |cx| {
                 cleanup.await;
-                cx.update(|cx| auto_mount(&state, cx));
+                cx.update(|cx| state.update(cx, |s, cx| s.auto_mount(cx)));
             })
             .detach();
         }
         #[cfg(not(target_os = "macos"))]
-        auto_mount(&state, cx);
+        state.update(cx, |s, cx| s.auto_mount(cx));
 
         // 6. Window.
         if background {
@@ -193,23 +193,6 @@ pub fn run(background: bool) -> ! {
         }
     });
     std::process::exit(0)
-}
-
-/// Called once the orphan cleanup is done: opens the mount gate, then mounts `auto_mount` profiles.
-fn auto_mount(state: &Entity<AppState>, cx: &mut App) {
-    state.update(cx, |s, cx| {
-        s.set_ready();
-        let ids: Vec<_> = s
-            .config
-            .profiles
-            .iter()
-            .filter(|p| p.auto_mount)
-            .map(|p| p.id)
-            .collect();
-        for id in ids {
-            s.mount(id, cx);
-        }
-    });
 }
 
 /// `<dir>/app.<date>.log`, daily rotation, `LOG_FILES` files, like the worker.

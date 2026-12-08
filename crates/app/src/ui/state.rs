@@ -1,13 +1,14 @@
 //! `AppState`: the GPUI entity above the supervisor, shared by every view.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use engine::error::ErrorKind;
-use engine::profile::{Profile, Secret};
+use engine::profile::{MountTarget, Profile, Secret};
 use engine::worker::protocol::{Event, PromptAnswer, PromptKind};
 use futures::StreamExt;
-use gpui_kit::{AppContext, Context, EventEmitter};
+use gpui_kit::{AppContext, Context, EventEmitter, Task};
 use rust_i18n::t;
 use uuid::Uuid;
 
@@ -16,6 +17,14 @@ use crate::i18n::{self, error_message};
 use crate::supervisor::{Effect, Key, QUIT_GRACE, Run, Status, Supervisor, WorkerMsg};
 use crate::ui::window::apply_theme;
 use crate::vault::{self, Identity, Slot};
+
+/// Delays before the retries of a launch auto-mount that failed `Unreachable`.
+const AUTO_MOUNT_RETRIES: [Duration; 4] = [
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+    Duration::from_secs(40),
+];
 
 /// Built from `Effect::Prompt`. `can_remember`: a saved profile with this id exists and its
 /// `Identity` equals the run's; otherwise the "Remember" box is hidden.
@@ -74,6 +83,11 @@ pub struct AppState {
     ready: bool,
     /// Set by `quit`: no new run starts, a second `quit` does nothing.
     quitting: bool,
+    /// Mount points (`canonical`) whose orphan cleanup runs: their mounts wait in `after_cleanup`.
+    cleaning: HashSet<PathBuf>,
+    after_cleanup: Vec<Uuid>,
+    /// Launch auto-mounts that retry after `Unreachable`: retries done, pending timer.
+    retry: HashMap<Uuid, (usize, Task<()>)>,
 }
 
 impl EventEmitter<AppEvent> for AppState {}
@@ -102,6 +116,9 @@ impl AppState {
             confirm_force: None,
             ready: false,
             quitting: false,
+            cleaning: HashSet::new(),
+            after_cleanup: Vec::new(),
+            retry: HashMap::new(),
         }
     }
 
@@ -110,8 +127,13 @@ impl AppState {
         if let WorkerMsg::Event(Event::Log { .. }) = msg {
             return;
         }
+        let before = self.status(key.id);
         for effect in self.supervisor.apply(key, msg) {
             self.run(effect, cx);
+        }
+        let after = self.status(key.id);
+        if after != before {
+            self.follow_retry(key.id, &after, cx);
         }
         if self.is_down(key.id) {
             if self.confirm_force == Some(key.id) {
@@ -167,10 +189,33 @@ impl AppState {
         self.ready = true;
     }
 
-    /// Ignored before `set_ready` (a mount must not race the orphan cleanup of its mount point)
-    /// and while quitting.
-    /// Always the saved profile: secret = `vault::load(id, Slot::for_auth(..))`.
+    /// Called once the startup orphan cleanup is done: opens the mount gate, then mounts the
+    /// `auto_mount` profiles, each retried after `Unreachable` (`AUTO_MOUNT_RETRIES`).
+    pub fn auto_mount(&mut self, cx: &mut Context<Self>) {
+        self.set_ready();
+        let ids: Vec<_> = self
+            .config
+            .profiles
+            .iter()
+            .filter(|p| p.auto_mount)
+            .map(|p| p.id)
+            .collect();
+        for id in ids {
+            self.mount(id, cx);
+            self.retry.insert(id, (0, Task::ready(())));
+        }
+    }
+
+    /// User mount: cancels the auto-mount retry.
     pub fn mount(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.retry.remove(&id);
+        self.start_mount(id, cx);
+    }
+
+    /// Ignored before `set_ready` (a mount must not race the orphan cleanup of its mount point)
+    /// and while quitting; deferred while an orphan cleanup runs on its mount point.
+    /// Always the saved profile: secret = `vault::load(id, Slot::for_auth(..))`.
+    fn start_mount(&mut self, id: Uuid, cx: &mut Context<Self>) {
         if !self.ready || self.quitting {
             return;
         }
@@ -183,8 +228,52 @@ impl AppState {
         }) {
             return;
         }
+        if let MountTarget::Path(path) = &profile.mount_point
+            && !self.cleaning.is_empty()
+            && self.cleaning.contains(&canonical(path))
+        {
+            if !self.after_cleanup.contains(&id) {
+                self.after_cleanup.push(id);
+            }
+            return;
+        }
         let secret = Slot::for_auth(&profile.auth).and_then(|slot| vault::load(id, slot));
         self.start(Run::Mount, &profile, secret, cx);
+    }
+
+    /// `Unreachable` schedules the next retry of an armed profile; `Mounted` or another
+    /// failure disarms it.
+    fn follow_retry(&mut self, id: Uuid, status: &Status, cx: &mut Context<Self>) {
+        match status {
+            Status::Failed {
+                error: ErrorKind::Unreachable,
+            } => {
+                let Some((done, task)) = self.retry.get_mut(&id) else {
+                    return;
+                };
+                let Some(&delay) = AUTO_MOUNT_RETRIES.get(*done) else {
+                    self.retry.remove(&id);
+                    return;
+                };
+                *done += 1;
+                *task = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = this.update(cx, |s, cx| s.start_mount(id, cx));
+                });
+            }
+            Status::Mounted { .. } | Status::Failed { .. } => {
+                self.retry.remove(&id);
+            }
+            _ => {}
+        }
+    }
+
+    /// End of an orphan cleanup: the mounts that waited for it start.
+    fn cleaned(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.cleaning.remove(path);
+        for id in std::mem::take(&mut self.after_cleanup) {
+            self.start_mount(id, cx);
+        }
     }
 
     /// Mounts if Unmounted or Failed, unmounts otherwise.
@@ -192,19 +281,24 @@ impl AppState {
         if self.is_down(id) {
             self.mount(id, cx);
         } else {
-            self.supervisor.unmount(id, false);
-            cx.notify();
+            self.unmount(id, cx);
         }
+    }
+
+    /// Cancels the auto-mount retry, then unmounts a live mount.
+    pub fn unmount(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.retry.remove(&id);
+        if !self.is_down(id) {
+            self.supervisor.unmount(id, false);
+        }
+        cx.notify();
     }
 
     pub fn unmount_all(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<Uuid> = self.config.profiles.iter().map(|p| p.id).collect();
         for id in ids {
-            if !self.is_down(id) {
-                self.supervisor.unmount(id, false);
-            }
+            self.unmount(id, cx);
         }
-        cx.notify();
     }
 
     /// `profile` may be a draft: the vault is read only if a saved profile with the same id
@@ -255,6 +349,7 @@ impl AppState {
         profile: Profile,
         cx: &mut Context<Self>,
     ) -> Result<(), SaveError> {
+        self.retry.remove(&profile.id);
         let mut config = self.config.clone();
         match config.profiles.iter().position(|p| p.id == profile.id) {
             Some(i) => {
@@ -273,6 +368,7 @@ impl AppState {
 
     /// A mounted profile is unmounted first, then deleted once Unmounted or Failed.
     pub fn delete_profile(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.retry.remove(&id);
         if self.is_down(id) {
             self.remove_profile(id, cx);
         } else {
@@ -318,6 +414,7 @@ impl AppState {
             return;
         }
         self.quitting = true;
+        self.retry.clear();
         let shutdown = self.supervisor.shutdown();
         cx.notify();
         let wait = cx.background_spawn(async move { shutdown.wait(QUIT_GRACE) });
@@ -356,6 +453,8 @@ impl AppState {
                 }
             }
             Effect::PromptsClosed { key } => self.prompts.retain(|p| p.key != key),
+            // Late answers to the unmount that quitting sent: nothing left to confirm.
+            Effect::ConfirmForce { .. } | Effect::UnmountRefused { .. } if self.quitting => {}
             Effect::ConfirmForce { id } => {
                 self.pending_delete.remove(&id);
                 self.confirm_force = Some(id);
@@ -400,10 +499,18 @@ impl AppState {
                 self.notify(id, title, error_message(error), cx);
             }
             Effect::Orphaned { path } => {
-                #[cfg(target_os = "macos")]
-                std::thread::spawn(move || cleanup_orphan(&path));
-                #[cfg(not(target_os = "macos"))]
-                let _ = path;
+                let path = canonical(&path);
+                if self.cleaning.insert(path.clone()) {
+                    let cleanup = cx.background_spawn({
+                        let path = path.clone();
+                        async move { cleanup_orphan(&path) }
+                    });
+                    cx.spawn(async move |this, cx| {
+                        cleanup.await;
+                        let _ = this.update(cx, |s, cx| s.cleaned(&path, cx));
+                    })
+                    .detach();
+                }
             }
         }
     }
@@ -501,19 +608,34 @@ impl AppState {
     }
 }
 
-/// Blocking, on its own thread with a `current_thread` runtime.
-#[cfg(target_os = "macos")]
-pub(crate) fn cleanup_orphan(path: &std::path::Path) {
-    let result = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())
-        .and_then(|rt| {
-            rt.block_on(engine::mount::cleanup_orphan(path))
-                .map_err(|e| e.to_string())
-        });
-    if let Err(e) = result {
-        tracing::warn!("cannot clean up the orphan mount {}: {e}", path.display());
+/// The parent canonicalized only: a stat of the mount point itself hangs on a dead server.
+fn canonical(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => parent
+            .canonicalize()
+            .map_or_else(|_| path.to_path_buf(), |p| p.join(name)),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Blocking, on the background executor, with a `current_thread` runtime. Only macOS leaves
+/// orphan mounts.
+pub(crate) fn cleanup_orphan(path: &Path) {
+    #[cfg(not(target_os = "macos"))]
+    let _ = path;
+    #[cfg(target_os = "macos")]
+    {
+        let result = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())
+            .and_then(|rt| {
+                rt.block_on(engine::mount::cleanup_orphan(path))
+                    .map_err(|e| e.to_string())
+            });
+        if let Err(e) = result {
+            tracing::warn!("cannot clean up the orphan mount {}: {e}", path.display());
+        }
     }
 }
 
@@ -521,6 +643,7 @@ pub(crate) fn cleanup_orphan(path: &std::path::Path) {
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
+    use std::time::Duration;
 
     use engine::error::ErrorKind;
     use engine::profile::{Auth, MountTarget, Profile, Secret};
@@ -651,6 +774,104 @@ mod tests {
     fn fake_start(f: &Fixture, cx: &mut TestAppContext, run: Run, p: &Profile, sent: bool) {
         f.state
             .update(cx, |s, _| s.supervisor().fake_start(run, p, sent));
+    }
+
+    /// A mount worker that fails with `error` then exits; `last_start` reset for the next start.
+    fn fail_mount(f: &Fixture, cx: &mut TestAppContext, p: &Profile, error: ErrorKind) {
+        fake_start(f, cx, Run::Mount, p, false);
+        f.send(cx, key(p, Run::Mount), failed(error));
+        f.send(cx, key(p, Run::Mount), WorkerMsg::Exited);
+        f.state.update(cx, |s, _| s.supervisor().last_start = None);
+        cx.run_until_parked();
+    }
+
+    fn auto_profile() -> Profile {
+        Profile {
+            auto_mount: true,
+            ..profile("a")
+        }
+    }
+
+    #[gpui_kit::test]
+    fn remount_waits_for_orphan_cleanup(cx: &mut TestAppContext) {
+        let a = profile("a");
+        let f = Fixture::new(cx, vec![a.clone()]);
+        let MountTarget::Path(path) = a.mount_point.clone() else {
+            unreachable!()
+        };
+        f.state.update(cx, |s, cx| {
+            s.set_ready();
+            s.run(Effect::Orphaned { path }, cx);
+            s.mount(a.id, cx);
+        });
+        assert_eq!(last_start(&f, cx), None);
+        cx.run_until_parked();
+        assert_eq!(last_start(&f, cx), Some((key(&a, Run::Mount), false)));
+    }
+
+    #[gpui_kit::test]
+    fn auto_mount_retries_unreachable_only(cx: &mut TestAppContext) {
+        let a = auto_profile();
+        let f = Fixture::new(cx, vec![a.clone()]);
+        let started = Some((key(&a, Run::Mount), false));
+        f.state.update(cx, |s, cx| s.auto_mount(cx));
+        assert_eq!(last_start(&f, cx), started);
+        for delay in AUTO_MOUNT_RETRIES {
+            fail_mount(&f, cx, &a, ErrorKind::Unreachable);
+            cx.executor()
+                .advance_clock(delay - Duration::from_millis(1));
+            cx.run_until_parked();
+            assert_eq!(last_start(&f, cx), None);
+            cx.executor().advance_clock(Duration::from_millis(1));
+            cx.run_until_parked();
+            assert_eq!(last_start(&f, cx), started);
+        }
+        // At most `AUTO_MOUNT_RETRIES.len()` retries.
+        fail_mount(&f, cx, &a, ErrorKind::Unreachable);
+        cx.executor().advance_clock(Duration::from_secs(3600));
+        cx.run_until_parked();
+        assert_eq!(last_start(&f, cx), None);
+
+        // Another error ends the retries.
+        let a = auto_profile();
+        let f = Fixture::new(cx, vec![a.clone()]);
+        f.state.update(cx, |s, cx| s.auto_mount(cx));
+        fail_mount(&f, cx, &a, ErrorKind::AuthRejected);
+        cx.executor().advance_clock(Duration::from_secs(3600));
+        cx.run_until_parked();
+        assert_eq!(last_start(&f, cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn user_action_cancels_retry(cx: &mut TestAppContext) {
+        let a = auto_profile();
+        let f = Fixture::new(cx, vec![a.clone()]);
+        f.state.update(cx, |s, cx| s.auto_mount(cx));
+        fail_mount(&f, cx, &a, ErrorKind::Unreachable);
+        f.state.update(cx, |s, cx| s.unmount(a.id, cx));
+        cx.executor().advance_clock(Duration::from_secs(3600));
+        cx.run_until_parked();
+        assert_eq!(last_start(&f, cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn quit_ignores_late_confirm_force(cx: &mut TestAppContext) {
+        let a = profile("a");
+        let f = Fixture::new(cx, vec![a.clone()]);
+        let k = key(&a, Run::Mount);
+        fake_start(&f, cx, Run::Mount, &a, false);
+        f.send(cx, k, mounted());
+        f.state.update(cx, |s, cx| s.quit(cx));
+        f.send(
+            cx,
+            k,
+            WorkerMsg::Event(Event::UnmountFailed {
+                error: ErrorKind::MountPointBusy,
+                detail: String::new(),
+            }),
+        );
+        assert_eq!(f.state.read_with(cx, |s, _| s.confirm_force()), None);
+        assert_eq!(f.shows(), 0);
     }
 
     #[gpui_kit::test]
