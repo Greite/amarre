@@ -195,3 +195,25 @@ OpenSSH_10.0p2, OpenSSL 3.5.9 29 Sep 2026
 - La clé d'hôte est choisie sur la ligne de commande (`sshd -h`), pas dans `sshd_config` : `start_with_alt_host_key` lance le même conteneur avec la clé alternative.
 - `learn_known_hosts_path` de russh commence un fichier `known_hosts` neuf par une ligne vide. La numérotation `KeyChanged { line }` ignore les lignes de commentaire `#` ; `known_hosts::replace` suit la même règle.
 - russh est compilé avec `ring` au lieu d'`aws-lc-rs` (défaut) : pas de cmake ni de nasm à installer sur le runner Windows.
+
+## Banc (jalon 5)
+
+Banc du §1 : `bench/Dockerfile` (fixture sshd + `tc netem delay 20ms` sur `eth0`) et `crates/app/tests/bench.rs`. Mesure de référence du 2026-12-08, avant toute optimisation, sur Apple M3 Pro, macOS 27.2.1, Docker Desktop 29.10.1, commit parent `892f204` (le banc lui-même est dans le commit qui ajoute cette section). Médiane de 3 passes :
+
+```console
+$ cargo test --release -p amarre --test bench -- --ignored --nocapture
+```
+
+RTT 20 ms.
+
+| Mesure | Valeur | Seuil | Résultat |
+|---|---|---|---|
+| git status (à chaud, 10 000 fichiers) | 30 045 ms | < 2 000 ms | KO |
+| scp de `big` | 56,2 Mio/s | - | - |
+| lecture séquentielle de `big` | 84,6 Mio/s (1,50 × scp) | ≥ 0,8 × scp | OK |
+| stat, au repos (référence) | médiane 26,0 ms, p95 50,6 ms, max 50,6 ms | - | - |
+| stat pendant une copie de `big` | médiane 27,1 ms, p95 42,5 ms, max 74,5 ms | médiane < 30 ms (1,5 × RTT) | OK |
+
+- `git status` à chaud est le seul seuil manqué, d'un facteur 15 (environ 3 ms par fichier) ; la cause reste à établir.
+- La lecture dépasse `scp`. La marge sur `stat` pendant une copie est faible (27,1 ms pour 30 ms).
+- Durée totale du banc : environ 17 min, dont la préparation des données (1 Gio d'`urandom`, 10 000 fichiers commités).

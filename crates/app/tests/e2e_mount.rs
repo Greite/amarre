@@ -1,29 +1,28 @@
 #![cfg(any(target_os = "macos", windows))]
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command as Process, Stdio};
-use std::sync::{Mutex, MutexGuard, mpsc};
+use std::process::{Command as Process, Stdio};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use engine::profile::{Auth, MountTarget, Profile};
-use engine::worker::protocol::{
-    Command, Event, LogLevel, MountState, PromptAnswer, PromptKind, decode_event, encode,
-};
+use engine::worker::protocol::{Event, LogLevel};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use uuid::Uuid;
 
+#[cfg(target_os = "macos")]
+use engine::mount::cleanup_orphan;
 #[cfg(windows)]
 use engine::mount::winfsp::{check_drive_free, first_free_drive_letter};
-#[cfg(target_os = "macos")]
-use engine::mount::{cleanup_orphan, read_mount_table};
 
 // The runner has one small volume and one set of drive letters. A test owns these resources
 // until its worker is gone, including when an assertion panics.
 static SERIAL: Mutex<()> = Mutex::new(());
-const EVENT_TIMEOUT: Duration = Duration::from_secs(60);
+mod support;
+use support::Worker;
 
 struct Server {
     user: String,
@@ -205,16 +204,6 @@ impl Server {
     }
 }
 
-struct Worker {
-    child: Child,
-    events: mpsc::Receiver<Event>,
-    path: PathBuf,
-    #[cfg(target_os = "macos")]
-    home: Option<TempDir>,
-    errors: Vec<String>,
-    write_failures: Vec<String>,
-}
-
 impl Worker {
     fn mount(server: &Server, ds_store: bool) -> Self {
         Self::mount_with(server, ds_store, false)
@@ -272,182 +261,15 @@ impl Worker {
             auto_mount: false,
             hide_macos_metadata,
         };
-        let mut process = Process::new(env!("CARGO_BIN_EXE_amarre"));
-        process.args(["--mount", &id.to_string()]);
-        #[cfg(target_os = "macos")]
-        process
-            .env("HOME", home.path())
-            .env("XDG_DATA_HOME", home.path().join("data"));
-        // Windows resolves known folders through the user's real profile, including AppData.
-        // Overriding USERPROFILE with an empty tempdir breaks SHGetKnownFolderPath.
-        let mut child = process
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdout = BufReader::new(child.stdout.take().unwrap());
-        let (tx, events) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in stdout.lines() {
-                let event = decode_event(&line.unwrap()).unwrap();
-                if tx.send(event).is_err() {
-                    break;
-                }
-            }
-        });
-        let mut worker = Self {
-            child,
-            events,
+        Self::start(
+            profile,
+            None,
             path,
             #[cfg(target_os = "macos")]
-            home: Some(home),
-            errors: Vec::new(),
-            write_failures: Vec::new(),
-        };
-        worker.send(Command::Start {
-            profile,
-            secret: None,
-        });
-        assert_eq!(worker.state(), MountState::Connecting);
-        loop {
-            match worker.next() {
-                Event::Prompt {
-                    id,
-                    kind: PromptKind::HostKey { previous: None, .. },
-                } => {
-                    worker.send(Command::PromptReply {
-                        id,
-                        answer: PromptAnswer::Accept,
-                    });
-                }
-                Event::State { state } => {
-                    assert_eq!(
-                        state,
-                        MountState::Mounted {
-                            path: worker.path.to_str().unwrap().into(),
-                            read_only: false
-                        }
-                    );
-                    break;
-                }
-                Event::Log { .. } => {}
-                event => panic!("unexpected worker event: {event:?}"),
-            }
-        }
-        worker
-    }
-
-    fn send(&mut self, command: Command) {
-        writeln!(self.child.stdin.as_mut().unwrap(), "{}", encode(&command)).unwrap();
-    }
-
-    fn next(&mut self) -> Event {
-        let event = self
-            .events
-            .recv_timeout(EVENT_TIMEOUT)
-            .expect("worker event timed out or stdout closed");
-        eprintln!("worker: {event:?}");
-        match &event {
-            Event::Log {
-                level: LogLevel::Error,
-                msg,
-            } => self.errors.push(msg.clone()),
-            Event::WriteFailed { path, .. } => self.write_failures.push(path.clone()),
-            _ => {}
-        }
-        event
-    }
-
-    fn state(&mut self) -> MountState {
-        loop {
-            match self.next() {
-                Event::State { state } => return state,
-                Event::Log { .. } | Event::WriteFailed { .. } => {}
-                event => panic!("unexpected worker event: {event:?}"),
-            }
-        }
-    }
-
-    fn finish(&mut self) {
-        assert_eq!(self.state(), MountState::Unmounted);
-        loop {
-            match self.events.recv_timeout(EVENT_TIMEOUT) {
-                Ok(Event::Log {
-                    level: LogLevel::Error,
-                    msg,
-                }) => self.errors.push(msg),
-                Ok(event @ Event::Log { .. }) => eprintln!("worker: {event:?}"),
-                Ok(Event::WriteFailed { path, .. }) => self.write_failures.push(path),
-                Ok(event) => panic!("unexpected event after unmount: {event:?}"),
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(e) => panic!("worker did not exit: {e}"),
-            }
-        }
-        assert_eq!(self.child.wait().unwrap().code(), Some(0));
-        self.assert_unmounted();
-    }
-
-    fn unmount(&mut self) {
-        self.send(Command::Unmount { force: false });
-        self.finish();
-    }
-
-    #[cfg(target_os = "macos")]
-    fn is_mounted(&self) -> bool {
-        read_mount_table()
-            .unwrap()
-            .iter()
-            .any(|e| e.target == self.path)
-    }
-
-    fn assert_unmounted(&self) {
-        #[cfg(target_os = "macos")]
-        assert!(!self.is_mounted(), "mount remains in table");
-        #[cfg(windows)]
-        {
-            let letter = self.path.to_str().unwrap().chars().next().unwrap();
-            let deadline = Instant::now() + Duration::from_secs(5);
-            loop {
-                if check_drive_free(letter).is_ok() {
-                    break;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "drive {letter} still mounted after 5 seconds"
-                );
-                std::thread::sleep(Duration::from_millis(50));
-            }
-        }
-    }
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        #[cfg(target_os = "macos")]
-        {
-            // Never let TempDir recursively traverse a dead NFS mount during panic cleanup.
-            let mounted =
-                || read_mount_table().map(|table| table.iter().any(|e| e.target == self.path));
-            if !matches!(mounted(), Ok(false)) {
-                let _ = Process::new("/sbin/umount")
-                    .args(["-f"])
-                    .arg(&self.path)
-                    .status();
-                if !matches!(mounted(), Ok(false)) {
-                    eprintln!(
-                        "could not clean up {}, leaving it in place",
-                        self.path.display()
-                    );
-                    if let Some(home) = self.home.take() {
-                        let _ = home.keep();
-                    }
-                }
-            }
-        }
-        #[cfg(target_os = "macos")]
-        drop(self.home.take());
+            Some(home),
+            #[cfg(windows)]
+            None,
+        )
     }
 }
 

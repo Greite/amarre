@@ -360,7 +360,7 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
 | Contrat NFS sur le fil | Avec `nfs3_client` contre l'adaptateur servi en local : `WRITE` `UNSTABLE`, `DATA_SYNC` et `FILE_SYNC` renvoient un `committed` au moins aussi fort que demandé ; `COMMIT` réussit et garde le même verifier ; `fsync` refusé → `WRITE` stable et `COMMIT` en `NFS3ERR_IO` ; adaptateur en lecture seule → `NFS3ERR_ROFS` | CI Linux |
 | E2E montage | Monter ; create/rename/remove ; `git clone` + `git status` ; copie de 1 GiB ; démontage ; kill du worker puis nettoyage au relancement. **Panne pendant l'écriture** (disque distant plein) : sur macOS, `write`/`close`/`fsync` renvoient une erreur ; sur Windows, `FlushFileBuffers` renvoie une erreur, et la notification de l'app apparaît pour un `WriteFile` + `CloseHandle` sans flush. Dans les deux cas, aucun contenu déclaré écrit ne manque sur le serveur | Runners macOS et Windows contre le sshd local. Si les runners ne le permettent pas (jalon 1) : checklist manuelle par release dans `docs/` |
 | UI | Machine d'états du supervisor, validation du formulaire de profil | `gpui::TestAppContext` |
-| Bench | Les 3 objectifs du §1 | `bench/` en local : Docker OpenSSH + `tc netem` 20 ms |
+| Bench | Les 3 objectifs du §1 | `bench/Dockerfile` + `crates/app/tests/bench.rs` en local : Docker OpenSSH + `tc netem` 20 ms |
 
 ## 10. Distribution
 
