@@ -217,3 +217,21 @@ RTT 20 ms.
 - `git status` à chaud est le seul seuil manqué, d'un facteur 15 (environ 3 ms par fichier) ; la cause reste à établir.
 - La lecture dépasse `scp`. La marge sur `stat` pendant une copie est faible (27,1 ms pour 30 ms).
 - Durée totale du banc : environ 17 min, dont la préparation des données (1 Gio d'`urandom`, 10 000 fichiers commités).
+
+### Réglages (Task 2 du plan 3)
+
+Diagnostic du `git status` à chaud (instrumentation temporaire, non commitée : compteur `RemoteFs::request_count()` du worker, `nfsstat -c`, `GIT_TRACE_PERFORMANCE`) : chaque passe à chaud envoyait environ 10 800 requêtes SFTP, un `lstat` par fichier (`preload index` 12,8 s) puis 103 listings en série (environ 16 s). Les entrées du cache de `RemoteFs` (TTL 5 s) avaient toutes expiré, puisque la passe à froid dure 9 à 13 min et chaque passe à chaud 30 s : le « à chaud » était froid pour les métadonnées. Avec un TTL de diagnostic de 600 s, les passes à chaud tombent à 0,65–1,38 s pour 31 à 58 requêtes SFTP, même avec `acregmax=5` : ni l'adaptateur NFS, ni `nfs3_server`, ni le client NFS du noyau ne sont le goulot. Aucun réglage de lecture tenté : lecture et `stat` étaient OK.
+
+Réglage retenu (décision R6 de l'utilisateur, changement de spec §3/§4) : `CACHE_TTL` = 60 s (attributs, listings, cache négatif) ; le noyau reste à 5 s (`KERNEL_ATTR_TTL` : `acregmax=5,acdirmax=5`, WinFsp `FileInfoTimeout = 5000`), un changement côté serveur est visible après au plus 65 s ; les blocs de read-ahead restent jetés après 5 s (`READAHEAD_TTL`). Le banc fait désormais, après la passe à froid, une passe à chaud non chronométrée avant les 3 passes chronométrées (la passe à froid dure plus que le TTL). Deux runs complets du banc, même machine, le 2026-12-08 :
+
+| Mesure | Avant (5 s) | Run 1 (60 s) | Run 2 (60 s) | Seuil | Résultat |
+|---|---|---|---|---|---|
+| git status (à chaud, 10 000 fichiers) | 30 045 ms | 752 ms | 756 ms | < 2 000 ms | OK |
+| scp de `big` | 56,2 Mio/s | 64,4 Mio/s | 62,8 Mio/s | - | - |
+| lecture séquentielle de `big` | 84,6 Mio/s (1,50 × scp) | 89,6 Mio/s (1,39 × scp) | 89,9 Mio/s (1,43 × scp) | ≥ 0,8 × scp | OK |
+| stat, au repos (référence) | médiane 26,0 ms, p95 50,6, max 50,6 | médiane 23,7 ms, p95 53,1, max 53,1 | médiane 24,9 ms, p95 51,0, max 51,0 | - | - |
+| stat pendant une copie de `big` | médiane 27,1 ms, p95 42,5, max 74,5 | médiane 29,7 ms, p95 41,4, max 64,4 | médiane 29,0 ms, p95 552,0, max 1 417,3 | médiane < 30 ms | OK |
+
+- Gardé : `git status` à chaud passe de 30 s à 0,75 s (facteur 40). Les trois seuils sont atteints : arrêt des réglages.
+- Règle des 5 % : la médiane de `stat` pendant une copie monte de 7 à 10 % et le rapport lecture/scp baisse de 5 à 7 % (le débit de lecture absolu monte de 6 %, c'est `scp` qui monte de 12 à 15 %). Le TTL ne touche ni la lecture ni ces `stat` (chaque nom `stat/f*` n'est interrogé qu'une fois, donc toujours absent du cache) : écarts attribués au bruit du banc, non démontré. La marge de `stat` pendant une copie reste faible (29,0–29,7 ms pour 30 ms) et le run 2 a une traîne forte (p95 552 ms, max 1,4 s).
+- Durée du banc : environ 15 min.

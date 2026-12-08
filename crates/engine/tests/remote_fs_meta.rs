@@ -3,7 +3,6 @@ mod support;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use engine::config::CACHE_TTL;
 use engine::error::ErrorKind;
 use engine::fs::inodes::ROOT;
 use engine::fs::{FileKind, RemoteFs, SetAttr};
@@ -80,7 +79,10 @@ async fn server_side_change_visible_after_ttl() {
     fs.readdir(ROOT).await.unwrap();
     assert!(fs.lookup(ROOT, b"n").await.is_err());
     server.exec("touch /home/test/n");
-    tokio::time::sleep(CACHE_TTL + Duration::from_millis(100)).await;
+    // Within the TTL the caches still answer: the change is not visible yet.
+    assert!(fs.lookup(ROOT, b"n").await.is_err());
+    assert!(!names(&fs.readdir(ROOT).await.unwrap()).contains(&&b"n"[..]));
+    fs.expire_metadata();
     assert!(fs.lookup(ROOT, b"n").await.is_ok());
     assert!(names(&fs.readdir(ROOT).await.unwrap()).contains(&&b"n"[..]));
 }

@@ -381,6 +381,9 @@ fn bench() {
 
     let mut worker = server.mount();
     let repo = worker.path.join("repo");
+    // Cold, then one untimed warm run: the cold one takes minutes, longer than the metadata
+    // TTL, so the first warm run would refetch what has expired since.
+    git_status(&repo);
     git_status(&repo);
     let status = median((0..RUNS).map(|_| git_status(&repo)).collect());
     worker.unmount();

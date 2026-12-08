@@ -122,15 +122,15 @@ Table bidirectionnelle `chemin ↔ u64`, stable pendant toute la durée du monta
 
 ### Cache de métadonnées
 
-- **Attributs** et **listings de dossiers** : TTL de 5 s.
+- **Attributs** et **listings de dossiers** : TTL de 60 s. Un `git status` à chaud sur 10 000 fichiers à 20 ms de RTT (§1) demande que chaque entrée survive à toute une passe : à 5 s, chaque entrée avait expiré et repartait en `lstat`, un par fichier (30 s mesurées, `docs/spikes.md`, « Banc (jalon 5) »). 60 s est aussi la valeur par défaut d'`acregmax`/`acdirmax` du client NFS de macOS.
 - `readdir` remplit le cache d'attributs à partir des attributs renvoyés par SFTP ; NFS READDIRPLUS en profite.
-- **Cache négatif** (ENOENT), TTL de 5 s, pour les sondages répétés des IDE et de git.
-- Nos propres mutations invalident immédiatement les entrées touchées (le fichier et son dossier parent). Les changements faits côté serveur sont visibles après le TTL.
+- **Cache négatif** (ENOENT), TTL de 60 s, pour les sondages répétés des IDE et de git.
+- Nos propres mutations invalident immédiatement les entrées touchées (le fichier et son dossier parent). Les changements faits côté serveur sont visibles après au plus `CACHE_TTL` + `KERNEL_ATTR_TTL`, soit 65 s : le noyau (NFS `acregmax`/`acdirmax`, WinFsp `FileInfoTimeout`) garde 5 s de plus un attribut que `RemoteFs` lui a servi en fin de vie. C'est le prix du TTL. Le TTL noyau reste donc court (5 s) ; ses rechargements sont servis par le cache de `RemoteFs`, sans requête SFTP.
 
 ### Lecture
 
 - **Cache LRU de handles SFTP ouverts** (~256 entrées, fermeture après 5 s d'inactivité). NFS n'ayant ni open ni close, il évite de rouvrir le fichier à chaque READ. Chaque entrée retient son canal de données ; un handle en cours d'utilisation n'est ni expiré ni évincé.
-- **Read-ahead** dès qu'une lecture séquentielle est détectée. La fenêtre grandit de 128 KiB à 8 MiB, en requêtes de la taille annoncée par `limits@openssh.com` (32 KiB sinon). Les lectures aléatoires partent directement.
+- **Read-ahead** dès qu'une lecture séquentielle est détectée. La fenêtre grandit de 128 KiB à 8 MiB, en requêtes de la taille annoncée par `limits@openssh.com` (32 KiB sinon). Les lectures aléatoires partent directement. Un bloc lu d'avance est jeté 5 s après sa lecture (`READAHEAD_TTL`), quel que soit le TTL des métadonnées.
 - Pas de cache disque : on s'appuie sur le cache de pages du noyau (client NFS macOS). Sous Windows, le Cache Manager est inactif avec `FileInfoTimeout = 5000` (mesuré, voir §4) : chaque lecture arrive à l'adaptateur et passe par le read-ahead.
 
 ### Écriture
@@ -185,7 +185,7 @@ Règle : **l'adaptateur ne déclare jamais une écriture réussie avant que le s
   - `timeo=400,retrans=2` (40 s par tentative) : le timeout noyau doit rester au-dessus de la fenêtre d'attente de reconnexion de `RemoteFs` (30 s), sinon le noyau renvoie une erreur avant la fin de la reconnexion.
   - `locallocks` : verrous locaux, suffisants pour un client unique (SQLite, IDE). Utilisé seul : le spike du jalon 1 a montré que toute autre option de verrou ajoutée fait échouer `flock`/`lockf` en `ENOTSUP`.
   - `soft` : une opération échoue après le timeout au lieu de bloquer le Finder.
-  - TTL noyau alignés sur ceux de `RemoteFs`.
+  - TTL noyau de 5 s (`KERNEL_ATTR_TTL`), plus court que celui de `RemoteFs` (60 s) auquel il s'ajoute : un changement côté serveur est visible après au plus 65 s (§3).
 - Point de montage par défaut : `~/Mounts/<profil>`, modifiable. Il est créé s'il manque (`mount_nfs` exige un dossier existant) ; la table des montages porte le chemin canonicalisé, et les vérifications comparent des chemins canonicalisés.
 - Démontage : `umount <point>`. Si des fichiers sont ouverts, l'UI propose de forcer (`diskutil unmount force`).
 - **Risque principal** : monter sans root. Validé au jalon 1. Plan B : `NetFS.framework` (`NetFSMountURLSync`, via `objc2`), la voie suivie par FUSE-T.
@@ -196,7 +196,7 @@ Règle : **l'adaptateur ne déclare jamais une écriture réussie avant que le s
 - `winfsp-x64.dll` est chargée à l'exécution : dossier d'installation lu dans le registre (`HKLM\SOFTWARE\WOW6432Node\WinFsp`, valeur `InstallDir`), `LoadLibraryW` du chemin complet `bin\winfsp-x64.dll`, puis `GetProcAddress` de chaque fonction. Ni bibliothèque d'import ni `/DELAYLOAD` : le build n'a pas besoin de WinFsp, et le binaire démarre sans lui. DLL ou clé de registre absentes → `WinFspMissing`.
 - Appels synchrones (§2) : chaque callback appelle `RemoteFs` par `Handle::block_on`. Aucune panique ne traverse la frontière FFI : elle devient `STATUS_UNEXPECTED_IO_ERROR`.
 - Montage sur une lettre de lecteur (par défaut la première libre en partant de `Z:`) ou sur un dossier : absent, ou vide et alors supprimé juste avant le montage (WinFsp exige un dossier inexistant). Libellé du volume = nom du profil.
-- `FileInfoTimeout = 5000`, aligné sur le TTL : cache de métadonnées WinFsp actif. Cache Manager : **inactif** à 5000 ms, mesuré au spike du jalon 1 (`docs/spikes.md`, « WinFsp » : une relecture et une réouverture repassent par le callback `read` de l'adaptateur ; la mesure s'arrête là, le read-ahead du moteur (§3) peut ensuite les servir sans requête SFTP). Le pilote WinFsp 2.1 ne l'active qu'avec `FileInfoTimeout = u32::MAX`. La v1 garde 5000 : pas de cache de données du Cache Manager sous Windows. Le Cache Manager (`u32::MAX`) et l'invalidation qu'il exigerait (une modification distante resterait invisible tant qu'un handle est ouvert sur le fichier) sont étudiés au jalon 5.
+- `FileInfoTimeout = 5000` (`KERNEL_ATTR_TTL`, §3) : cache de métadonnées WinFsp actif, court parce qu'il s'ajoute au TTL de `RemoteFs`. Cache Manager : **inactif** à 5000 ms, mesuré au spike du jalon 1 (`docs/spikes.md`, « WinFsp » : une relecture et une réouverture repassent par le callback `read` de l'adaptateur ; la mesure s'arrête là, le read-ahead du moteur (§3) peut ensuite les servir sans requête SFTP). Le pilote WinFsp 2.1 ne l'active qu'avec `FileInfoTimeout = u32::MAX`. La v1 garde 5000 : pas de cache de données du Cache Manager sous Windows. Le Cache Manager (`u32::MAX`) et l'invalidation qu'il exigerait (une modification distante resterait invisible tant qu'un handle est ouvert sur le fichier) sont étudiés au jalon 5.
 - `write` répond après les acquittements (§3) ; `flush` fait `fsync@openssh.com` et renvoie son erreur à `FlushFileBuffers`. `cleanup` ne renvoie rien, donc aucune erreur n'y est différée. Pour la lecture seule (serveur sans `fsync@openssh.com`), drapeau `ReadOnlyVolume` ; WinFsp ne fait que l'annoncer, l'adaptateur refuse donc lui-même toute modification (`STATUS_MEDIA_WRITE_PROTECTED`).
 - `FlushAndPurgeOnCleanup` : si le Cache Manager est actif, les données en cache sont poussées au serveur à la fermeture du dernier handle, au lieu d'attendre le lazy writer. Sans effet à 5000 ms ; gardé pour le jalon 5.
 - **Limite** (attendue seulement avec le Cache Manager actif) : une écriture faite par le lazy writer après le retour de `WriteFile` n'a plus d'appelant. Une application qui n'appelle pas `FlushFileBuffers` ne voit pas l'échec : il apparaît seulement dans le message système « Échec de l'écriture différée » et dans la notification de l'app (§3), comme sur un partage SMB. À 5000 ms, le test réel sur disque plein confirme que `WriteFile` remonte immédiatement l'erreur, avec un préfixe acquitté identique côté serveur. `FlushFileBuffers` peut ensuite réussir si la synchronisation des écritures restantes réussit : l'erreur d'écriture a déjà été remontée.

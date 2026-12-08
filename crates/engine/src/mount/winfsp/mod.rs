@@ -20,7 +20,7 @@ use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
 use winfsp_ffi::sys::*;
 use winfsp_ffi::{Api, LoadError};
 
-use crate::config::{CACHE_TTL, WINFSP_DISPATCHER_THREADS};
+use crate::config::{KERNEL_ATTR_TTL, WINFSP_DISPATCHER_THREADS};
 use crate::error::{Error, ErrorKind, Result};
 use crate::fs::RemoteFs;
 use crate::profile::MountTarget;
@@ -149,7 +149,7 @@ impl WinFspMount {
         params.Version = size_of::<FSP_FSCTL_VOLUME_PARAMS>() as u16;
         params.SectorSize = SECTOR_SIZE;
         params.SectorsPerAllocationUnit = 1;
-        params.FileInfoTimeout = CACHE_TTL.as_millis() as u32;
+        params.FileInfoTimeout = KERNEL_ATTR_TTL.as_millis() as u32;
         params.Flags = CASE_SENSITIVE_SEARCH
             | CASE_PRESERVED_NAMES
             | UNICODE_ON_DISK

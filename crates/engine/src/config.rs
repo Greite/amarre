@@ -9,8 +9,19 @@ pub const KEEPALIVE_MAX: usize = 3;
 /// SSH channel window.
 pub const WINDOW_SIZE: u32 = 16 * 1024 * 1024;
 
-/// TTL of the attribute, listing and negative caches.
-pub const CACHE_TTL: Duration = Duration::from_secs(5);
+/// TTL of the attribute, listing and negative caches. A warm `git status` over 10 000 files
+/// at 20 ms RTT needs every entry to outlive a whole run (spec §1): at 5 s each one expired
+/// and was fetched again, one `lstat` per file (30 s). 60 s is also the macOS NFS client's
+/// default `acregmax`/`acdirmax`. Cost: a server-side change shows after up to
+/// `CACHE_TTL + KERNEL_ATTR_TTL` (65 s); our own mutations still invalidate at once.
+pub const CACHE_TTL: Duration = Duration::from_secs(60);
+/// TTL of the kernel's attribute cache (NFS `acregmax`/`acdirmax`, WinFsp `FileInfoTimeout`).
+/// Keep it small: it stacks on `CACHE_TTL`, since the kernel caches anew an attribute that
+/// `RemoteFs` served near the end of its life. Its refills hit the `RemoteFs` cache, no SFTP.
+pub const KERNEL_ATTR_TTL: Duration = Duration::from_secs(5);
+/// Age at which a prefetched read-ahead chunk is dropped: file data stays fresh within 5 s,
+/// whatever the metadata TTL.
+pub const READAHEAD_TTL: Duration = Duration::from_secs(5);
 /// Open handle cache size.
 pub const HANDLE_CACHE_CAP: usize = 256;
 /// Idle time after which a cached handle is closed.
@@ -53,7 +64,7 @@ pub const UNMOUNT_RETRY: Duration = Duration::from_secs(1);
 
 /// `mount_nfs` options after `vers=3,tcp,port=P,mountport=P`. `locallocks` alone: the only
 /// variant where `flock`/`lockf` do not end in `ENOTSUP` (docs/spikes.md). Never `nordirplus`.
-/// `rsize`/`wsize` match `NFS_IO_MAX`.
+/// `rsize`/`wsize` match `NFS_IO_MAX`. `acregmax`/`acdirmax` are `KERNEL_ATTR_TTL` in seconds.
 pub const MOUNT_NFS_OPTIONS: &str =
     "locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5";
 

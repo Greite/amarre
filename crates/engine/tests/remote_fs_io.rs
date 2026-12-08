@@ -3,7 +3,7 @@ mod support;
 use std::sync::Arc;
 use std::time::Duration;
 
-use engine::config::{CACHE_TTL, HANDLE_IDLE};
+use engine::config::{HANDLE_IDLE, READAHEAD_TTL};
 use engine::error::ErrorKind;
 use engine::fs::RemoteFs;
 use engine::fs::inodes::ROOT;
@@ -184,7 +184,7 @@ async fn prefetched_data_expires_after_ttl() {
     let ino = fs.lookup(ROOT, b"f").await.unwrap().ino;
     prime_prefetch(&fs, ino).await;
     server.exec("printf fresh | dd of=f bs=1 seek=786432 conv=notrunc 2>/dev/null");
-    tokio::time::sleep(CACHE_TTL + Duration::from_millis(500)).await;
+    tokio::time::sleep(READAHEAD_TTL + Duration::from_millis(500)).await;
     let (d, _) = fs.read(ino, 512 * KIB, 512 * KIB as u32).await.unwrap();
     assert_eq!(&d[256 * KIB as usize..][..5], b"fresh");
 }
@@ -261,8 +261,8 @@ async fn exclusive_create_replaces_stale_handles() {
     assert_eq!(fs.read(ino, 0, 16).await.unwrap(), (b"new".to_vec(), true));
 }
 
-/// Prefetched bytes expire `CACHE_TTL` after their own fetch, even while later fetches keep
-/// the buffer fed. Reads of one SFTP step each (`L`): the read at 3L fetches 4L..6L, the
+/// Prefetched bytes expire `READAHEAD_TTL` after their own fetch, even while later fetches
+/// keep the buffer fed. Reads of one SFTP step each (`L`): the read at 3L fetches 4L..6L, the
 /// read at 4L (3 s later) fetches 6L..9L, the read at 5L (3 s later again) must not get the
 /// 6 s old bytes of 5L, which the server overwrote meanwhile.
 #[tokio::test]

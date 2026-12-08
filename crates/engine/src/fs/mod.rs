@@ -166,6 +166,16 @@ impl RemoteFs {
         self.requests.load(Ordering::Relaxed)
     }
 
+    /// Test hook: the attribute, listing and negative caches behave as if `CACHE_TTL` had
+    /// passed, without waiting for it.
+    #[doc(hidden)]
+    pub fn expire_metadata(&self) {
+        let mut st = self.state();
+        st.attrs.clear();
+        st.listings.clear();
+        st.negative.clear();
+    }
+
     pub fn can_fsync(&self) -> bool {
         self.ext.fsync
     }

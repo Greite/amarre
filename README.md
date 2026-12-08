@@ -13,7 +13,7 @@ Amarre combines the client (like `sshfs`) and the connection manager (like `sshf
 
 - SSH connection through the agent, a private key (with passphrase) or a password; host keys checked against `~/.ssh/known_hosts`.
 - Read and write, create, rename, delete, symbolic links.
-- Metadata caches (5 s), sequential read-ahead up to 8 MiB, several SFTP channels in parallel.
+- Metadata caches (60 s: a change made on the server shows within 65 s), sequential read-ahead up to 8 MiB, several SFTP channels in parallel.
 - Automatic reconnection after a network drop or sleep, without unmounting.
 - Read-only mount when the server cannot make writes durable (no `fsync@openssh.com`).
 - Tested in CI against OpenSSH on macOS and Windows: 1 GiB copy, `git clone` of 2,000 files, full remote disk.

@@ -511,6 +511,39 @@ fn git_clone_and_status() {
     server.assert_contents("clone/file-1999", b"hello\n");
 }
 
+/// A server-side change shows through the mount within `CACHE_TTL + KERNEL_ATTR_TTL`, even
+/// when the kernel first asks for the attribute near the end of its `RemoteFs` life (spec §3).
+#[test]
+#[ignore]
+fn remote_change_visible_within_bound() {
+    use engine::config::{CACHE_TTL, KERNEL_ATTR_TTL};
+    let server = Server::new(false);
+    // Written before mounting, so that no root listing cached at mount time can miss it.
+    fs::write(server.path("f"), b"1234").unwrap();
+    let mut worker = Worker::mount(&server, false);
+    let f = worker.path.join("f");
+    // The listing caches `f`'s attributes in RemoteFs without a stat through the kernel.
+    assert!(
+        fs::read_dir(&worker.path)
+            .unwrap()
+            .any(|e| e.unwrap().file_name() == "f")
+    );
+    let listed = Instant::now();
+    fs::write(server.path("f"), b"12345678").unwrap();
+    // The first stat through the kernel gets RemoteFs's attribute 2 s before it expires.
+    std::thread::sleep(CACHE_TTL - Duration::from_secs(2));
+    let deadline = listed + CACHE_TTL + KERNEL_ATTR_TTL + Duration::from_secs(3);
+    while fs::metadata(&f).unwrap().len() != 8 {
+        assert!(
+            Instant::now() < deadline,
+            "server-side change still hidden {:?} after the listing",
+            listed.elapsed()
+        );
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    worker.unmount();
+}
+
 #[test]
 #[ignore]
 fn copy_1gib_matches_hash() {

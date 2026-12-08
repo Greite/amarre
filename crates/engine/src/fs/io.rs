@@ -17,7 +17,7 @@ use super::handles::{OpenHandle, OpenMode};
 use super::inodes::Ino;
 use super::readahead::ReadAhead;
 use super::{Attr, RemoteFs, is_eof, parent_of};
-use crate::config::{CACHE_TTL, HANDLE_SWEEP, READ_INFLIGHT, READAHEAD_BUFFERS};
+use crate::config::{HANDLE_SWEEP, READ_INFLIGHT, READAHEAD_BUFFERS, READAHEAD_TTL};
 use crate::error::{Error, ErrorKind, Result};
 use crate::ssh::SftpChannels;
 
@@ -62,14 +62,14 @@ impl Prefetch {
         pos
     }
 
-    /// Drops the chunks fetched `CACHE_TTL` ago or more, like any other cached data: each
-    /// chunk's own age, so a buffer kept fed by later fetches never serves an old head.
+    /// Drops the chunks fetched `READAHEAD_TTL` ago or more: each chunk's own age, so a
+    /// buffer kept fed by later fetches never serves an old head.
     /// Chunks are appended in fetch order: the stale ones are a prefix, the rest stays
     /// contiguous. A slow reader then refetches what it had not reached yet.
     fn drop_stale(&mut self, now: Instant) {
         let mut dropped = false;
         while let Some((at, c)) = self.chunks.front()
-            && now.duration_since(*at) >= CACHE_TTL
+            && now.duration_since(*at) >= READAHEAD_TTL
         {
             self.start += c.len() as u64;
             self.chunks.pop_front();
@@ -97,9 +97,9 @@ impl Prefetch {
     /// returns the part to fetch beyond what is buffered or in flight: one fetch at a time, in
     /// whole `step`s (SFTP reads) unless it ends the file. At the cap each sequential read adds
     /// only its length to the tail: small reads are batched until the tail is worth a `step`.
-    // ponytail: a reader slower than about READAHEAD_MAX / CACHE_TTL (1.6 MiB/s) sees the
+    // ponytail: a reader slower than about READAHEAD_MAX / READAHEAD_TTL (1.6 MiB/s) sees the
     // head expire before it gets there: `want.start < self.start` then resets the buffer and
-    // its fresh tail goes too. Each byte is fetched 1 + (READAHEAD_MAX / CACHE_TTL) / rate
+    // its fresh tail goes too. Each byte is fetched 1 + (READAHEAD_MAX / READAHEAD_TTL) / rate
     // times: 2 at 1.6 MiB/s, 2.6 at 1 MiB/s, unbounded as the reader slows. Shrink the window
     // when unread chunks expire if such readers matter.
     fn plan(&mut self, offset: u64, want: Range<u64>, step: u64, size: u64) -> Option<Range<u64>> {
