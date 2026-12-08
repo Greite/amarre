@@ -101,12 +101,5 @@ fn content(cx: &App) -> impl IntoElement {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(SharedString::from(t!("about.notices"))),
         )
-        .child(
-            v_flex()
-                .id("about-notices")
-                .gap_3()
-                .max_h(px(280.))
-                .overflow_y_scroll()
-                .children(notices),
-        )
+        .child(v_flex().gap_3().children(notices))
 }
