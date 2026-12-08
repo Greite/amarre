@@ -31,6 +31,19 @@ cd amarre
 cargo build
 ```
 
+### macOS app bundle
+
+System notifications and launch at login need an `.app` bundle. Install [cargo-packager](https://github.com/crabnebula-dev/cargo-packager) once with `cargo install cargo-packager@0.11.8 --locked`, then:
+
+```bash
+cargo build -p amarre
+cargo packager -p amarre -f app --binaries-dir target/debug   # add `-f app,dmg` for the DMG
+codesign --force --deep --sign - dist/Amarre.app             # ad hoc signature, local use only
+open dist/Amarre.app
+```
+
+The packager config lives in `[package.metadata.packager]` of `crates/app/Cargo.toml`, extra Info.plist keys in `crates/app/macos/Info.plist`. It carries no signing identity, so the local bundle is unsigned until the ad hoc `codesign`; the release workflow adds `signing-identity = "Developer ID Application"` before packaging. Output goes to `dist/` (ignored by git).
+
 [`AGENTS.md`](AGENTS.md) maps the code, lists every test command (unit, integration, real mounts, end-to-end) and the gotchas that already cost time.
 
 ## Checks

@@ -17,7 +17,7 @@ Use disposable test profiles, SSH credentials, configuration and mount points; b
 
 ### App shell (Task 9)
 
-Start with no profiles. Use `cargo run -p amarre` for the development binary and the development bundle (`bash scripts/macos-dev-bundle.sh`, then `open target/debug/Amarre.app`) for the Finder relaunch. Back up the test config before making it unreadable.
+Start with no profiles. Use `cargo run -p amarre` for the development binary and the development bundle (built with `cargo packager` as in CONTRIBUTING.md, then `open dist/Amarre.app`) for the Finder relaunch. Back up the test config before making it unreadable.
 
 - [x] `cargo run -p amarre`: the window opens centered at 900 × 600, transparent title bar with traffic lights, two empty panes (sidebar on the left), theme follows the OS.
 - [x] The sidebar is slightly translucent (blurred desktop behind it); the detail pane is opaque; the sidebar text, grey state lines included, stays readable over a dark window behind it in the light theme and over a white one in the dark theme.
@@ -127,7 +127,7 @@ Launch from the development bundle, with a working profile set to mount at launc
 
 ### Notifications (Task 17)
 
-System notifications need the development bundle: `bash scripts/macos-dev-bundle.sh`, then launch with `open target/debug/Amarre.app` (quit any `cargo run` instance first). Full-disk failure: a mounted profile whose remote folder sits on the throwaway 64 MiB disk image of plan 1 (`/Volumes/amarre-small`, served by the local sshd).
+System notifications need the development bundle: built with `cargo packager` as in CONTRIBUTING.md, then launch with `open dist/Amarre.app` (quit any `cargo run` instance first). Full-disk failure: a mounted profile whose remote folder sits on the throwaway 64 MiB disk image of plan 1 (`/Volumes/amarre-small`, served by the local sshd).
 
 - [ ] First notice after launching the bundle: macOS asks to allow notifications from "Amarre"; allow them, then trigger the failure again (the notice posted while macOS was asking is probably not shown).
 - [x] Filling the mounted folder (copy a file larger than 64 MiB into it) shows a red toast in the window, "A write failed on <name>" with the path and cause, and a system notification with the same text.
@@ -244,3 +244,5 @@ Use a mounted profile exporting a disposable 64 MiB VHD through local sshd, prov
 - [ ] About: the third-party licence list scrolls vertically and horizontally, one line per row with no irregular wrapping, in light and dark themes; on Windows the WinFsp notice stays above it.
 - [ ] Windows: the tray shows as "Amarre" in Settings > Personalization > Taskbar.
 - [ ] Windows: amarre.exe shows the app icon in Explorer.
+- [ ] macOS: `dist/Amarre.app` built with `cargo packager` (CONTRIBUTING.md) launches from Finder, and system notifications work as with the old development bundle.
+- [ ] macOS: with the app and the system both in French, the file picker (NSOpenPanel) is in French.
