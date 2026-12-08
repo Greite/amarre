@@ -44,6 +44,20 @@ open dist/Amarre.app
 
 The packager config lives in `[package.metadata.packager]` of `crates/app/Cargo.toml`, extra Info.plist keys in `crates/app/macos/Info.plist`. It carries no signing identity, so the local bundle is unsigned until the ad hoc `codesign`; the release workflow adds `signing-identity = "Developer ID Application"` before packaging. Output goes to `dist/` (ignored by git).
 
+### Windows installer
+
+The NSIS installer embeds the WinFsp 2.2 MSI, which is not committed. Download it into `crates/app/windows/` and check its hash first; the build must stop on a mismatch:
+
+```powershell
+$msi = 'crates/app/windows/winfsp-2.2.26323.msi'
+Invoke-WebRequest https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi -OutFile $msi
+if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne '36CE01F9EEDBBE6842B7FB4BEDC79D7D4F71983E8ACEB6877B46A07B331C7E19') { throw 'WinFsp MSI hash mismatch' }
+cargo build --release -p amarre --target x86_64-pc-windows-msvc
+cargo packager -p amarre -f nsis --release --target x86_64-pc-windows-msvc
+```
+
+The installer installs for the current user only; `crates/app/windows/winfsp.nsh` runs the WinFsp MSI (one UAC prompt) when the `InstallDir` value under `HKLM\SOFTWARE\WOW6432Node\WinFsp` is missing.
+
 [`AGENTS.md`](AGENTS.md) maps the code, lists every test command (unit, integration, real mounts, end-to-end) and the gotchas that already cost time.
 
 ## Checks

@@ -22,7 +22,7 @@ Amarre combines the client (like `sshfs`) and the connection manager (like `sshf
 ## Requirements
 
 - macOS (arm64 or x86_64) or Windows x64.
-- Windows: [WinFsp](https://winfsp.dev/rel/) 2.1 or later.
+- Windows: [WinFsp](https://winfsp.dev/rel/) 2.1 or later. The Windows installer installs WinFsp 2.2 when it is missing, after one administrator prompt.
 - An OpenSSH server with the SFTP subsystem.
 - To build: Rust (the version is pinned by `rust-toolchain.toml`).
 

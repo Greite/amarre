@@ -246,3 +246,7 @@ Use a mounted profile exporting a disposable 64 MiB VHD through local sshd, prov
 - [ ] Windows: amarre.exe shows the app icon in Explorer.
 - [ ] macOS: `dist/Amarre.app` built with `cargo packager` (CONTRIBUTING.md) launches from Finder, and system notifications work as with the old development bundle.
 - [ ] macOS: with the app and the system both in French, the file picker (NSOpenPanel) is in French.
+- [ ] Windows installer, on a VM without WinFsp: a single UAC prompt (for WinFsp), then Amarre is installed and mounts a profile.
+- [ ] Windows installer, on the same VM now with WinFsp: no UAC prompt.
+- [ ] Windows installer: SmartScreen warns about an unrecognized app (the installer is not signed); this is expected.
+- [ ] Windows uninstall: Amarre's files and shortcuts are removed. Known limit, not fixed: the launch-at-login `Run` value stays in the registry.
