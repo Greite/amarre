@@ -26,7 +26,11 @@ pub fn acquire(dir: &Path) -> io::Result<Option<(File, Option<TcpListener>)>> {
     match file.try_lock() {
         Ok(()) => {
             let listener = listen(dir)
-                .inspect_err(|e| tracing::warn!("wake listener disabled: {e}"))
+                .inspect_err(|e| {
+                    tracing::warn!("wake listener disabled: {e}");
+                    // A port left by a previous run would send a second instance's wake elsewhere.
+                    let _ = fs::remove_file(dir.join(PORT_FILE));
+                })
                 .ok();
             Ok(Some((file, listener)))
         }
