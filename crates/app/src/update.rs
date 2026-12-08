@@ -102,12 +102,13 @@ pub fn bundle(exe: &Path) -> Option<&Path> {
     (dir.ends_with("Contents/MacOS") && app.extension().is_some_and(|e| e == "app")).then_some(app)
 }
 
-/// Whether to check for updates. macOS: only from a `.app` whose folder this user can write
-/// to; a bundle run from the DMG or translocated by Gatekeeper is read-only, and its install
-/// would fail after every volume was unmounted. Windows: always.
+/// Whether to check for updates. macOS: only from a `.app` on a writable volume; a bundle run
+/// from the DMG or translocated by Gatekeeper sits on a read-only volume, and its install would
+/// fail after every volume was unmounted. A folder the user cannot write to (a non-admin's
+/// `/Applications`) still updates: the updater asks for an administrator. Windows: always.
 pub fn updatable(exe: &Path) -> bool {
     #[cfg(target_os = "macos")]
-    return bundle(exe).and_then(Path::parent).is_some_and(writable);
+    return bundle(exe).is_some_and(on_writable_volume);
     #[cfg(windows)]
     {
         let _ = exe;
@@ -115,16 +116,21 @@ pub fn updatable(exe: &Path) -> bool {
     }
 }
 
-/// `access(W_OK)`: false on a read-only volume as well as without write permission.
+/// `statvfs` without `ST_RDONLY`; false if `path` cannot be examined.
 #[cfg(target_os = "macos")]
-fn writable(dir: &Path) -> bool {
+fn on_writable_volume(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
 
-    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
         return false;
     };
-    // SAFETY: `path` is a valid NUL-terminated string that outlives the call.
-    unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is NUL-terminated and outlives the call; `stat` is written on success only,
+    // and read only then.
+    unsafe {
+        libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) == 0
+            && stat.assume_init().f_flag & libc::ST_RDONLY == 0
+    }
 }
 
 /// Opens `bundle` once process `pid` is gone, from a shell in its own process group.
@@ -191,9 +197,9 @@ mod tests {
     #[test]
     fn read_only_bundle_never_checks() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(updatable(
-            &dir.path().join("Amarre.app/Contents/MacOS/amarre")
-        ));
+        let exe = dir.path().join("Amarre.app/Contents/MacOS/amarre");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        assert!(updatable(&exe));
         assert!(!updatable(&dir.path().join("amarre")));
         assert!(!updatable(Path::new(
             "/System/Applications/Calculator.app/Contents/MacOS/Calculator"
