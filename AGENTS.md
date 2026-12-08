@@ -2,7 +2,7 @@
 
 Rust desktop app that mounts remote SSH/SFTP folders as local volumes: embedded NFSv3 and `mount_nfs` on macOS, WinFsp on Windows. User-facing docs are in README.md; this file only covers what a contributor needs beyond it. Review priorities are in WATCHDOG.md.
 
-Status: engine and headless worker shipped (plan 1). The GPUI app (plan 2) is implemented, pending manual gate 2 on macOS and Windows. Plan 3 covers performance and packaging.
+Status: engine and headless worker shipped (plan 1). The GPUI app (plan 2) is implemented, pending manual gate 2 on macOS and Windows. Plan 3 covers performance and packaging: `.github/workflows/release.yml` builds, signs, notarizes and drafts releases from `v*` tags (procedure in CONTRIBUTING.md), pending its first dry run and gate 3.
 
 ## Commands
 

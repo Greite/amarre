@@ -110,16 +110,3 @@ jobs:
           diskpart /s $script
           if ($LASTEXITCODE -ne 0) { throw 'Failed to detach disposable VHD' }
           if ($env:AMARRE_TEST_SMALL_VOLUME -and (Test-Path $env:AMARRE_TEST_SMALL_VOLUME)) { throw 'Disposable VHD drive remains mounted' }
-
-  app-windows:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v5
-      - run: cargo build --release -p amarre
-      - uses: actions/upload-artifact@v7
-        with:
-          name: amarre-windows
-          path: target/release/amarre.exe
-          if-no-files-found: error
-          retention-days: 7

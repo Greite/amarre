@@ -123,6 +123,34 @@ Maintainers merge with a fast-forward, so the history stays linear. Review prior
 
 No personal data in files or commit messages: no host name, private address or real user name. Examples use `example.org`.
 
+## Releases
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) builds each platform on its own runner: Apple silicon and Intel DMGs (signed with Developer ID, notarized and stapled), the NSIS installer, the updater archives with their minisign signatures, and `latest.json`. It then creates a **draft** release. A draft is not served by `releases/latest`, so running apps see the update only once a maintainer publishes it by hand.
+
+1. Set `version` in `crates/app/Cargo.toml` (CalVer `YYYY.M.N`: no leading zero on the month, `N` from 0 each month, e.g. `2026.12.0`). Only the `amarre` crate carries the released version. Commit and push to `main`.
+2. Create an annotated tag; its message becomes the release notes and the `notes` field of `latest.json`:
+
+   ```bash
+   git tag -a v2026.12.0 -m "Amarre 2026.12.0" -m "What changed, for users."
+   git push origin v2026.12.0
+   ```
+
+   The workflow fails if the tag is not `v` followed by the crate version.
+3. Check the draft (DMGs, installer, `.app.tar.gz` and `.sig` files, `latest.json`), then publish it.
+
+To try the whole build without publishing, run the workflow by hand (Actions → Release → Run workflow, or `gh workflow run release.yml --ref <branch>`). It builds, signs and notarizes on every runner and keeps the files as run artifacts for 7 days, but creates no release.
+
+### Release secrets
+
+Set in the repository settings (Settings → Secrets and variables → Actions):
+
+- `APPLE_CERTIFICATE`: the Developer ID Application certificate and its private key, exported from Keychain Access as a `.p12`, in base64: `base64 -i cert.p12 | pbcopy`.
+- `APPLE_CERTIFICATE_PASSWORD`: the password chosen at the `.p12` export.
+- `APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_KEY_P8`: an App Store Connect API key for notarization. In App Store Connect, Users and Access → Integrations → App Store Connect API → Team Keys, create a key with the Developer role and download the `.p8` (it can be downloaded only once). `APPLE_API_KEY` is the Key ID, `APPLE_API_ISSUER` the Issuer ID shown above the key list, `APPLE_API_KEY_P8` the content of the `.p8` file (`pbcopy < AuthKey_<KEY_ID>.p8`).
+- `CARGO_PACKAGER_SIGN_PRIVATE_KEY`, `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD`: the minisign key that signs updates. `cargo packager signer generate --path amarre.key` asks for the password and writes `amarre.key` and `amarre.key.pub`; the secret is the content of `amarre.key` (`pbcopy < amarre.key`). `UPDATE_PUBKEY` in `crates/app/src/update.rs` is the content of `amarre.key.pub`: a new key pair needs a new app release before updates signed with it are accepted.
+
+The workflow writes no secret to the repository: the signing identity in `crates/app/Cargo.toml` is added in the runner's checkout only, and the certificate goes into a temporary keychain that cargo-packager deletes after signing.
+
 ## Dependencies
 
 Only permissively licensed dependencies (MIT, Apache-2.0, BSD, ISC, Zlib and similar), with MPL-2.0 accepted for unmodified files. GPL, LGPL and AGPL crates are refused, including through a transitive dependency, unless a permissive `OR` branch applies. Say why a new dependency is needed and what it costs in build time.
