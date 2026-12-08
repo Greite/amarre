@@ -45,7 +45,16 @@ pub fn logs_dir() -> Option<PathBuf> {
 }
 
 pub fn run(background: bool) -> ! {
-    // 1. Single instance, before anything that could touch the first instance's mounts.
+    // 1. App log first, so a wake listener failure in `instance::acquire` is recorded. A
+    // refused second instance only appends to it: the lock still precedes anything that could
+    // touch the first instance's mounts.
+    if let Some(dir) = logs_dir()
+        && let Err(e) = init_logging(&dir)
+    {
+        eprintln!("amarre: app log disabled: {e}");
+    }
+
+    // 2. Single instance.
     let Some(data_dir) = data_dir() else {
         fail("no data directory");
     };
@@ -58,13 +67,6 @@ pub fn run(background: bool) -> ! {
         }
         Err(e) => fail(&format!("cannot lock {}: {e}", data_dir.display())),
     };
-
-    // 2. App log.
-    if let Some(dir) = logs_dir()
-        && let Err(e) = init_logging(&dir)
-    {
-        eprintln!("amarre: app log disabled: {e}");
-    }
 
     // 3. Config, language, vault.
     let Some(config_path) = config::default_path() else {
@@ -86,9 +88,11 @@ pub fn run(background: bool) -> ! {
     // 4. GPUI. A full channel means a wake-up is already pending: a flood of connections
     // queues nothing more.
     let (mut wake, mut wakes) = futures::channel::mpsc::channel::<()>(0);
-    instance::serve(listener, move || {
-        let _ = wake.try_send(());
-    });
+    if let Some(listener) = listener {
+        instance::serve(listener, move || {
+            let _ = wake.try_send(());
+        });
+    }
     let shared: Rc<OnceCell<Entity<AppState>>> = Rc::default();
     let app = gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
