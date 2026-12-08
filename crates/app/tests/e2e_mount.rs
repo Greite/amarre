@@ -745,8 +745,8 @@ fn check_disk_full(mut options: OpenOptions, strict_ack: bool) {
     );
     #[cfg(windows)]
     assert!(
-        write_error.as_ref().and_then(std::io::Error::raw_os_error) == Some(1117),
-        "WriteFile did not report ERROR_IO_DEVICE: {write_error:?}"
+        write_error.as_ref().and_then(std::io::Error::raw_os_error) == Some(112),
+        "WriteFile did not report ERROR_DISK_FULL: {write_error:?}"
     );
 }
 

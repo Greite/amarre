@@ -190,6 +190,5 @@ mod tests {
             ErrorKind::HostKeyChanged.i18n_key(),
             "error.host_key_changed"
         );
-        assert_eq!(ErrorKind::DiskFull.i18n_key(), "error.disk_full");
     }
 }

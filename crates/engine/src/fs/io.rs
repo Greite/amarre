@@ -370,7 +370,6 @@ impl RemoteFs {
             let _serial = match self.serial_io().await {
                 Ok(lock) => lock,
                 Err(e) => {
-                    let e = self.classify_write_error(e, write_len(data)).await;
                     self.report_write_error(ino, &e);
                     return Err(e);
                 }
@@ -459,8 +458,10 @@ impl RemoteFs {
 
     /// `DiskFull` for an `Io` write failure when the server reports less free space than the
     /// write needed; any other error, or a `statfs` failure (no `statvfs@openssh.com`), keeps `e`.
-    // ponytail: `statvfs` is asked about the mount root; a subdirectory on another file system
-    // is not told apart. Ask about the written file's path if that ever misleads.
+    // ponytail: server-side write failures only (a local lock-wait timeout or offset overflow is
+    // no disk state). `statvfs` is asked about the mount root: a subdirectory on another file
+    // system, a quota or inode exhaustion stay `Io`. Ask about the written file's path, or
+    // map more statuses, if that ever misleads.
     async fn classify_write_error(&self, e: Error, write_len: u32) -> Error {
         if !matches!(e, Error::Io(_)) {
             return e;
