@@ -102,6 +102,31 @@ pub fn bundle(exe: &Path) -> Option<&Path> {
     (dir.ends_with("Contents/MacOS") && app.extension().is_some_and(|e| e == "app")).then_some(app)
 }
 
+/// Whether to check for updates. macOS: only from a `.app` whose folder this user can write
+/// to; a bundle run from the DMG or translocated by Gatekeeper is read-only, and its install
+/// would fail after every volume was unmounted. Windows: always.
+pub fn updatable(exe: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    return bundle(exe).and_then(Path::parent).is_some_and(writable);
+    #[cfg(windows)]
+    {
+        let _ = exe;
+        true
+    }
+}
+
+/// `access(W_OK)`: false on a read-only volume as well as without write permission.
+#[cfg(target_os = "macos")]
+fn writable(dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is a valid NUL-terminated string that outlives the call.
+    unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
+}
+
 /// Opens `bundle` once process `pid` is gone, from a shell in its own process group.
 #[cfg(target_os = "macos")]
 pub fn relaunch_command(bundle: &Path, pid: u32) -> Command {
@@ -159,6 +184,20 @@ mod tests {
         assert_eq!(bundle(Path::new("/x/target/debug/amarre")), None);
         assert_eq!(bundle(Path::new("/x/Amarre.app/bin/amarre")), None);
         assert_eq!(bundle(Path::new("/x/Contents/MacOS/amarre")), None);
+    }
+
+    /// The sealed system volume stands in for a DMG or a translocated app: read-only.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn read_only_bundle_never_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(updatable(
+            &dir.path().join("Amarre.app/Contents/MacOS/amarre")
+        ));
+        assert!(!updatable(&dir.path().join("amarre")));
+        assert!(!updatable(Path::new(
+            "/System/Applications/Calculator.app/Contents/MacOS/Calculator"
+        )));
     }
 
     #[cfg(target_os = "macos")]

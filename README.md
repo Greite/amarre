@@ -79,7 +79,7 @@ Secrets only travel through stdin, never on the command line.
 
 ## Updates
 
-Released builds check for a new version one minute after launch, then once a day: one HTTPS request to GitHub. A new version appears in the menu bar/tray menu; installing it asks first, downloads and verifies the signed package, unmounts every volume, then installs and restarts Amarre. Builds without the `updater` feature, such as `cargo run -p amarre`, never check.
+Released builds check for a new version one minute after launch, then after each day of use (time asleep does not count): one HTTPS request to GitHub. A new version appears in the menu bar/tray menu; installing it asks first, downloads and verifies the signed package, unmounts every volume, then installs and restarts Amarre. Builds without the `updater` feature, such as `cargo run -p amarre`, never check, nor does a macOS app run from the disk image or from a folder you cannot write to.
 
 ## Known limitations
 

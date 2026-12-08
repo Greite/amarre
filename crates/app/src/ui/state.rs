@@ -58,6 +58,9 @@ pub enum AppEvent {
     ShowWindow,
     Notify(Notice),
     Quit,
+    /// Windows: the tray icon hides while the installer starts (`install` exits the process
+    /// from a background thread) and shows again if it fails.
+    ShowTray(bool),
 }
 
 /// Why `save_profile` refused: the config, in memory and on disk, is unchanged.
@@ -515,7 +518,7 @@ impl AppState {
                         tracing::warn!("cannot download the update: {e}");
                         s.installing = false;
                         s.update.get_or_insert(available);
-                        s.update_failed(t!("notify.update_download_failed"), e, cx);
+                        s.update_failed(t!("notify.update_download_failed"), cx);
                     });
                     return;
                 }
@@ -534,6 +537,8 @@ impl AppState {
             };
             wait.await;
             let _ = idle.await;
+            #[cfg(windows)]
+            let _ = this.update(cx, |_, cx| cx.emit(AppEvent::ShowTray(false)));
             let installed = cx
                 .background_spawn(async move { updater.install(available, bytes) })
                 .await;
@@ -545,25 +550,23 @@ impl AppState {
                 }
                 Err(e) => {
                     tracing::warn!("cannot install the update: {e}");
+                    #[cfg(windows)]
+                    cx.emit(AppEvent::ShowTray(true));
                     s.installing = false;
                     s.quitting = false;
-                    s.update_failed(t!("notify.update_install_failed"), e, cx);
+                    s.update_failed(t!("notify.update_install_failed"), cx);
                 }
             });
         })
         .detach();
     }
 
-    fn update_failed(
-        &mut self,
-        title: std::borrow::Cow<'_, str>,
-        cause: String,
-        cx: &mut Context<Self>,
-    ) {
+    /// The cause is in the log; the notice gives the generic I/O message.
+    fn update_failed(&self, title: std::borrow::Cow<'_, str>, cx: &mut Context<Self>) {
         cx.emit(AppEvent::Notify(Notice {
             tag: "update".into(),
             title: title.into_owned(),
-            body: cause,
+            body: error_message(ErrorKind::Io),
         }));
         cx.notify();
     }
@@ -1453,7 +1456,7 @@ mod tests {
         assert!(!installed.load(std::sync::atomic::Ordering::SeqCst));
         assert!(f.events.borrow().iter().any(|e| matches!(
             e,
-            AppEvent::Notify(n) if n.tag == "update"
+            AppEvent::Notify(n) if n.tag == "update" && n.body == error_message(ErrorKind::Io)
         )));
         // Still on offer, and quitting still works.
         assert!(f.state.read_with(cx, |s, _| s.available_update().is_some()));

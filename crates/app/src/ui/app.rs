@@ -84,9 +84,8 @@ pub fn run(background: bool) -> ! {
         Ok(exe) => exe,
         Err(e) => fail(&format!("cannot locate the executable: {e}")),
     };
-    // Outside a bundle, the macOS updater would replace the executable's directory.
     #[cfg(feature = "updater")]
-    let check_updates = cfg!(windows) || crate::update::bundle(&exe).is_some();
+    let check_updates = crate::update::updatable(&exe);
 
     // 4. GPUI. A full channel means a wake-up is already pending: a flood of connections
     // queues nothing more.
@@ -126,7 +125,7 @@ pub fn run(background: bool) -> ! {
         cx.subscribe(&state, |state, event, cx| match event {
             AppEvent::ShowWindow => open_main_window(&state, cx),
             AppEvent::Quit => cx.quit(),
-            AppEvent::Notify(_) => {}
+            AppEvent::Notify(_) | AppEvent::ShowTray(_) => {}
         })
         .detach();
         let woken = state.clone();

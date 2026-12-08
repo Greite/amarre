@@ -255,3 +255,4 @@ Use a mounted profile exporting a disposable 64 MiB VHD through local sshd, prov
 - [ ] Updater (release built with `--features updater`, older version installed): about a minute after launch the tray shows "Update to <version>…" above "Quit"; the dialog shows Cancel and Install, and Cancel keeps the entry.
 - [ ] Updater, network cut before clicking Install: an error toast and notification appear, every volume stays mounted, and the tray entry stays.
 - [ ] Updater, Install with a mounted profile: the volume unmounts, then macOS replaces `/Applications/Amarre.app` and reopens it on the new version; Windows runs the passive installer (progress bar, no UAC) and restarts Amarre.
+- [ ] Updater, macOS: Amarre opened straight from the mounted DMG shows no update entry, even with a newer release published.

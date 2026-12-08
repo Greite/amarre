@@ -122,10 +122,18 @@ pub fn install(state: &Entity<AppState>, cx: &mut App) {
     let observed = tray.clone();
     cx.observe(state, move |state, cx| refresh(&observed, &state, cx))
         .detach();
-    cx.subscribe(state, move |_, event, _| {
-        if let AppEvent::Quit = event {
+    cx.subscribe(state, move |_, event, _| match event {
+        AppEvent::Quit => {
             tray.borrow_mut().take(); // removes the icon before exiting
         }
+        AppEvent::ShowTray(visible) => {
+            if let Some(t) = tray.borrow().as_ref()
+                && let Err(e) = t.icon.set_visible(*visible)
+            {
+                tracing::warn!("cannot show or hide the tray icon: {e}");
+            }
+        }
+        _ => {}
     })
     .detach();
 
