@@ -69,4 +69,5 @@ minimum-system-version = "13.0"
 installer-mode = "currentUser"
 languages = ["English", "French"]
 # makensis runs in <out-dir>/.cargo-packager/nsis/x64 (dist/ here), so this path is relative to it.
-preinstall-section = '!include /CHARSET=UTF8 "../../../../crates/app/windows/winfsp.nsh"'
+# Backslashes: makensis on Windows splits !include paths only on `\`; POSIX hosts convert them.
+preinstall-section = '!include /CHARSET=UTF8 "..\..\..\..\crates\app\windows\winfsp.nsh"'

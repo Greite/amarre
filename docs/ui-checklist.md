@@ -248,5 +248,7 @@ Use a mounted profile exporting a disposable 64 MiB VHD through local sshd, prov
 - [ ] macOS: with the app and the system both in French, the file picker (NSOpenPanel) is in French.
 - [ ] Windows installer, on a VM without WinFsp: a single UAC prompt (for WinFsp), then Amarre is installed and mounts a profile.
 - [ ] Windows installer, on the same VM now with WinFsp: no UAC prompt.
+- [ ] Windows installer, on a VM without WinFsp: declining the WinFsp UAC prompt shows a message in the installer's language (English or French), the install continues, and the app shows the WinFsp link when mounting.
+- [ ] Windows update (passive install) on a VM without WinFsp: no UAC prompt.
 - [ ] Windows installer: SmartScreen warns about an unrecognized app (the installer is not signed); this is expected.
 - [ ] Windows uninstall: Amarre's files and shortcuts are removed. Known limit, not fixed: the launch-at-login `Run` value stays in the registry.
