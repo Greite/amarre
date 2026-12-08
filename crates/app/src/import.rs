@@ -130,12 +130,10 @@ mod tests {
             ),
             ("k", "k.example", 22, "deploy")
         );
-        assert_eq!(
-            p[0].auth,
-            Auth::Key {
-                path: key.path().to_path_buf()
-            }
-        );
+        let Auth::Key { path } = &p[0].auth else {
+            panic!("key auth expected");
+        };
+        assert_eq!(path.as_os_str(), key.path().as_os_str());
         assert_eq!(p[1].auth, Auth::Agent);
         assert_eq!(p[1].user, current_user());
         // A key the form would refuse (relative, missing) falls back to the agent.
@@ -198,11 +196,9 @@ mod tests {
         );
         let mixed = PathBuf::from(format!("{}/{}", dir.display(), file.to_string_lossy()));
         let p = to_profiles(&[host("k", None, Some(mixed))], &[]);
-        assert_eq!(
-            p[0].auth,
-            Auth::Key {
-                path: key.path().to_path_buf()
-            }
-        );
+        let Auth::Key { path } = &p[0].auth else {
+            panic!("key auth expected");
+        };
+        assert_eq!(path.as_os_str(), key.path().as_os_str());
     }
 }

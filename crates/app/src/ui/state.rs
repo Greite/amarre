@@ -80,7 +80,8 @@ pub struct AppState {
     selected: Option<Uuid>,
     /// A profile to show, asked from outside the Detail (sidebar, notification): the Detail
     /// takes it and asks first if its draft has unsaved edits.
-    show_request: Option<Uuid>,
+    /// `true`: asks about unsaved edits; `false` (the filter's first-row pick): dropped then.
+    show_request: Option<(Uuid, bool)>,
     confirm_force: Option<Uuid>,
     /// False until the startup orphan cleanup is done: `mount` waits for it (`set_ready`).
     ready: bool,
@@ -175,11 +176,17 @@ impl AppState {
 
     /// Asks the Detail to show `id`; it selects it, or asks first about unsaved edits.
     pub fn request_show(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        self.show_request = Some(id);
+        self.show_request = Some((id, true));
         cx.notify();
     }
 
-    pub fn take_show_request(&mut self) -> Option<Uuid> {
+    /// Like `request_show`, but dropped without asking if the draft has unsaved edits.
+    pub fn offer_show(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.show_request = Some((id, false));
+        cx.notify();
+    }
+
+    pub fn take_show_request(&mut self) -> Option<(Uuid, bool)> {
         self.show_request.take()
     }
 

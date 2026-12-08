@@ -275,12 +275,15 @@ impl ProfileForm {
         self.draft(cx) != self.baseline
     }
 
-    /// The saved name, or the typed one for a new draft.
+    /// The saved name; for a new draft the typed one, or "New Connection" if empty.
     pub fn name(&self, cx: &App) -> String {
-        self.saved(cx).map_or_else(
-            || self.name.read(cx).value().to_string(),
-            |p| p.name.clone(),
-        )
+        match self.saved(cx) {
+            Some(p) => p.name.clone(),
+            None => match self.name.read(cx).value().trim() {
+                "" => t!("form.new_name").into_owned(),
+                typed => typed.to_owned(),
+            },
+        }
     }
 
     fn changed(&mut self, field: Option<Field>, cx: &mut Context<Self>) {

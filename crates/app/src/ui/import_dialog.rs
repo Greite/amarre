@@ -55,8 +55,8 @@ impl ImportList {
             let skipped = picked.len() - profiles.len();
             let first = profiles.first().map(|p| p.id);
             let saved = s.add_profiles(profiles, cx);
-            if first.is_some() {
-                s.select(first, cx);
+            if let Some(id) = first {
+                s.request_show(id, cx);
             }
             (saved, skipped)
         });

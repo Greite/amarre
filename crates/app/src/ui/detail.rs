@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use engine::profile::{MountTarget, Profile};
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Disableable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
@@ -58,7 +58,9 @@ struct Pane {
 impl Detail {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let selection = cx.observe_in(&state, window, |this, state, window, cx| {
-            if let Some(id) = state.update(cx, |s, _| s.take_show_request()) {
+            if let Some((id, ask)) = state.update(cx, |s, _| s.take_show_request())
+                && (ask || !this.dirty(cx))
+            {
                 this.request_show(Some(id), window, cx);
             }
             let selected = state.read(cx).selected();
@@ -117,10 +119,14 @@ impl Detail {
         if target.is_some() && target == self.shown {
             return;
         }
-        let dirty = self.pane.as_ref().map(|p| p.form.clone());
-        let Some(form) = dirty.filter(|f| f.read(cx).dirty(cx)) else {
+        if !self.dirty(cx) {
             return self.show(target, window, cx);
-        };
+        }
+        // Never over another dialog (a worker prompt): `prompts::sync` closes the topmost one.
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let form = self.pane.as_ref().unwrap().form.clone();
         let name = form.read(cx).name(cx);
         let this = cx.entity().downgrade();
         let discard = move |window: &mut Window, cx: &mut App| {
@@ -129,15 +135,26 @@ impl Detail {
         prompts::open_discard(name, discard, window, cx);
     }
 
+    fn dirty(&self, cx: &App) -> bool {
+        self.pane
+            .as_ref()
+            .is_some_and(|p| p.form.read(cx).dirty(cx))
+    }
+
+    /// A profile deleted meanwhile (while the dialog was open) is not selected.
     fn show(&mut self, target: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         match target {
-            Some(id) => self.state.update(cx, |s, cx| s.select(Some(id), cx)),
+            Some(id) => self.state.update(cx, |s, cx| {
+                if s.config.profiles.iter().any(|p| p.id == id) {
+                    s.select(Some(id), cx)
+                }
+            }),
             None => self.new_draft(window, cx),
         }
     }
 
     /// Shows a new draft. The selection is cleared: picking any profile, the one that was
-    /// selected included, leaves the draft (its edits are dropped).
+    /// selected included, leaves the draft (through `request_show`).
     fn new_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = None;
         self.state.update(cx, |s, cx| s.select(None, cx));
@@ -673,6 +690,18 @@ mod tests {
         assert!(form.read_with(cx, |f, cx| f.validated(cx)).is_none());
         f.pick_other(cx);
         assert!(f.dialog(cx));
+        assert_eq!(f.selected(cx), Some(f.first));
+    }
+
+    /// The filter's first-row pick is dropped, not asked, while the draft is edited.
+    #[gpui_kit::test]
+    fn dirty_filter_pick_is_dropped(cx: &mut TestAppContext) {
+        let f = Switch::new(cx);
+        f.type_in_name(cx);
+        let other = f.other;
+        f.state.update(cx, |s, cx| s.offer_show(other, cx));
+        cx.run_until_parked();
+        assert!(!f.dialog(cx));
         assert_eq!(f.selected(cx), Some(f.first));
     }
 

@@ -595,8 +595,8 @@ mod tests {
     #[test]
     fn normalize_uses_native_separators() {
         assert_eq!(
-            super::normalize(r"C:\Users\dev\.ssh/key".into()),
-            Path::new(r"C:\Users\dev\.ssh\key")
+            super::normalize(r"C:\Users\dev\.ssh/key".into()).as_os_str(),
+            Path::new(r"C:\Users\dev\.ssh\key").as_os_str()
         );
     }
 

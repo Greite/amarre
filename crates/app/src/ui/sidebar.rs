@@ -56,6 +56,7 @@ impl Sidebar {
             query: String::new(),
             ids: Vec::new(),
             keep: false,
+            auto: false,
         };
         let list = cx.new(|cx| ListState::new(delegate, window, cx).searchable(true));
         let observe = cx.observe_in(&state, window, |this, _, window, cx| this.sync(window, cx));
@@ -187,6 +188,8 @@ pub struct ProfileList {
     /// Set by every search: the List's own highlight that follows (first row of its stale row
     /// cache, or nothing) must not touch the selection; the search task settles it.
     keep: bool,
+    /// Set by the search: its first-row pick must not ask about unsaved edits.
+    auto: bool,
 }
 
 impl ProfileList {
@@ -225,6 +228,7 @@ impl ListDelegate for ProfileList {
                 let ix = delegate
                     .selected_ix(cx)
                     .or_else(|| (!delegate.ids.is_empty()).then(|| IndexPath::new(0)));
+                list.delegate_mut().auto = true;
                 list.set_selected_index(ix, window, cx);
             });
         })
@@ -268,14 +272,15 @@ impl ListDelegate for ProfileList {
         )
     }
 
-    /// Arrows and clicks select; the selection is never cleared from here (a filter that hides
-    /// every row keeps it).
+    /// Arrows and clicks ask the Detail to show a row (it may ask about unsaved edits); the
+    /// selection is never cleared from here (a filter that hides every row keeps it).
     fn set_selected_index(
         &mut self,
         ix: Option<IndexPath>,
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) {
+        let auto = std::mem::take(&mut self.auto);
         if std::mem::take(&mut self.keep) {
             return;
         }
@@ -284,7 +289,11 @@ impl ListDelegate for ProfileList {
         };
         self.state.update(cx, |s, cx| {
             if s.selected() != Some(id) {
-                s.request_show(id, cx);
+                if auto {
+                    s.offer_show(id, cx)
+                } else {
+                    s.request_show(id, cx)
+                }
             }
         });
     }
@@ -333,15 +342,6 @@ mod tests {
             let path = dir.path().join("config.toml");
             let state = cx.new(|cx| AppState::new(config, path, "/nonexistent/amarre".into(), cx));
             state.update(cx, |s, _| s.set_ready());
-            // No Detail here: show requests select at once, as with a clean draft.
-            cx.update(|cx| {
-                cx.observe(&state, |state, cx| {
-                    if let Some(id) = state.update(cx, |s, _| s.take_show_request()) {
-                        state.update(cx, |s, cx| s.select(Some(id), cx));
-                    }
-                })
-                .detach()
-            });
             let events = Rc::new(RefCell::new(Vec::new()));
             let sink = events.clone();
             let (window, sidebar) = cx.update(|cx| {
@@ -356,6 +356,15 @@ mod tests {
                     cx.new(|cx| Sidebar::new(state, window, cx))
                 })
                 .unwrap()
+            });
+            // No Detail here: show requests select at once, as with a clean draft.
+            cx.update(|cx| {
+                cx.observe(&state, |state, cx| {
+                    if let Some((id, _)) = state.update(cx, |s, _| s.take_show_request()) {
+                        state.update(cx, |s, cx| s.select(Some(id), cx));
+                    }
+                })
+                .detach()
             });
             cx.update_window(window, |_, window, cx| {
                 sidebar.update(cx, |s, cx| s.focus(window, cx))
