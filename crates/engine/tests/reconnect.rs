@@ -281,3 +281,49 @@ async fn replayed_write_succeeds_then_fsync_reports_once() {
     assert_eq!(errors.try_recv().unwrap(), (b"f".to_vec(), ErrorKind::Io));
     assert!(errors.try_recv().is_err());
 }
+
+/// Keepalive 1 s, 2 missed replies: a frozen server is cut after about 3 s.
+async fn idle_session(server: &TestServer) -> Arc<Session> {
+    let transport = TransportConfig {
+        keepalive: Duration::from_secs(1),
+        keepalive_max: 2,
+        ..TransportConfig::default()
+    };
+    open_reconnecting(server, transport, config()).await
+}
+
+#[tokio::test]
+async fn idle_loss_is_detected() {
+    let server = TestServer::start();
+    let session = idle_session(&server).await;
+    let mut state = session.state();
+    server.pause();
+    let unpause = Unpause(&server);
+    let lost = tokio::time::timeout(
+        Duration::from_secs(10),
+        state.wait_for(|s| matches!(s, SessionState::Reconnecting { .. })),
+    )
+    .await
+    .is_ok_and(|r| r.is_ok());
+    drop(unpause);
+    assert!(lost, "the idle session was never found lost");
+    let up = tokio::time::timeout(
+        Duration::from_secs(40),
+        state.wait_for(|s| *s == SessionState::Up),
+    )
+    .await
+    .is_ok_and(|r| r.is_ok());
+    assert!(up, "the idle session never came back");
+    assert!(session.generation() > 0);
+}
+
+#[tokio::test]
+async fn idle_healthy_session_stays_up() {
+    let server = TestServer::start();
+    let session = idle_session(&server).await;
+    let seen = record(&session);
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert_eq!(*session.state().borrow(), SessionState::Up);
+    assert!(seen.lock().unwrap().is_empty());
+    assert_eq!(session.generation(), 0);
+}

@@ -141,13 +141,35 @@ impl Session {
         reconnector: Reconnector,
     ) -> Result<Arc<Session>> {
         let channels = Arc::new(SftpChannels::open(&handle, &cfg, 0).await?);
-        Ok(Arc::new_cyclic(|me| Session {
+        let every = handle.keepalive;
+        let session = Arc::new_cyclic(|me| Session {
             me: me.clone(),
             conn: Mutex::new(Conn { handle, channels }),
             state: watch::Sender::new(SessionState::Up),
             cfg,
             reconnector,
-        }))
+        });
+        tokio::spawn(Self::watch(Arc::downgrade(&session), every));
+        Ok(session)
+    }
+
+    /// Every `every`, reports the current connection lost once russh has closed it (missed
+    /// keepalives), so an idle session reconnects without waiting for an operation. Ends
+    /// with the session.
+    async fn watch(me: Weak<Self>, every: std::time::Duration) {
+        let mut tick = tokio::time::interval(every);
+        loop {
+            tick.tick().await;
+            let Some(s) = me.upgrade() else { return };
+            let (closed, generation) = {
+                let c = s.conn.lock().unwrap();
+                (c.handle.is_closed(), c.channels.generation)
+            };
+            if closed {
+                // A no-op during a reconnection or once `generation` is replaced.
+                s.lost(generation);
+            }
+        }
     }
 
     /// Current channels. A closed connection starts a reconnection; during one, waits up to

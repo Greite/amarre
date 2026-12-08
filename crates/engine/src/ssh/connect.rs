@@ -21,6 +21,8 @@ use crate::profile::{Auth, Profile, Secret};
 pub struct SshHandle {
     inner: client::Handle<ClientHandler>,
     pub(super) windows_server: bool,
+    /// Period at which `Session` checks that this connection is still open.
+    pub(super) keepalive: Duration,
 }
 
 impl Deref for SshHandle {
@@ -220,6 +222,7 @@ async fn dial(
         Ok(h) => Ok(Ok(SshHandle {
             inner: h,
             windows_server: windows_server.load(Ordering::Relaxed),
+            keepalive: opts.transport.keepalive,
         })),
         Err(e) => match rejected.lock().unwrap().take() {
             Some(r) => Ok(Err(r)),
