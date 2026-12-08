@@ -127,7 +127,7 @@ No personal data in files or commit messages: no host name, private address or r
 
 [`.github/workflows/release.yml`](.github/workflows/release.yml) builds each platform on its own runner: Apple silicon and Intel DMGs (signed with Developer ID, notarized and stapled), the NSIS installer, the updater archives with their minisign signatures, and `latest.json`. It then creates a **draft** release. A draft is not served by `releases/latest`, so running apps see the update only once a maintainer publishes it by hand.
 
-1. Set `version` in `crates/app/Cargo.toml` (CalVer `YYYY.M.N`: no leading zero on the month, `N` from 0 each month, e.g. `2026.12.0`). Only the `amarre` crate carries the released version. Commit and push to `main`.
+1. Set `version` in `crates/app/Cargo.toml` (CalVer `YYYY.M.N`: no leading zero on the month, `N` from 0 each month, e.g. `2026.12.0`). Only the `amarre` crate carries the released version. Run `cargo check -p amarre` to update `Cargo.lock`, then commit both files and push to `main`.
 2. Create an annotated tag; its message becomes the release notes and the `notes` field of `latest.json`:
 
    ```bash

@@ -1,6 +1,6 @@
 # UI checklist
 
-Manual checks an agent cannot perform (clicks, Dock, menus, dialogs, notifications). For gate 2, run all checks against the final `feature/app-gpui` build: a local build on macOS and the `amarre-windows` CI artifact on Windows 11. Check each box only after observing the expected behavior; record failures, unavailable checks (N/A) and their reasons in the result fields below each platform.
+Manual checks an agent cannot perform (clicks, Dock, menus, dialogs, notifications). For gate 2, run all checks against the final `feature/app-gpui` build: a local build on macOS and, on Windows 11, the installer from the `windows-x86_64` artifact of a release workflow dry run (see "Releases" in CONTRIBUTING.md). Check each box only after observing the expected behavior; record failures, unavailable checks (N/A) and their reasons in the result fields below each platform.
 
 Use disposable test profiles, SSH credentials, configuration and mount points; back up existing `config.toml`, `~/.ssh/config` and `~/.ssh/known_hosts` before replacing them, and restore them afterwards. Use a reachable OpenSSH server with an authorized SSH key, a passphrase-protected key and a disposable password account for the connection and prompt checks. Quit Amarre before changing its files outside the app.
 
@@ -150,7 +150,7 @@ System notifications need the development bundle: built with `cargo packager` as
     - The `S:` VHD full-disk scenario was not run. On the 64 MiB remote tmpfs, a failing `FileStream.Write` showed the red toast and a Windows notification from "Amarre" with the same text, but the cause read "An input/output error occurred" rather than a full disk. The repeated-failure and click checks below passed on that setup.
   - Minor, for later: the unknown-host dialog draws the focus ring on "Cancel" while Enter trusts; an imported key path mixes separators (`C:\Users\…\.ssh/key`); the empty screen's Settings button sits bottom-left; the folder error example reads `~/Mounts/server`; Windows lists the tray icon as "amarre.exe"; a toast shown before a language switch keeps its old text; the warning toast stays until dismissed; a dropped connection is noticed only on the next file access; ◌ looks like ○; Animation effects are read at launch only; the tray menu's digit underline shows only with "Underline access keys" on (OS policy).
 
-Extract `amarre-windows` to a stable location, install [WinFsp](https://winfsp.dev/rel/) 2.1 or later, and use a local sshd with a writable test folder. For checks referring to macOS, use the equivalent Windows paths and shortcuts. The opaque fallback check below is N/A on Windows 11 22H2 or later unless an older system is also available.
+Run `amarre_<version>_x64-setup.exe` from the `windows-x86_64` artifact of a release workflow dry run (it installs WinFsp 2.2 when missing), and use a local sshd with a writable test folder. For checks referring to macOS, use the equivalent Windows paths and shortcuts. The opaque fallback check below is N/A on Windows 11 22H2 or later unless an older system is also available.
 
 ### App shell (Task 9)
 

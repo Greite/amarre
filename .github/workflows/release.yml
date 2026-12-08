@@ -92,13 +92,22 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
+          # Name the DMG after the matrix arch, like the updater archive.
           dmgs=(dist/*.dmg)
           test "${#dmgs[@]}" -eq 1 && test -f "${dmgs[0]}"
-          echo "DMG=${dmgs[0]}" >> "$GITHUB_ENV"
-          result=$(xcrun notarytool submit "${dmgs[0]}" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait --output-format json)
+          dmg="dist/Amarre_${VERSION}_${{ matrix.arch }}.dmg"
+          mv "${dmgs[0]}" "$dmg"
+          echo "DMG=$dmg" >> "$GITHUB_ENV"
+          auth=(--key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
+          result=$(xcrun notarytool submit "$dmg" "${auth[@]}" --wait --output-format json) || true
           echo "$result"
-          test "$(jq -r .status <<< "$result")" = Accepted
-          xcrun stapler staple "${dmgs[0]}"
+          if [ "$(jq -r .status <<< "$result")" != Accepted ]; then
+            id=$(jq -r '.id // empty' <<< "$result")
+            if [ -n "$id" ]; then xcrun notarytool log "$id" "${auth[@]}"; fi
+            echo "::error::DMG notarization was not accepted"
+            exit 1
+          fi
+          xcrun stapler staple "$dmg"
       - name: Verify notarization
         run: |
           xcrun stapler validate dist/Amarre.app
@@ -157,7 +166,7 @@ jobs:
           retention-days: 7
 
   publish:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [version, macos, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
