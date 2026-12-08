@@ -38,12 +38,12 @@ On macOS, use the development bundle to test system notifications and launch at 
 
 ```bash
 cargo build -p amarre
-cargo packager -p amarre -f app --binaries-dir target/debug
+cargo packager -p amarre -f app
 codesign --force --deep --sign - dist/Amarre.app
 open dist/Amarre.app
 ```
 
-Quit any running instance before switching builds. See CONTRIBUTING.md for the packaging tool.
+Install the packaging tool once with `cargo install cargo-packager@0.11.8 --locked`. Quit any running instance before switching builds. See [CONTRIBUTING.md](CONTRIBUTING.md#macos-app-bundle) for details.
 
 Profiles and settings live in `config.toml`; secrets saved by the app are stored separately in the OS credential store. The app and its workers share a logs folder, also accessible from Settings.
 

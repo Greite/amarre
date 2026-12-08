@@ -15,7 +15,7 @@ cargo test -p engine --test winfsp_mount -- --include-ignored   # real WinFsp mo
 AMARRE_TEST_SSH=<user>@127.0.0.1:22 AMARRE_TEST_SSH_KEY=<key> AMARRE_TEST_SMALL_VOLUME=<disposable 64 MiB image> \
   cargo test -p amarre --test e2e_mount -- --include-ignored --test-threads=1 --nocapture   # macOS/Windows E2E
 cargo run -p amarre                             # GPUI app (macOS/Windows)
-cargo build -p amarre && cargo packager -p amarre -f app --binaries-dir target/debug && codesign --force --deep --sign - dist/Amarre.app && open dist/Amarre.app   # macOS development bundle (see CONTRIBUTING.md)
+cargo build -p amarre && cargo packager -p amarre -f app && codesign --force --deep --sign - dist/Amarre.app && open dist/Amarre.app   # macOS development bundle (see CONTRIBUTING.md)
 ```
 
 ## Layout

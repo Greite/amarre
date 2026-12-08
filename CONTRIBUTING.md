@@ -37,8 +37,8 @@ System notifications and launch at login need an `.app` bundle. Install [cargo-p
 
 ```bash
 cargo build -p amarre
-cargo packager -p amarre -f app --binaries-dir target/debug   # add `-f app,dmg` for the DMG
-codesign --force --deep --sign - dist/Amarre.app             # ad hoc signature, local use only
+cargo packager -p amarre -f app
+codesign --force --deep --sign - dist/Amarre.app   # ad hoc signature, local use only
 open dist/Amarre.app
 ```
 
