@@ -69,7 +69,8 @@ struct State {
     writes: u64,
     /// `writes` at each inode's last acknowledged write: a fetch that started before it does
     /// not cache that inode's attributes, which the write may have made stale.
-    // ponytail: one entry per inode ever written, never pruned; fewer than the inode table's.
+    // ponytail: one entry per written inode still present, pruned with `unsynced` on remove
+    // and rename-over; bounded by the inode table.
     written: HashMap<Ino, u64>,
     /// Hidden macOS metadata files, with `hide_macos_metadata`.
     overlay: Overlay,
@@ -83,16 +84,19 @@ impl State {
         (self.epoch, self.writes)
     }
 
-    /// Caches `attr`, fetched by a fetch that started at `since`, and returns it. After an
-    /// invalidation or one of our writes to that inode since, returns the cached attributes
-    /// instead, newer than the fetch's, or `None` when there are none: nothing is cached.
-    fn settle(&mut self, since: (u64, u64), attr: Attr, now: Instant) -> Option<Attr> {
-        let written = self.written.get(&attr.ino).is_some_and(|&w| w > since.1);
-        if self.epoch == since.0 && !written {
-            self.attrs.insert(attr.ino, attr, now);
-            return Some(attr);
+    /// Settles `attr`, fetched by a fetch that started at `since`: returns the attributes to
+    /// use and whether they are cached. One of our writes to that inode since makes the cached
+    /// attributes newer: they win, when still cached. Any other invalidation since leaves the
+    /// fetched attributes right but uncached, as the mutation may have made them stale.
+    fn settle(&mut self, since: (u64, u64), attr: Attr, now: Instant) -> (Attr, bool) {
+        if self.written.get(&attr.ino).is_some_and(|&w| w > since.1) {
+            return (self.attrs.get(&attr.ino, now).unwrap_or(attr), false);
         }
-        self.attrs.get(&attr.ino, now)
+        if self.epoch != since.0 {
+            return (attr, false);
+        }
+        self.attrs.insert(attr.ino, attr, now);
+        (attr, true)
     }
 }
 
@@ -363,7 +367,7 @@ impl RemoteFs {
         match r {
             Ok(a) => {
                 let attr = Attr::from_sftp(st.inodes.ino(rel), &a);
-                let attr = st.settle(since, attr, Instant::now()).unwrap_or(attr);
+                let (attr, _) = st.settle(since, attr, Instant::now());
                 st.negative.remove(&rel.to_vec());
                 Ok(attr)
             }
@@ -534,16 +538,15 @@ impl RemoteFs {
 
         let now = Instant::now();
         let mut st = self.state();
-        // Not cached when an entry's attributes are stale with nothing newer to replace them.
+        // Cached only when every entry's fetched attributes are: never under a new stamp with
+        // attributes from one of our writes, or after an invalidation.
         let mut fresh = st.epoch == since.0;
         let mut entries = Vec::with_capacity(files.len());
         for f in files {
             let rel = join(&dir, f.filename.as_bytes());
             let attr = Attr::from_sftp(st.inodes.ino(&rel), &f.attrs);
-            let attr = st.settle(since, attr, now).unwrap_or_else(|| {
-                fresh = false;
-                attr
-            });
+            let (attr, cached) = st.settle(since, attr, now);
+            fresh &= cached;
             st.negative.remove(&rel);
             entries.push(DirEntry {
                 name: f.filename.into_bytes(),
@@ -892,6 +895,7 @@ impl RemoteFs {
                 let gone = st.handles.take(ino);
                 st.released.extend(gone);
                 st.unsynced.remove(&ino);
+                st.written.remove(&ino);
             }
             st.inodes.forget(rel);
             st.overlay.forget(rel);
@@ -978,6 +982,7 @@ impl RemoteFs {
                 let gone = st.handles.take(target);
                 st.released.extend(gone);
                 st.unsynced.remove(&target);
+                st.written.remove(&target);
             }
             st.inodes.rename(&from, &to);
             st.overlay.rename(&from, &to);

@@ -334,3 +334,25 @@ async fn listing_answered_before_a_write_keeps_the_written_size() {
     assert_eq!(size(&fs.readdir(ROOT).await.unwrap()), 11);
     assert_eq!(fs.getattr(ino).await.unwrap().size, 11);
 }
+
+/// A listing overlapping an unrelated mutation returns what the server said, not an older
+/// cached attribute: only our own writes make the cache newer than a fetch.
+#[tokio::test]
+async fn fetch_overlapping_an_unrelated_mutation_returns_the_server_attr() {
+    let server = TestServer::start();
+    server.exec("printf abc > f");
+    let fs = mount(&server).await;
+    assert_eq!(fs.lookup(ROOT, b"f").await.unwrap().size, 3);
+    server.exec("printf 12345678 > f");
+    let (reached, go) = fs.pause_next_fetch();
+    let list = tokio::spawn({
+        let fs = fs.clone();
+        async move { fs.readdir(ROOT).await }
+    });
+    reached.await.unwrap();
+    fs.create(ROOT, b"g", 0o644, false, false).await.unwrap();
+    go.send(()).unwrap();
+    let listing = list.await.unwrap().unwrap();
+    let f = listing.entries.iter().find(|e| e.name == b"f").unwrap();
+    assert_eq!(f.attr.size, 8);
+}
