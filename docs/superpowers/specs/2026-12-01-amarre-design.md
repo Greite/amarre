@@ -332,7 +332,7 @@ L'anneau qui tourne est la **seule animation** de l'app ; il est statique quand 
   - remplacer une clé d'hôte changée ;
   - quitter un profil modifié sans l'enregistrer (barre latérale, ⌘N, notification) : Annuler par défaut garde le brouillon.
 - **Prompts du worker** (clé d'hôte, passphrase, mot de passe) : dialogues modaux. Une case « Mémoriser » est proposée pour les secrets.
-- **À propos** : version, licence de l'app, lien vers le dépôt, avis BSD-3-Clause et mention WinFsp obligatoire (§10). La liste complète des licences tierces arrive au plan 3, avec le packaging.
+- **À propos** : version, licence de l'app, lien vers le dépôt, mention WinFsp obligatoire (§10) et liste complète des licences tierces, en défilement.
 
 ### Accessibilité
 
@@ -382,8 +382,8 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
   - Conforme à l'Open Source Definition, donc l'exception FLOSS de WinFsp s'applique : on peut lier WinFsp et redistribuer son installeur non modifié.
   - Obligations : afficher « WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos » avec un lien vers le dépôt WinFsp dans l'UI (À propos) et dans la documentation ; ne jamais distribuer l'app avec du logiciel propriétaire.
   - Liaisons WinFsp : les crates Rust `winfsp` (0.13.2) et `winfsp-sys` (0.12.1) sont sous GPL-3.0 sans exception, ce qui imposerait la GPL à Amarre. Amarre écrit donc ses propres liaisons (`winfsp-ffi`, `MIT OR Apache-2.0`) à partir des en-têtes de WinFsp et charge `winfsp-x64.dll` à l'exécution. L'exception FLOSS de WinFsp (permission de se lier à la DLL de WinFsp) couvre cet usage.
-  - Dépendances sous BSD-3-Clause (dont `nfs3_server`) : leur avis de copyright et leur licence sont reproduits dans « À propos » et dans les archives distribuées.
-  - La liste complète des licences tierces est ajoutée au plan 3, lors du packaging. Le plan 2 vérifie les licences de l'arbre de dépendances compilé sur macOS et Windows ; aucune GPL, LGPL ou AGPL imposée, MPL-2.0 accepté sans modification des fichiers concernés.
+  - Dépendances sous BSD-3-Clause (dont `nfs3_server`) : leur avis de copyright et leur licence figurent dans la liste des licences tierces.
+  - La liste complète des licences tierces (`crates/app/assets/THIRD-PARTY-LICENSES.txt`) est générée par `cargo about` pour l'union des trois cibles de distribution, et affichée dans « À propos ». `deny.toml` fixe les licences acceptées (`cargo deny check licenses` en CI) : aucune GPL, LGPL ou AGPL, MPL-2.0 accepté sans modification des fichiers concernés. La CI vérifie que la liste est à jour.
 - **macOS** :
   - `.app` et DMG via `cargo-packager`, pour arm64 et x86_64 ;
   - signature Developer ID avec hardened runtime, puis notarisation ;

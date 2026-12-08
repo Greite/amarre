@@ -19,6 +19,12 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3,cargo-deny@0.22.3
+      - run: cargo about generate --workspace --all-features --locked -c about.toml about.hbs -o crates/app/assets/THIRD-PARTY-LICENSES.txt
+      - run: git diff --exit-code crates/app/assets/THIRD-PARTY-LICENSES.txt
+      - run: cargo deny check licenses
 
   macos:
     runs-on: macos-latest

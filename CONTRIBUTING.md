@@ -43,6 +43,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+The Linux job also checks dependency licences and the third-party licence list shown in About. With `cargo install --locked cargo-about@0.9.3 --features cli` and `cargo install --locked cargo-deny@0.22.3`:
+
+```bash
+cargo deny check licenses
+cargo about generate --workspace --all-features --locked -c about.toml about.hbs -o crates/app/assets/THIRD-PARTY-LICENSES.txt
+```
+
+Regenerate and commit the list whenever `Cargo.lock` changes. A licence outside `deny.toml` needs the maintainer's approval.
+
 CI also runs real mounts and end-to-end tests on macOS and Windows runners. Run them locally only against a disposable disk image: they fill `AMARRE_TEST_SMALL_VOLUME` on purpose (see `AGENTS.md`).
 
 ## Benchmark
