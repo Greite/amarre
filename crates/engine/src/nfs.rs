@@ -34,7 +34,7 @@ pub fn to_nfsstat(e: &Error) -> nfsstat3 {
         ErrorKind::AlreadyExists => nfsstat3::NFS3ERR_EXIST,
         ErrorKind::NotEmpty => nfsstat3::NFS3ERR_NOTEMPTY,
         ErrorKind::Unsupported => nfsstat3::NFS3ERR_NOTSUPP,
-        ErrorKind::NoSpace => nfsstat3::NFS3ERR_NOSPC,
+        ErrorKind::NoSpace | ErrorKind::DiskFull => nfsstat3::NFS3ERR_NOSPC,
         ErrorKind::MountPointBusy
         | ErrorKind::Io
         | ErrorKind::SessionLost
@@ -51,12 +51,12 @@ fn nfs_err(e: Error) -> nfsstat3 {
     to_nfsstat(&e)
 }
 
-/// Write path (spec §3): beyond a refused permission or a full in-memory overlay, every failure
-/// is an I/O error.
+/// Write path (spec §3): beyond a refused permission or a full in-memory overlay or remote disk,
+/// every failure is an I/O error.
 fn write_err(e: Error) -> nfsstat3 {
     match e.kind() {
         ErrorKind::PermissionDenied => nfsstat3::NFS3ERR_ACCES,
-        ErrorKind::NoSpace => nfsstat3::NFS3ERR_NOSPC,
+        ErrorKind::NoSpace | ErrorKind::DiskFull => nfsstat3::NFS3ERR_NOSPC,
         _ => nfsstat3::NFS3ERR_IO,
     }
 }

@@ -370,6 +370,7 @@ impl RemoteFs {
             let _serial = match self.serial_io().await {
                 Ok(lock) => lock,
                 Err(e) => {
+                    let e = self.classify_write_error(e, write_len(data)).await;
                     self.report_write_error(ino, &e);
                     return Err(e);
                 }
@@ -385,14 +386,17 @@ impl RemoteFs {
         // cautious choice, since some may have been acknowledged there.
         let generation = &AtomicU64::new(u64::MAX);
         let r = match offset.checked_add(data.len() as u64) {
-            Some(end) => self
+            Some(end) => match self
                 .run(true, move || async move {
                     let ch = self.channels().await?;
                     generation.fetch_min(ch.generation, Ordering::Relaxed);
                     self.write_acked(&ch, ino, offset, data).await
                 })
                 .await
-                .map(|()| end),
+            {
+                Ok(()) => Ok(end),
+                Err(e) => Err(self.classify_write_error(e, write_len(data)).await),
+            },
             None => Err(Error::Io("write past the largest file offset".into())),
         };
         let end = match r {
@@ -442,9 +446,28 @@ impl RemoteFs {
         };
         match cached {
             Some(a) => Ok(a),
-            None => self.getattr(ino).await.inspect_err(|e| {
-                let _ = self.write_errors.send((rel.to_vec(), e.kind()));
-            }),
+            None => match self.getattr(ino).await {
+                Ok(a) => Ok(a),
+                Err(e) => {
+                    let e = self.classify_write_error(e, write_len(data)).await;
+                    let _ = self.write_errors.send((rel.to_vec(), e.kind()));
+                    Err(e)
+                }
+            },
+        }
+    }
+
+    /// `DiskFull` for an `Io` write failure when the server reports less free space than the
+    /// write needed; any other error, or a `statfs` failure (no `statvfs@openssh.com`), keeps `e`.
+    // ponytail: `statvfs` is asked about the mount root; a subdirectory on another file system
+    // is not told apart. Ask about the written file's path if that ever misleads.
+    async fn classify_write_error(&self, e: Error, write_len: u32) -> Error {
+        if !matches!(e, Error::Io(_)) {
+            return e;
+        }
+        match self.statfs().await {
+            Ok(s) if s.free < u64::from(write_len) => Error::DiskFull,
+            _ => e,
         }
     }
 
@@ -687,4 +710,8 @@ impl RemoteFs {
         )
         .await;
     }
+}
+
+fn write_len(data: &[u8]) -> u32 {
+    u32::try_from(data.len()).unwrap_or(u32::MAX)
 }

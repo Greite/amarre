@@ -187,3 +187,43 @@ async fn failed_write_drops_stale_caches() {
         sha256(&data[..n])
     );
 }
+
+/// Fills the 64 MiB tmpfs mounted as the root; returns the failed write's error.
+async fn fill_small(fs: &RemoteFs) -> engine::error::Error {
+    let ino = fs.create(ROOT, b"f", 0o644, false, true).await.unwrap().ino;
+    let mut at = 0;
+    loop {
+        assert!(at < 128 * MIB, "the 64 MiB tmpfs never filled up");
+        match fs.write(ino, at as u64, &pattern(MIB, at as u64 + 1)).await {
+            Ok(_) => at += MIB,
+            Err(e) => break e,
+        }
+    }
+}
+
+async fn mount_small(server: &TestServer) -> Arc<RemoteFs> {
+    let session = open_session(server).await;
+    let root = session.resolve_root("/home/test/small").await.unwrap();
+    RemoteFs::new(session, root, true, false)
+}
+
+#[tokio::test]
+async fn disk_full_is_reported_as_disk_full() {
+    let server = TestServer::start();
+    let fs = mount_small(&server).await;
+    let mut errors = fs.on_write_error();
+    assert_eq!(fill_small(&fs).await.kind(), ErrorKind::DiskFull);
+    assert_eq!(
+        errors.try_recv().unwrap(),
+        (b"f".to_vec(), ErrorKind::DiskFull)
+    );
+}
+
+#[tokio::test]
+async fn io_failure_without_statvfs_stays_io() {
+    let server = TestServer::start_with_sftp_flags("-P statvfs");
+    let fs = mount_small(&server).await;
+    let mut errors = fs.on_write_error();
+    assert_eq!(fill_small(&fs).await.kind(), ErrorKind::Io);
+    assert_eq!(errors.try_recv().unwrap(), (b"f".to_vec(), ErrorKind::Io));
+}

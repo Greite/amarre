@@ -31,6 +31,8 @@ pub enum Error {
     Unsupported,
     #[error("no space left")]
     NoSpace,
+    #[error("remote disk full")]
+    DiskFull,
     #[error("SSH session lost")]
     SessionLost,
     #[error("mount point busy: {0}")]
@@ -55,6 +57,7 @@ pub enum ErrorKind {
     NotEmpty,
     Unsupported,
     NoSpace,
+    DiskFull,
     SessionLost,
     MountPointBusy,
     WinFspMissing,
@@ -75,6 +78,7 @@ impl Error {
             Error::NotEmpty => ErrorKind::NotEmpty,
             Error::Unsupported => ErrorKind::Unsupported,
             Error::NoSpace => ErrorKind::NoSpace,
+            Error::DiskFull => ErrorKind::DiskFull,
             Error::SessionLost => ErrorKind::SessionLost,
             Error::MountPointBusy(_) => ErrorKind::MountPointBusy,
             Error::WinFspMissing => ErrorKind::WinFspMissing,
@@ -97,6 +101,7 @@ impl ErrorKind {
             ErrorKind::NotEmpty => "error.not_empty",
             ErrorKind::Unsupported => "error.unsupported",
             ErrorKind::NoSpace => "error.no_space",
+            ErrorKind::DiskFull => "error.disk_full",
             ErrorKind::SessionLost => "error.session_lost",
             ErrorKind::MountPointBusy => "error.mount_point_busy",
             ErrorKind::WinFspMissing => "error.win_fsp_missing",
@@ -173,10 +178,18 @@ mod tests {
     }
 
     #[test]
+    fn disk_full_translations() {
+        let e = Error::DiskFull;
+        assert_eq!(e.kind(), ErrorKind::DiskFull);
+        assert_eq!(e.kind().i18n_key(), "error.disk_full");
+    }
+
+    #[test]
     fn i18n_keys() {
         assert_eq!(
             ErrorKind::HostKeyChanged.i18n_key(),
             "error.host_key_changed"
         );
+        assert_eq!(ErrorKind::DiskFull.i18n_key(), "error.disk_full");
     }
 }

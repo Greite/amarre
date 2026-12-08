@@ -42,12 +42,12 @@ fn nt(e: Error) -> NTSTATUS {
     to_ntstatus(&e)
 }
 
-/// Write path (spec §3): beyond a refused permission or a full in-memory overlay, every failure
-/// is an I/O error.
+/// Write path (spec §3): beyond a refused permission or a full in-memory overlay or remote disk,
+/// every failure is an I/O error.
 fn write_err(e: Error) -> NTSTATUS {
     match e.kind() {
         ErrorKind::PermissionDenied => STATUS_ACCESS_DENIED,
-        ErrorKind::NoSpace => STATUS_DISK_FULL,
+        ErrorKind::NoSpace | ErrorKind::DiskFull => STATUS_DISK_FULL,
         _ => STATUS_UNEXPECTED_IO_ERROR,
     }
 }
