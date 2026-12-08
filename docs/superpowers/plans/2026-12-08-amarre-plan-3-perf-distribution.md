@@ -70,7 +70,7 @@
 - **Valeurs fixées par ce plan** (constantes, nulle part ailleurs en littéral) :
   - Banc :
     - `NETEM_DELAY = 20 ms` ;
-    - seuils : `git status` à chaud < 2 s, lecture ≥ 0,8 × débit `scp`, `stat` < 30 ms (1,5 × 20 ms, médiane).
+    - seuils : `git status` à chaud < 2 s, lecture ≥ 0,8 × débit `scp`, médiane de `stat` < 1,5 × RTT. RTT = 20 ms en local ; à distance, `AMARRE_BENCH_RTT_MS` (20 ms + médiane de `ping` du client vers l'hôte Docker, mesurée par le contrôleur).
   - Updater :
     - `UPDATE_ENDPOINT = "https://github.com/Greite/amarre/releases/latest/download/latest.json"` ;
     - `UPDATE_FIRST_CHECK = 60 s`, `UPDATE_EVERY = 24 h`.
@@ -143,9 +143,10 @@
 - [ ] **Step 2 : image du banc.** `bench/Dockerfile` : `FROM amarre-test-sshd`, puis `RUN apk add --no-cache iproute2-tc git`. L'image de base vient de `crates/engine/tests/fixtures/sshd` : `bench.rs` la construit d'abord (`docker build -q -t amarre-test-sshd <fixture>`), puis `docker build -q -t amarre-bench-sshd -f bench/Dockerfile bench`.
 - [ ] **Step 3 : écrire `bench()`.**
   - **Serveur.**
-    - Si `AMARRE_BENCH_SSH=host:port` est défini, le banc utilise ce conteneur déjà lancé (cas de la VM Windows).
+    - Si `AMARRE_BENCH_SSH=host:port` est défini (client distant, cas de la VM Windows), le banc utilise ce conteneur déjà lancé et exige `AMARRE_BENCH_RTT_MS`. Il ne fait alors aucun `docker` : le contrôleur a vérifié netem sur l'hôte Docker.
     - Sinon il lance `docker run -d --cap-add NET_ADMIN -p 127.0.0.1:<port libre>:22 amarre-bench-sshd sh -c 'tc qdisc add dev eth0 root netem delay 20ms && exec /usr/sbin/sshd -D -e -h /etc/ssh/ssh_host_ed25519_key'`.
-    - Il vérifie ensuite que `docker exec <c> tc qdisc show dev eth0` contient `delay 20ms`, et supprime le conteneur au `Drop`.
+    - En local, il vérifie ensuite que `docker exec <c> tc qdisc show dev eth0` contient `delay 20ms`, et supprime le conteneur au `Drop`.
+    - Le conteneur est **toujours** publié sur `127.0.0.1` seulement. Le fixture porte des clés privées publiques et un mot de passe en clair : il ne doit jamais être joignable depuis le réseau.
   - **Données.** Préparées par `ssh -i <clé fixture> test@host` (clé `id_ed25519` copiée dans un fichier temporaire en 0600 ; sous Windows, `icacls` limite l'accès à l'utilisateur courant) :
     - `bench/repo` : dépôt git de 10 000 fichiers dans 100 dossiers, commité. Identité git passée par `GIT_AUTHOR_*`/`GIT_COMMITTER_*` dans le conteneur ;
     - `bench/big` : 1 GiB de `/dev/urandom` ;
@@ -156,7 +157,13 @@
     2. **Lecture.** Débit d'une lecture séquentielle de `big` (`io::copy` vers `io::sink`, tampon 1 MiB), sur un montage neuf pour que le cache de pages soit vide. Il est comparé au débit de `scp -P <port> -i <clé> -o StrictHostKeyChecking=no -o UserKnownHostsFile=<null> test@host:/home/test/bench/big <null>`.
     3. **stat pendant une copie.** Pendant une copie de `big` vers un fichier temporaire local, un `fs::metadata` toutes les 100 ms sur `stat/f<i>`, chaque nom n'étant touché qu'une fois. Le seuil porte sur la médiane ; p95 et max sont aussi affichés. La même série sans copie est affichée comme référence.
 - [ ] **Step 4 : mesurer la référence.** `cargo test --release -p amarre --test bench -- --ignored --nocapture`. Le résultat (tableau, machine, commit) va dans `docs/spikes.md`, nouvelle section « Banc (jalon 5) ». Un KO à cette étape est attendu et n'empêche pas de committer.
-- [ ] **Step 5 : documenter.** `CONTRIBUTING.md` : prérequis (Docker), commande, `AMARRE_BENCH_SSH` pour un client distant. Pour un client distant, lancer le conteneur avec `-p 0.0.0.0:<port>:22` et la commande `tc` ci-dessus.
+- [ ] **Step 5 : documenter.** `CONTRIBUTING.md` : prérequis (Docker), commande, client distant. Pour un client distant :
+  1. lancer le conteneur sur l'hôte Docker, publié sur `127.0.0.1:<port>` comme en local, avec la commande `tc` ci-dessus ;
+  2. vérifier netem **sur l'hôte Docker** : `docker exec <c> tc qdisc show dev eth0` ;
+  3. ouvrir depuis l'hôte Docker un tunnel SSH authentifié vers le client : `ssh -N -R 127.0.0.1:<port>:127.0.0.1:<port> <client>`, qui écoute sur la boucle locale du client ;
+  4. sur le client : `AMARRE_BENCH_SSH=127.0.0.1:<port>` et `AMARRE_BENCH_RTT_MS` ;
+  5. arrêter le tunnel puis supprimer le conteneur à la fin.
+  Le `scp` de référence passe par le même tunnel, donc le ratio de lecture reste comparable.
 - [ ] **Step 6 : commit** `test(bench): add the spec §1 benchmark against a 20 ms netem sshd`
 
 ### Task 2 : réglages macOS jusqu'aux objectifs
@@ -193,7 +200,7 @@
 - Consumes : `bench()` avec `AMARRE_BENCH_SSH` ; réglages de la Task 2.
 
 - [ ] **Step 1 : mesurer.**
-  - Le contrôleur lance le conteneur du banc, joignable depuis la VM Windows (CONTRIBUTING, Task 1).
+  - Le contrôleur lance le conteneur du banc sur le Mac (boucle locale seulement), vérifie netem sur le Mac, et ouvre le tunnel inverse vers la VM (CONTRIBUTING, Task 1). Il mesure le `ping` VM → Mac pour `AMARRE_BENCH_RTT_MS`.
   - Il construit le test du banc pour `x86_64-pc-windows-msvc` (`cargo test --release -p amarre --test bench --no-run`, en croisé ou sur la VM).
   - L'utilisateur, ou le contrôleur par la session VNC habituelle, le lance sur la VM avec `AMARRE_BENCH_SSH`.
 - [ ] **Step 2 : décider, selon les mesures** :
