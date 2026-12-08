@@ -9,4 +9,6 @@ pub mod instance;
 pub mod supervisor;
 #[cfg(any(target_os = "macos", windows))]
 pub mod ui;
+#[cfg(any(target_os = "macos", windows))]
+pub mod update;
 pub mod vault;

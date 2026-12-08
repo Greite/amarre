@@ -77,6 +77,10 @@ To unmount, send `{"type":"unmount","force":false}` or close stdin (Ctrl-D). `--
 
 Secrets only travel through stdin, never on the command line.
 
+## Updates
+
+Released builds check for a new version one minute after launch, then once a day: one HTTPS request to GitHub. A new version appears in the menu bar/tray menu; installing it asks first, downloads and verifies the signed package, unmounts every volume, then installs and restarts Amarre. Builds without the `updater` feature, such as `cargo run -p amarre`, never check.
+
 ## Known limitations
 
 - **Buffered writes on macOS.** The macOS NFS client can accept a write before sending it. If the remote disk is full, the error reaches a later call, and part of the data already accepted can be missing. `O_SYNC` writes and successful `fsync`s do guarantee the content on the server. On Windows, the error reaches `WriteFile` immediately.

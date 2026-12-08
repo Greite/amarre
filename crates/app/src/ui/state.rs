@@ -2,12 +2,14 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use engine::error::ErrorKind;
 use engine::profile::{MountTarget, Profile, Secret};
 use engine::worker::protocol::{Event, PromptAnswer, PromptKind};
 use futures::StreamExt;
+use futures::channel::oneshot;
 use gpui_kit::{AppContext, Context, EventEmitter, Task};
 use rust_i18n::t;
 use uuid::Uuid;
@@ -16,6 +18,7 @@ use crate::config::{self, Config, Settings};
 use crate::i18n::{self, error_message};
 use crate::supervisor::{Effect, Key, QUIT_GRACE, Run, Status, Supervisor, WorkerMsg};
 use crate::ui::window::apply_theme;
+use crate::update::{Available, Release, Updater};
 use crate::vault::{self, Identity, Slot};
 
 /// Delays before the retries of a launch auto-mount that failed `Unreachable`.
@@ -85,13 +88,21 @@ pub struct AppState {
     confirm_force: Option<Uuid>,
     /// False until the startup orphan cleanup is done: `mount` waits for it (`set_ready`).
     ready: bool,
-    /// Set by `quit`: no new run starts, a second `quit` does nothing.
+    /// Set by `quit` and by `install_update` once downloaded: no new run starts, a second
+    /// `quit` does nothing.
     quitting: bool,
     /// Mount points (`canonical`) whose orphan cleanup runs: their mounts wait in `after_cleanup`.
     cleaning: HashSet<PathBuf>,
     after_cleanup: Vec<Uuid>,
     /// Launch auto-mounts that retry after `Unreachable`: retries done, pending timer.
     retry: HashMap<Uuid, (usize, Task<()>)>,
+    /// Found by the periodic check; taken by `install_update`.
+    update: Option<Available>,
+    updater: Arc<dyn Updater>,
+    /// Set by `install_update` until it fails: no second install, no new offer.
+    installing: bool,
+    /// Fired once the supervisor has no run left.
+    idle: Option<oneshot::Sender<()>>,
 }
 
 impl EventEmitter<AppEvent> for AppState {}
@@ -124,6 +135,10 @@ impl AppState {
             cleaning: HashSet::new(),
             after_cleanup: Vec::new(),
             retry: HashMap::new(),
+            update: None,
+            updater: Arc::new(Release),
+            installing: false,
+            idle: None,
         }
     }
 
@@ -147,6 +162,11 @@ impl AppState {
             if self.pending_delete.remove(&key.id) {
                 self.remove_profile(key.id, cx);
             }
+        }
+        if self.supervisor.is_idle()
+            && let Some(idle) = self.idle.take()
+        {
+            let _ = idle.send(());
         }
         cx.notify();
     }
@@ -430,22 +450,122 @@ impl AppState {
         saved
     }
 
-    /// `Supervisor::shutdown` (live mounts show Unmounting), then `Shutdown::wait(QUIT_GRACE)`
-    /// off the main thread, then `AppEvent::Quit`. Runs once.
+    /// `stop_workers`, then `AppEvent::Quit`. Runs once.
     pub fn quit(&mut self, cx: &mut Context<Self>) {
         if self.quitting {
             return;
         }
-        self.quitting = true;
-        self.retry.clear();
-        let shutdown = self.supervisor.shutdown();
-        cx.notify();
-        let wait = cx.background_spawn(async move { shutdown.wait(QUIT_GRACE) });
+        let wait = self.stop_workers(cx);
         cx.spawn(async move |this, cx| {
             wait.await;
             let _ = this.update(cx, |_, cx| cx.emit(AppEvent::Quit));
         })
         .detach();
+    }
+
+    /// No new run starts; `Supervisor::shutdown` (live mounts show Unmounting), then
+    /// `Shutdown::wait(QUIT_GRACE)` off the main thread.
+    fn stop_workers(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        self.quitting = true;
+        self.retry.clear();
+        let shutdown = self.supervisor.shutdown();
+        cx.notify();
+        cx.background_spawn(async move { shutdown.wait(QUIT_GRACE) })
+    }
+
+    /// The update found by the last check.
+    pub fn available_update(&self) -> Option<&Available> {
+        self.update.as_ref()
+    }
+
+    /// A check found `a`: offered in the tray, unless an install runs.
+    pub fn offer_update(&mut self, a: Available, cx: &mut Context<Self>) {
+        if !self.installing {
+            self.update = Some(a);
+            cx.notify();
+        }
+    }
+
+    /// Downloads (signature verified) with every volume still mounted, then stops the workers
+    /// like `quit` and waits for their exit, then installs. macOS then relaunches and quits;
+    /// Windows exits in `install`. A failure shows a toast: before the stop, nothing changed;
+    /// after it, the app stays open with nothing mounted.
+    pub fn install_update(&mut self, cx: &mut Context<Self>) {
+        if self.installing || self.quitting {
+            return;
+        }
+        let Some(available) = self.update.take() else {
+            return;
+        };
+        self.installing = true;
+        cx.notify();
+        let updater = self.updater.clone();
+        cx.spawn(async move |this, cx| {
+            let download = cx.background_spawn({
+                let updater = updater.clone();
+                async move {
+                    let bytes = updater.download(&available);
+                    (available, bytes)
+                }
+            });
+            let (available, bytes) = match download.await {
+                (available, Ok(bytes)) => (available, bytes),
+                (available, Err(e)) => {
+                    let _ = this.update(cx, |s, cx| {
+                        tracing::warn!("cannot download the update: {e}");
+                        s.installing = false;
+                        s.update.get_or_insert(available);
+                        s.update_failed(t!("notify.update_download_failed"), e, cx);
+                    });
+                    return;
+                }
+            };
+            let Ok((wait, idle)) = this.update(cx, |s, cx| {
+                let wait = s.stop_workers(cx);
+                let (tx, rx) = oneshot::channel();
+                if s.supervisor.is_idle() {
+                    let _ = tx.send(());
+                } else {
+                    s.idle = Some(tx);
+                }
+                (wait, rx)
+            }) else {
+                return;
+            };
+            wait.await;
+            let _ = idle.await;
+            let installed = cx
+                .background_spawn(async move { updater.install(available, bytes) })
+                .await;
+            let _ = this.update(cx, |s, cx| match installed {
+                Ok(()) => {
+                    #[cfg(target_os = "macos")]
+                    relaunch();
+                    cx.emit(AppEvent::Quit);
+                }
+                Err(e) => {
+                    tracing::warn!("cannot install the update: {e}");
+                    s.installing = false;
+                    s.quitting = false;
+                    s.update_failed(t!("notify.update_install_failed"), e, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn update_failed(
+        &mut self,
+        title: std::borrow::Cow<'_, str>,
+        cause: String,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(AppEvent::Notify(Notice {
+            tag: "update".into(),
+            title: title.into_owned(),
+            body: cause,
+        }));
+        cx.notify();
     }
 
     /// Tests (Tasks 8 and 14): `fake_start`, `last_start`, `replies`.
@@ -660,6 +780,21 @@ pub(crate) fn cleanup_orphan(path: &Path) {
         if let Err(e) = result {
             tracing::warn!("cannot clean up the orphan mount {}: {e}", path.display());
         }
+    }
+}
+
+/// Reopens the replaced bundle once this process is gone. Outside a bundle (no check runs
+/// there), nothing to reopen.
+#[cfg(target_os = "macos")]
+fn relaunch() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(bundle) = crate::update::bundle(&exe) else {
+        return;
+    };
+    if let Err(e) = crate::update::relaunch_command(bundle, std::process::id()).spawn() {
+        tracing::warn!("cannot relaunch {}: {e}", bundle.display());
     }
 }
 
@@ -1266,5 +1401,90 @@ mod tests {
         let result = state.update(cx, |s, cx| s.add_profiles(vec![profile("a")], cx));
         assert!(result.is_err());
         assert!(state.read_with(cx, |s, _| s.config.profiles.is_empty()));
+    }
+
+    struct FakeUpdater {
+        download: Result<Vec<u8>, String>,
+        installed: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Updater for FakeUpdater {
+        fn download(&self, _: &Available) -> Result<Vec<u8>, String> {
+            self.download.clone()
+        }
+
+        fn install(&self, _: Available, _: Vec<u8>) -> Result<(), String> {
+            self.installed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// A mounted profile, an update on offer and a fake updater whose download gives `download`.
+    fn offer(
+        cx: &mut TestAppContext,
+        download: Result<Vec<u8>, String>,
+    ) -> (Fixture, Profile, Arc<std::sync::atomic::AtomicBool>) {
+        let a = profile("a");
+        let f = Fixture::new(cx, vec![a.clone()]);
+        fake_start(&f, cx, Run::Mount, &a, false);
+        f.send(cx, key(&a, Run::Mount), mounted());
+        let installed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let updater = Arc::new(FakeUpdater {
+            download,
+            installed: installed.clone(),
+        });
+        f.state.update(cx, |s, cx| {
+            s.updater = updater;
+            s.offer_update(Available::fake("2026.12.1"), cx);
+        });
+        (f, a, installed)
+    }
+
+    #[gpui_kit::test]
+    fn download_failure_keeps_mounts(cx: &mut TestAppContext) {
+        let (f, a, installed) = offer(cx, Err("offline".into()));
+        f.state.update(cx, |s, cx| s.install_update(cx));
+        cx.run_until_parked();
+        assert!(matches!(
+            f.state.read_with(cx, |s, _| s.status(a.id)),
+            Status::Mounted { .. }
+        ));
+        assert!(!installed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(f.events.borrow().iter().any(|e| matches!(
+            e,
+            AppEvent::Notify(n) if n.tag == "update"
+        )));
+        // Still on offer, and quitting still works.
+        assert!(f.state.read_with(cx, |s, _| s.available_update().is_some()));
+        f.state.update(cx, |s, cx| s.quit(cx));
+        assert_eq!(
+            f.state.read_with(cx, |s, _| s.status(a.id)),
+            Status::Unmounting
+        );
+    }
+
+    #[gpui_kit::test]
+    fn install_waits_for_workers(cx: &mut TestAppContext) {
+        let (f, a, installed) = offer(cx, Ok(vec![1, 2, 3]));
+        f.state.update(cx, |s, cx| s.install_update(cx));
+        cx.run_until_parked();
+        assert_eq!(
+            f.state.read_with(cx, |s, _| s.status(a.id)),
+            Status::Unmounting
+        );
+        assert!(!installed.load(std::sync::atomic::Ordering::SeqCst));
+        f.send(cx, key(&a, Run::Mount), state(MountState::Unmounted));
+        cx.run_until_parked();
+        assert!(!installed.load(std::sync::atomic::Ordering::SeqCst));
+        f.send(cx, key(&a, Run::Mount), WorkerMsg::Exited);
+        cx.run_until_parked();
+        assert!(installed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            f.events
+                .borrow()
+                .iter()
+                .any(|e| matches!(e, AppEvent::Quit))
+        );
     }
 }

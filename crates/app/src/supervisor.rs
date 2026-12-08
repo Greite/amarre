@@ -343,6 +343,11 @@ impl Supervisor {
         self.runs.contains_key(&key)
     }
 
+    /// No run left: every worker has exited.
+    pub fn is_idle(&self) -> bool {
+        self.runs.is_empty()
+    }
+
     pub fn apply(&mut self, key: Key, msg: WorkerMsg) -> Vec<Effect> {
         let event = match msg {
             WorkerMsg::Event(event) => event,

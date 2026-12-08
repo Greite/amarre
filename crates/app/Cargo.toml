@@ -6,6 +6,9 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/Greite/amarre"
 publish = false
 
+[features]
+updater = ["dep:cargo-packager-updater"]
+
 [dependencies]
 engine = { path = "../engine" }
 tokio = { version = "1", features = ["full"] }
@@ -30,6 +33,7 @@ windows-version = "=0.1.7"
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 auto-launch = "0.6"
+cargo-packager-updater = { version = "=0.2.3", optional = true }
 gpui-kit = "=0.12.0"
 tray-icon = "=0.27.0"
 

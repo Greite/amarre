@@ -359,6 +359,39 @@ pub fn open_discard(
     });
 }
 
+/// Asked from the tray: "Install" (also Enter) runs `install_update`, Cancel keeps the offer.
+pub fn open_update(state: &Entity<AppState>, version: String, window: &mut Window, cx: &mut App) {
+    let state = state.clone();
+    window.open_alert_dialog(cx, move |a, _, _| {
+        let install = {
+            let state = state.clone();
+            Rc::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                state.update(cx, |s, cx| s.install_update(cx));
+                true
+            })
+        };
+        let on_click = install.clone();
+        a.entrance(DialogEntrance::None)
+            .title(SharedString::from(t!(
+                "prompt.update_title",
+                version = version
+            )))
+            .description(SharedString::from(t!("prompt.update_body")))
+            .on_ok(move |e, window, cx| install(e, window, cx))
+            .footer(footer(
+                |_, _, _| true,
+                Button::new("install")
+                    .primary()
+                    .label(t!("prompt.install"))
+                    .on_click(move |e, window, cx| {
+                        if on_click(e, window, cx) {
+                            window.close_dialog(cx);
+                        }
+                    }),
+            ))
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use engine::error::ErrorKind;

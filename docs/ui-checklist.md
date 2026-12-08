@@ -252,3 +252,6 @@ Use a mounted profile exporting a disposable 64 MiB VHD through local sshd, prov
 - [ ] Windows update (passive install) on a VM without WinFsp: no UAC prompt.
 - [ ] Windows installer: SmartScreen warns about an unrecognized app (the installer is not signed); this is expected.
 - [ ] Windows uninstall: Amarre's files and shortcuts are removed. Known limit, not fixed: the launch-at-login `Run` value stays in the registry.
+- [ ] Updater (release built with `--features updater`, older version installed): about a minute after launch the tray shows "Update to <version>…" above "Quit"; the dialog shows Cancel and Install, and Cancel keeps the entry.
+- [ ] Updater, network cut before clicking Install: an error toast and notification appear, every volume stays mounted, and the tray entry stays.
+- [ ] Updater, Install with a mounted profile: the volume unmounts, then macOS replaces `/Applications/Amarre.app` and reopens it on the new version; Windows runs the passive installer (progress bar, no UAC) and restarts Amarre.

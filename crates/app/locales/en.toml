@@ -35,6 +35,8 @@ vault_failed = "The saved secret of %{name} could not be updated"
 save_failed = "The settings could not be saved"
 config_recovered = "The settings file could not be read"
 config_recovered_body = "It was set aside as %{path}. Amarre starts with empty settings."
+update_download_failed = "The update could not be downloaded"
+update_install_failed = "The update could not be installed"
 
 [menu]
 quit = "Quit Amarre"
@@ -71,6 +73,7 @@ import_many = "Import %{count} hosts"
 unmount_all = "Unmount All"
 open = "Open Amarre…"
 quit = "Quit"
+update = "Update to %{version}…"
 
 [form]
 mount_example = "server"
@@ -163,6 +166,9 @@ force = "Force"
 discard_title = "Unsaved changes"
 discard_body = "Your changes to %{name} will be lost."
 discard = "Discard changes"
+update_title = "Update Amarre to %{version}?"
+update_body = "All volumes will be unmounted and Amarre will restart."
+install = "Install"
 
 [settings]
 title = "Settings"

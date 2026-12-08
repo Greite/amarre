@@ -84,6 +84,9 @@ pub fn run(background: bool) -> ! {
         Ok(exe) => exe,
         Err(e) => fail(&format!("cannot locate the executable: {e}")),
     };
+    // Outside a bundle, the macOS updater would replace the executable's directory.
+    #[cfg(feature = "updater")]
+    let check_updates = cfg!(windows) || crate::update::bundle(&exe).is_some();
 
     // 4. GPUI. A full channel means a wake-up is already pending: a flood of connections
     // queues nothing more.
@@ -155,6 +158,10 @@ pub fn run(background: bool) -> ! {
         })
         .detach();
         let _ = shared.set(state.clone());
+        #[cfg(feature = "updater")]
+        if check_updates {
+            watch_updates(&state, cx);
+        }
 
         // 5. Orphans left by a crash are cleaned up before any auto mount.
         #[cfg(target_os = "macos")]
@@ -193,6 +200,32 @@ pub fn run(background: bool) -> ! {
         }
     });
     std::process::exit(0)
+}
+
+/// `update::check` after `UPDATE_FIRST_CHECK`, then every `UPDATE_EVERY`. A failed check is
+/// logged and changes nothing.
+#[cfg(feature = "updater")]
+fn watch_updates(state: &Entity<AppState>, cx: &mut App) {
+    use crate::update::{self, UPDATE_EVERY, UPDATE_FIRST_CHECK};
+
+    let state = state.downgrade();
+    cx.spawn(async move |cx| {
+        let mut delay = UPDATE_FIRST_CHECK;
+        loop {
+            cx.background_executor().timer(delay).await;
+            delay = UPDATE_EVERY;
+            match cx.background_spawn(async { update::check() }).await {
+                Ok(Some(a)) => {
+                    if state.update(cx, |s, cx| s.offer_update(a, cx)).is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => tracing::info!("update check failed: {e}"),
+            }
+        }
+    })
+    .detach();
 }
 
 /// `<dir>/app.<date>.log`, daily rotation, `LOG_FILES` files, like the worker.

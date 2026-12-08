@@ -34,6 +34,8 @@ jobs:
       - name: Probe sshd
         run: ci/setup-sshd-macos.sh
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The updater feature only builds on macOS and Windows.
+      - run: cargo clippy -p amarre --all-targets --features updater -- -D warnings
       # Docker-backed engine integration tests run on Linux; real mounts use local sshd.
       - run: cargo test --workspace --lib
       - run: cargo test -p engine --test macos_mount
@@ -69,6 +71,7 @@ jobs:
         shell: pwsh
         run: ci/setup-sshd-windows.ps1
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy -p amarre --all-targets --features updater -- -D warnings
       - run: cargo test --workspace --lib
       - run: cargo test -p winfsp-ffi
       - run: cargo test -p engine --test winfsp_mount -- --include-ignored

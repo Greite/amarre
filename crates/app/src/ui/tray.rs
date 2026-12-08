@@ -14,9 +14,10 @@ use uuid::Uuid;
 
 use crate::supervisor::Status;
 use crate::ui::app::APP_NAME;
+use crate::ui::prompts;
 use crate::ui::state::{AppEvent, AppState};
 use crate::ui::status::status_view;
-use crate::ui::window::open_main_window;
+use crate::ui::window::{open_in_main_window, open_main_window};
 
 const SIZE: u32 = 32;
 /// Ring centered in the icon; the badge dot sits in the bottom-right corner, at pixel (DOT, DOT).
@@ -31,6 +32,7 @@ const DOT_GAP: f32 = 8.0;
 const UNMOUNT_ALL: &str = "amarre.unmount_all";
 const OPEN: &str = "amarre.open";
 const QUIT: &str = "amarre.quit";
+const UPDATE: &str = "amarre.update";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -97,8 +99,8 @@ pub fn icon_rgba(badge: bool) -> Vec<u8> {
 
 struct Tray {
     icon: TrayIcon,
-    /// (locale, entries) of the current menu.
-    menu: Option<(String, Vec<Entry>)>,
+    /// (locale, entries, update version) of the current menu.
+    menu: Option<(String, Vec<Entry>, Option<String>)>,
     badge: Option<bool>,
 }
 
@@ -144,21 +146,23 @@ pub fn install(state: &Entity<AppState>, cx: &mut App) {
 }
 
 fn refresh(tray: &RefCell<Option<Tray>>, state: &Entity<AppState>, cx: &mut App) {
-    let (entries, badge) = {
+    let (entries, badge, update) = {
         let s = state.read(cx);
         let status = |id| s.status(id);
         (
             entries(&s.config.profiles, status),
             badge(&s.config.profiles, status),
+            s.available_update().map(|a| a.version.clone()),
         )
     };
     let mut tray = tray.borrow_mut();
     let Some(tray) = tray.as_mut() else {
         return;
     };
-    let menu = (rust_i18n::locale().to_string(), entries);
+    let menu = (rust_i18n::locale().to_string(), entries, update);
     if tray.menu.as_ref() != Some(&menu) {
-        tray.icon.set_menu(Some(Box::new(build_menu(&menu.1))));
+        tray.icon
+            .set_menu(Some(Box::new(build_menu(&menu.1, menu.2.as_deref()))));
         tray.menu = Some(menu);
         #[cfg(target_os = "macos")]
         crate::ui::app::set_app_menus(cx);
@@ -177,7 +181,16 @@ fn refresh(tray: &RefCell<Option<Tray>>, state: &Entity<AppState>, cx: &mut App)
     }
 }
 
-fn build_menu(entries: &[Entry]) -> Menu {
+/// The items after the last separator: "Update to <version>…" if `update`, then "Quit".
+fn last_items(update: Option<&str>) -> Vec<(&'static str, String)> {
+    let update = update.map(|version| (UPDATE, t!("tray.update", version = version).into_owned()));
+    update
+        .into_iter()
+        .chain([(QUIT, t!("tray.quit").into_owned())])
+        .collect()
+}
+
+fn build_menu(entries: &[Entry], update: Option<&str>) -> Menu {
     let menu = Menu::new();
     for (i, e) in entries.iter().enumerate() {
         let accelerator = (cfg!(target_os = "macos") && i < 9)
@@ -193,9 +206,12 @@ fn build_menu(entries: &[Entry]) -> Menu {
         &MenuItem::with_id(UNMOUNT_ALL, t!("tray.unmount_all"), true, None),
         &MenuItem::with_id(OPEN, t!("tray.open"), true, None),
         &PredefinedMenuItem::separator(),
-        &MenuItem::with_id(QUIT, t!("tray.quit"), true, None),
     ])
     .expect("tray menu");
+    for (id, label) in last_items(update) {
+        menu.append(&MenuItem::with_id(id, label, true, None))
+            .expect("tray menu");
+    }
     menu
 }
 
@@ -204,6 +220,14 @@ fn on_click(id: &MenuId, state: &Entity<AppState>, cx: &mut App) {
         UNMOUNT_ALL => state.update(cx, |s, cx| s.unmount_all(cx)),
         OPEN => open_main_window(state, cx),
         QUIT => state.update(cx, |s, cx| s.quit(cx)),
+        UPDATE => {
+            let version = state.read(cx).available_update().map(|a| a.version.clone());
+            if let Some(version) = version {
+                open_in_main_window(state, cx, move |state, window, cx| {
+                    prompts::open_update(state, version, window, cx)
+                });
+            }
+        }
         other => {
             if let Ok(id) = Uuid::parse_str(other) {
                 state.update(cx, |s, cx| s.toggle(id, cx));
@@ -325,5 +349,18 @@ mod tests {
         assert_eq!(alpha(&badged, 16, 16), 0);
         // The ring itself is drawn.
         assert_eq!(alpha(&plain, 16, 5), 255);
+    }
+
+    #[test]
+    fn tray_shows_update_only_when_available() {
+        let ids = |update| {
+            last_items(update)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(None), [QUIT]);
+        assert_eq!(ids(Some("2026.12.1")), [UPDATE, QUIT]);
+        assert!(last_items(Some("2026.12.1"))[0].1.contains("2026.12.1"));
     }
 }

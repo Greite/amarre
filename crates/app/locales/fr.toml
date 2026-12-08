@@ -35,6 +35,8 @@ vault_failed = "Impossible de mettre à jour le secret enregistré de %{name}"
 save_failed = "Impossible d'enregistrer les réglages"
 config_recovered = "Le fichier de réglages est illisible"
 config_recovered_body = "Il a été mis de côté sous %{path}. Amarre démarre avec des réglages vides."
+update_download_failed = "Impossible de télécharger la mise à jour"
+update_install_failed = "Impossible d'installer la mise à jour"
 
 [menu]
 quit = "Quitter Amarre"
@@ -71,6 +73,7 @@ import_many = "Importer %{count} hôtes"
 unmount_all = "Tout démonter"
 open = "Ouvrir Amarre…"
 quit = "Quitter"
+update = "Mettre à jour vers %{version}…"
 
 [form]
 mount_example = "serveur"
@@ -163,6 +166,9 @@ force = "Forcer"
 discard_title = "Modifications non enregistrées"
 discard_body = "Les modifications de %{name} seront perdues."
 discard = "Abandonner les modifications"
+update_title = "Mettre à jour Amarre vers %{version} ?"
+update_body = "Tous les volumes seront démontés et Amarre redémarrera."
+install = "Installer"
 
 [settings]
 title = "Réglages"
