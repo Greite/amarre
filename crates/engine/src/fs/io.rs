@@ -394,7 +394,9 @@ impl RemoteFs {
                 .await
             {
                 Ok(()) => Ok(end),
-                Err(e) => Err(self.classify_write_error(e, write_len(data)).await),
+                Err(e) => Err(self
+                    .classify_write_error(e, u32::try_from(data.len()).unwrap_or(u32::MAX))
+                    .await),
             },
             None => Err(Error::Io("write past the largest file offset".into())),
         };
@@ -445,14 +447,9 @@ impl RemoteFs {
         };
         match cached {
             Some(a) => Ok(a),
-            None => match self.getattr(ino).await {
-                Ok(a) => Ok(a),
-                Err(e) => {
-                    let e = self.classify_write_error(e, write_len(data)).await;
-                    let _ = self.write_errors.send((rel.to_vec(), e.kind()));
-                    Err(e)
-                }
-            },
+            None => self.getattr(ino).await.inspect_err(|e| {
+                let _ = self.write_errors.send((rel.to_vec(), e.kind()));
+            }),
         }
     }
 
@@ -711,8 +708,4 @@ impl RemoteFs {
         )
         .await;
     }
-}
-
-fn write_len(data: &[u8]) -> u32 {
-    u32::try_from(data.len()).unwrap_or(u32::MAX)
 }
