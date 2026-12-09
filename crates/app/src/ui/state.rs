@@ -523,7 +523,11 @@ impl AppState {
                     return;
                 }
             };
-            let Ok((wait, idle)) = this.update(cx, |s, cx| {
+            // Quit chosen during the download wins: no install, no relaunch.
+            let Ok(Some((wait, idle))) = this.update(cx, |s, cx| {
+                if s.quitting {
+                    return None;
+                }
                 let wait = s.stop_workers(cx);
                 let (tx, rx) = oneshot::channel();
                 if s.supervisor.is_idle() {
@@ -531,7 +535,7 @@ impl AppState {
                 } else {
                     s.idle = Some(tx);
                 }
-                (wait, rx)
+                Some((wait, rx))
             }) else {
                 return;
             };
@@ -1489,5 +1493,20 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, AppEvent::Quit))
         );
+    }
+
+    /// Quit chosen while the download runs: the download finishes, nothing is installed.
+    #[gpui_kit::test]
+    fn quit_during_download_wins(cx: &mut TestAppContext) {
+        let (f, a, installed) = offer(cx, Ok(vec![1, 2, 3]));
+        f.state.update(cx, |s, cx| {
+            s.install_update(cx);
+            s.quit(cx);
+        });
+        cx.run_until_parked();
+        f.send(cx, key(&a, Run::Mount), state(MountState::Unmounted));
+        f.send(cx, key(&a, Run::Mount), WorkerMsg::Exited);
+        cx.run_until_parked();
+        assert!(!installed.load(std::sync::atomic::Ordering::SeqCst));
     }
 }
