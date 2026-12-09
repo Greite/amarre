@@ -66,8 +66,12 @@ impl Server {
                 .expect("AMARRE_BENCH_SSH=host:port");
             return Self {
                 host: host.into(),
-                port: port.parse().unwrap(),
-                rtt: Duration::from_millis(rtt.parse().unwrap()),
+                port: port.parse().unwrap_or_else(|e| {
+                    panic!("AMARRE_BENCH_SSH: expected host:port with a numeric port: {e}")
+                }),
+                rtt: Duration::from_millis(rtt.parse().unwrap_or_else(|e| {
+                    panic!("AMARRE_BENCH_RTT_MS: expected an integer in milliseconds: {e}")
+                })),
                 key,
                 container: None,
             };
@@ -256,7 +260,9 @@ fn private_key() -> TempPath {
     let file = tempfile::NamedTempFile::new().unwrap();
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/tests/fixtures/sshd/id_ed25519");
-    fs::write(file.path(), fs::read(fixture).unwrap()).unwrap();
+    // A CRLF checkout (git autocrlf on Windows) breaks ssh key parsing.
+    let key = fs::read_to_string(fixture).unwrap().replace("\r\n", "\n");
+    fs::write(file.path(), key).unwrap();
     #[cfg(windows)]
     {
         let user = std::env::var("USERNAME").unwrap();

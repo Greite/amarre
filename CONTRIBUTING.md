@@ -93,7 +93,7 @@ The container is published on `127.0.0.1` only: the fixture ships public private
 
 To bench a remote client (e.g. a Windows VM) against a Docker host:
 
-1. On the Docker host, start the container on `127.0.0.1:<port>` with the same command as `bench.rs`: `docker run -d --cap-add NET_ADMIN -p 127.0.0.1:<port>:22 amarre-bench-sshd sh -c 'tc qdisc add dev eth0 root netem delay 20ms && exec /usr/sbin/sshd -D -e -h /etc/ssh/ssh_host_ed25519_key'`.
+1. On the Docker host, build the images from the repository root (`docker build -t amarre-test-sshd crates/engine/tests/fixtures/sshd` then `docker build -t amarre-bench-sshd bench`), then start the container on `127.0.0.1:<port>` with the same command as `bench.rs`: `docker run -d --cap-add NET_ADMIN -p 127.0.0.1:<port>:22 amarre-bench-sshd sh -c 'tc qdisc add dev eth0 root netem delay 20ms && exec /usr/sbin/sshd -D -e -h /etc/ssh/ssh_host_ed25519_key'`.
 2. Check netem on the Docker host: `docker exec <container> tc qdisc show dev eth0` shows `delay 20ms`.
 3. From the Docker host, open an authenticated tunnel to the client: `ssh -N -R 127.0.0.1:<port>:127.0.0.1:<port> <client>`. It listens on the client's loopback only.
 4. On the client, set `AMARRE_BENCH_SSH=127.0.0.1:<port>` and `AMARRE_BENCH_RTT_MS` (20 + the median `ping` from the client to the Docker host), then run the command above. The bench runs no `docker` command in this mode.
