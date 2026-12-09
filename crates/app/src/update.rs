@@ -27,8 +27,9 @@ pub struct Available {
     update: Update,
 }
 
-/// Blocking. Windows installs in passive mode: the NSIS installer skips the WinFsp chain, so an
-/// update never prompts UAC.
+/// Blocking. Windows installs in passive mode (`/P /R`): the NSIS installer skips the WinFsp
+/// chain, so an update never prompts UAC; `/NS` keeps it from recreating the shortcuts the user
+/// removed.
 #[cfg(feature = "updater")]
 pub fn check() -> Result<Option<Available>, String> {
     let version = env!("CARGO_PKG_VERSION")
@@ -38,7 +39,7 @@ pub fn check() -> Result<Option<Available>, String> {
         endpoints: vec![UPDATE_ENDPOINT.parse().map_err(|e| format!("{e}"))?],
         pubkey: UPDATE_PUBKEY.into(),
         windows: Some(WindowsConfig {
-            installer_args: None,
+            installer_args: Some(vec!["/NS".into()]),
             install_mode: Some(WindowsUpdateInstallMode::Passive),
         }),
     };
