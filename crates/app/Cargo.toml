@@ -56,6 +56,10 @@ gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] 
 [package.metadata.packager]
 product-name = "Amarre"
 identifier = "io.github.greite.amarre"
+# The NSIS installer's registry key (Software\<publisher>\Amarre) and the publisher shown by
+# Windows: fixed before the first release, never changed after.
+publisher = "Amarre"
+description = "Mount a remote SSH/SFTP folder as a local volume on macOS and Windows."
 out-dir = "../../dist"
 binaries = [{ path = "amarre", main = true }]
 icons = ["icons/*.png"]
