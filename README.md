@@ -121,4 +121,4 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) to report a bug or propose a change, [`
 
 Amarre is licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 
-On Windows, Amarre uses WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos ([github.com/winfsp/winfsp](https://github.com/winfsp/winfsp)), licensed under GPLv3 with a FLOSS exception. Amarre loads the WinFsp DLL installed on the machine at runtime.
+On Windows, Amarre uses WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos ([github.com/winfsp/winfsp](https://github.com/winfsp/winfsp)), licensed under GPLv3 with a FLOSS exception. Amarre loads the WinFsp DLL installed on the machine at runtime. The Windows installer includes the unmodified WinFsp 2.2 installer (`winfsp-2.2.26323.msi`); its source code is at [github.com/winfsp/winfsp/tree/v2.2](https://github.com/winfsp/winfsp/tree/v2.2).
