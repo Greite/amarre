@@ -238,7 +238,7 @@ Checks without a platform prefix run on both platforms: check them only once bot
 - Windows date: 2026-12-09.
 - Windows gate 3 result and notes: passed after one fix.
   - Setup: the OpenSSH server ran on another machine of the local network. The dialog checks used the VM's own sshd. "Reduce motion" is Windows' Animation effects, switched off while Amarre ran. The network cut was an outbound firewall rule blocking `amarre.exe` except on the local network, so the mounted volume stayed connected.
-  - The checks without a platform prefix passed on Windows first, then on macOS.
+  - The checks without a platform prefix passed on Windows first, then on macOS, except the toast entrance under "Reduce motion" (known limit), not checked on Windows.
   - Fixed and retested: About's third-party licence list did not scroll vertically, because the dialog body took the mouse wheel. Fixed in 2026.12.1.
   - N/A on Windows: the force-unmount dialog (none on Windows) and the AZERTY known limit (macOS only). The toast entrance under "Reduce motion" (known limit) was not re-checked.
   - Uninstall also: the uninstaller offers to close a running Amarre; `%APPDATA%\amarre` (configuration and logs) is kept.
@@ -255,7 +255,8 @@ Checks without a platform prefix run on both platforms: check them only once bot
   - Setup: the same OpenSSH server. The dialog checks used the Windows VM's sshd: its `known_hosts` lines removed for the unknown host, a fake ed25519 line for the changed key. "Reduce motion" was switched in System Settings; `defaults write` does not reach a running app. The network cut was a local HTTPS proxy passed at launch (`open --env HTTPS_PROXY=…`) and switched to refuse connections; the SFTP connection does not use it.
   - Gatekeeper: with the quarantine attribute set, the DMG and the app were accepted as "Notarized Developer ID"; the first launch showed the usual "downloaded from the Internet" prompt, with Apple's malware check passed.
   - The bundle check ran on the released bundle (built by `cargo packager` in the release workflow), not on a local `dist/Amarre.app`. Notifications were off for Amarre in System Settings (an earlier choice): turned on for the check, then off again.
-  - Not run: the x86_64 DMG (no Intel Mac); the toast entrance under "Reduce motion" (known limit).
+  - Not run: the x86_64 DMG (no Intel Mac).
+  - The toast entrance under "Reduce motion" does not reproduce the known limit on macOS. The settings-save failure toast was recorded at 60 fps: without "Reduce motion" it slides in over about 15 frames; with it, the toast appears complete and in its final place in a single frame, with no slide and no fade.
   - A quarantined copy not moved by the Finder runs translocated and, like the DMG, shows no update entry.
   - Minor, for later:
     - System notifications and the Notifications settings show a blank grey icon instead of the app icon.
