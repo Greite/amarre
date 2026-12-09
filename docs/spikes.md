@@ -235,3 +235,18 @@ Réglage retenu (décision R6 de l'utilisateur, changement de spec §3/§4) : `C
 - Gardé : `git status` à chaud passe de 30 s à 0,75 s (facteur 40). Les trois seuils sont atteints : arrêt des réglages.
 - Règle des 5 % : la médiane de `stat` pendant une copie monte de 7 à 10 % et le rapport lecture/scp baisse de 5 à 7 % (le débit de lecture absolu monte de 6 %, c'est `scp` qui monte de 12 à 15 %). Le TTL ne touche ni la lecture ni ces `stat` (chaque nom `stat/f*` n'est interrogé qu'une fois, donc toujours absent du cache) : écarts attribués au bruit du banc, non démontré. La marge de `stat` pendant une copie reste faible (29,0–29,7 ms pour 30 ms) et le run 2 a une traîne forte (p95 552 ms, max 1,4 s).
 - Durée du banc : environ 15 min.
+
+### Banc Windows (Task 3 du plan 3)
+
+Méthode : conteneur du banc (`netem delay 20ms` vérifié) sur un Raspberry Pi 4 relié en filaire au LAN, publié sur sa boucle locale, puis tunnel SSH inverse vers une VM Windows 11 ; `AMARRE_BENCH_RTT_MS` = 20 + médiane de `ping` VM → Pi (0,6 ms), soit 21 ms. Binaire du banc construit par la CI pour `x86_64-pc-windows-msvc`. Pourquoi pas le Wi-Fi : un premier run depuis un Mac en Wi-Fi (RTT 44 ms, p95 du ping au-delà de 100 ms) donnait un `git status` de 3,9 s, une lecture à 0,50 × scp et un `stat` gonflé, pollués par le lien. Pourquoi pas l'hyperviseur hôte de la VM : son noyau n'a pas `sch_netem`.
+
+| Mesure | Filaire, `READ_INFLIGHT` = 4 (run 1) | Filaire, 4 (run 2) | Filaire, 8 | Filaire, 16 | Seuil | macOS boucle locale, 8 | macOS, 4 (Task 2, runs 1/2) |
+|---|---|---|---|---|---|---|---|
+| git status (à chaud) | 1 684 ms | 1 634 ms | 1 609 ms | 1 618 ms | < 2 000 ms | 717 ms | 752 / 756 ms |
+| scp de `big` | 38,0 Mio/s | 39,8 Mio/s | 38,9 Mio/s | 39,7 Mio/s | - | 59,0 Mio/s | 64,4 / 62,8 Mio/s |
+| lecture séquentielle | 25,2 Mio/s (0,66 ×) KO | 25,6 Mio/s (0,64 ×) KO | 32,4 Mio/s (0,83 ×) OK | 32,7 Mio/s (0,82 ×) OK | ≥ 0,8 × scp | 69,9 Mio/s (1,18 ×) | 1,39 / 1,43 × |
+| stat pendant une copie (médiane) | 27,9 ms | 29,6 ms | 31,3 ms | 35,3 ms KO | < 31,5 ms (Windows), < 30 ms (macOS) | 29,5 ms | 29,7 / 29,0 ms |
+
+- Diagnostic CPU (`top` sur le Pi, échantillons de 2 s ; le `scp` d'OpenSSH passe par SFTP, les deux phases font tourner `sftp-server`) : pendant le `scp`, le `ssh` du tunnel prend 96 à 99 % d'un cœur (scp est plafonné par le Pi) ; pendant la lecture d'Amarre, environ 43 % pour le tunnel, 43 % pour `sshd`, 16 % pour `sftp-server`, 55 à 68 % d'inactivité. Le Pi n'est pas le goulot de la lecture : le rapport 0,64 vient d'Amarre et de WinFsp (et il est sous-estimé, `scp` étant lui-même plafonné).
+- Cause : sans le Cache Manager, WinFsp remet au worker une lecture synchrone à la fois (le client NFS de macOS en envoie plusieurs en parallèle). Les octets en vol par RTT sont donc bornés par `READ_INFLIGHT` × `read_len` (environ 255 Kio avec OpenSSH), soit 1 Mio à 4 ; `scp`/`sftp` en garde 2 Mio (64 × 32 Kio).
+- Décision (R15) : `READ_INFLIGHT` = 8 sous Windows, 4 ailleurs. À 8, les trois seuils sont atteints (marge de `stat` faible : 31,3 ms pour 31,5) ; 16 n'apporte rien (plafond côté serveur) et fait échouer `stat` ; sous macOS, 8 fait baisser la lecture de 1,39–1,43 à 1,18 × scp, d'où la constante par plateforme. Cache Manager non retenu (il exigerait une invalidation non spécifiée) ; chemin asynchrone de WinFsp non nécessaire (`git status` à 1,6 s avec les 16 threads du dispatcher).

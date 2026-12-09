@@ -101,6 +101,9 @@ To bench a remote client (e.g. a Windows VM) against a Docker host:
 
 The reference `scp` goes through the same tunnel, so the read ratio stays comparable.
 
+- The bench binary embeds compile-time paths (`CARGO_BIN_EXE_amarre`, and the fixture key through `CARGO_MANIFEST_DIR`): run it from the tree it was built in, or recreate that path on the client.
+- On Windows, OpenSSH for Windows 9.5's `ssh.exe`/`scp.exe` hang when spawned with piped stdout/stderr outside an interactive session (e.g. over an SSH session): start the bench from the interactive desktop session (the console, or a scheduled task with `/it`).
+
 ## Tests
 
 - A bug fix comes with a test that fails without it.

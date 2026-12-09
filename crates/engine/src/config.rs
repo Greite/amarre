@@ -77,8 +77,8 @@ pub const UNMOUNT_RETRY: Duration = Duration::from_secs(1);
 pub const MOUNT_NFS_OPTIONS: &str =
     "locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5";
 
-// ponytail: synchronous callbacks; use STATUS_PENDING and FspFileSystemSendResponse
-// only if Plan 3 profiling shows saturated dispatcher threads.
+// ponytail: synchronous callbacks suffice (milestone 5 bench: warm git status 1.6 s < 2 s at
+// 21 ms RTT); STATUS_PENDING and FspFileSystemSendResponse only if dispatcher threads saturate.
 pub const WINFSP_DISPATCHER_THREADS: u32 = 16;
 /// Upper bound for the total bytes served in one WinFsp Read callback.
 pub const WINFSP_READ_MAX: u32 = 8 * 1024 * 1024;
