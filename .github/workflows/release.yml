@@ -212,4 +212,4 @@ jobs:
             }' > latest.json
           cat latest.json
       # A draft is invisible to releases/latest until published by hand.
-      - run: gh release create "$TAG" --draft --verify-tag --notes-from-tag artifacts/* latest.json
+      - run: gh release create "$TAG" --draft --verify-tag --title "Amarre $VERSION" --notes-from-tag artifacts/* latest.json
