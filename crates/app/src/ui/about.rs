@@ -185,4 +185,26 @@ mod tests {
         assert!(THIRD_PARTY.contains("Contributors to the OpenEXR Project"));
         assert!(THIRD_PARTY.contains("the respective contributors, as shown by the AUTHORS file"));
     }
+
+    #[test]
+    fn mit_template_only_for_crates_without_an_upstream_notice() {
+        // MIT requires the copyright notice: the SPDX template cargo-about falls back to is only
+        // acceptable for crates that publish none (about.toml).
+        let templated: Vec<_> = THIRD_PARTY
+            .split("\n==== ")
+            .filter(|block| block.contains("<copyright holders>"))
+            .flat_map(|block| block.lines().filter_map(|line| line.strip_prefix("- ")))
+            .filter_map(|krate| krate.split_once(' ').map(|(name, _)| name))
+            .collect();
+        assert_eq!(
+            templated,
+            [
+                "block2",
+                "objc2-encode",
+                "objc2-foundation",
+                "objc2",
+                "seahash"
+            ]
+        );
+    }
 }
