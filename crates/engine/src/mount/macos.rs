@@ -28,17 +28,44 @@ pub fn mount_nfs_args(port: u16, export: &str, target: &Path, read_only: bool) -
     ]
 }
 
-/// Parses `<source> on <target> (<fstype>, <flags>…)` lines. Split on the first ` on ` and
-/// the last ` (`: the target may hold spaces.
+/// Longest export, in bytes: a file name (`NAME_MAX`).
+const EXPORT_MAX: usize = 255;
+
+/// Export for a profile named `name`, which the Finder shows as the volume name. The export is
+/// one path component: `/` becomes `:`, which the Finder displays as `/`, and `:` becomes `꞉`
+/// (U+A789), since the Finder would display it as `/`. Control characters are dropped and the
+/// result is cut to `EXPORT_MAX` bytes; `fallback` when nothing is left.
+pub fn export_name(name: &str, fallback: &str) -> String {
+    let mut export = String::new();
+    for c in name.trim().chars().filter(|c| !c.is_control()) {
+        let c = match c {
+            '/' => ':',
+            ':' => '꞉',
+            c => c,
+        };
+        if export.len() + c.len_utf8() > EXPORT_MAX {
+            break;
+        }
+        export.push(c);
+    }
+    match export.trim_end() {
+        "" => fallback.to_owned(),
+        export => export.to_owned(),
+    }
+}
+
+/// Parses `<source> on <target> (<fstype>, <flags>…)` lines. Split on the first ` on /` and
+/// the last ` (`: the source may hold ` on ` (an export named after its profile), the target
+/// may hold spaces, and the target is absolute.
 pub fn parse_mount_table(out: &str) -> Vec<MountEntry> {
     out.lines()
         .filter_map(|line| {
-            let (source, rest) = line.split_once(" on ")?;
+            let (source, rest) = line.split_once(" on /")?;
             let (target, flags) = rest.rsplit_once(" (")?;
             let fstype = flags.split([',', ')']).next()?;
             Some(MountEntry {
                 source: source.into(),
-                target: target.into(),
+                target: Path::new("/").join(target),
                 fstype: fstype.into(),
             })
         })
@@ -294,6 +321,22 @@ mod tests {
             "localhost:/abc on /Users/u/Mounts/My Server (nfs, nodev, nosuid, mounted by u)\n",
         );
         assert_eq!(s[0].target, PathBuf::from("/Users/u/Mounts/My Server"));
+        let o = parse_mount_table(
+            "localhost:/Back on track on /Users/u/Back on track (nfs, nodev, nosuid, mounted by u)\n",
+        );
+        assert_eq!(o[0].source, "localhost:/Back on track");
+        assert_eq!(o[0].target, PathBuf::from("/Users/u/Back on track"));
+    }
+
+    #[test]
+    fn export_name_follows_the_profile_name() {
+        assert_eq!(export_name(" Dev container ", "6a1f0c52"), "Dev container");
+        assert_eq!(export_name("Photos/2026", "6a1f0c52"), "Photos:2026");
+        assert_eq!(export_name("Prod: web", "6a1f0c52"), "Prod꞉ web");
+        assert_eq!(export_name("a\tb\n", "6a1f0c52"), "ab");
+        assert_eq!(export_name(" \u{7} ", "6a1f0c52"), "6a1f0c52");
+        let long = export_name(&"é".repeat(200), "6a1f0c52");
+        assert_eq!((long.len(), long.chars().count()), (254, 127));
     }
 
     #[test]

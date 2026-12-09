@@ -7,9 +7,10 @@ use engine::mount::{cleanup_orphan, mount, preflight, read_mount_table, unmount}
 use nfs3_server::memfs::{MemFs, MemFsConfig};
 use nfs3_server::tcp::{NFSTcp, NFSTcpListener};
 
-const EXPORT: &str = "amarre";
+/// Named like a profile: the mount table must still parse with ` on ` in the source.
+const EXPORT: &str = "Back on track";
 
-/// Serves a `MemFs` holding `/a.txt` on `127.0.0.1:0` under `/amarre`; returns the port.
+/// Serves a `MemFs` holding `/a.txt` on `127.0.0.1:0` under `/<EXPORT>`; returns the port.
 async fn serve() -> u16 {
     let mut config = MemFsConfig::default();
     config.add_file("/a.txt", "hello\n".as_bytes());

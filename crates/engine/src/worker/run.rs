@@ -400,7 +400,7 @@ mod mounted {
                 return Err(Error::Unsupported);
             };
             let id = profile.id.to_string();
-            let export = &id[..8];
+            let export = mount::macos::export_name(&profile.name, &id[..8]);
             let generation = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
@@ -409,8 +409,8 @@ mod mounted {
             // Authentication can take arbitrarily long (host key / credential prompts).
             // Recheck with the same mount-table and .DS_Store rules immediately before mount.
             mount::preflight(&target, &mount::read_mount_table()?)?;
-            let (port, server) = serve(NfsAdapter::new(fs), export, generation).await?;
-            if let Err(e) = mount::mount(port, export, &target, read_only).await {
+            let (port, server) = serve(NfsAdapter::new(fs), &export, generation).await?;
+            if let Err(e) = mount::mount(port, &export, &target, read_only).await {
                 server.abort();
                 return Err(e);
             }
