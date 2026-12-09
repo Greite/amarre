@@ -7,7 +7,7 @@ Amarre combines the client (like `sshfs`) and the connection manager (like `sshf
 - **macOS**: a small embedded NFSv3 server, mounted with `mount_nfs` over loopback. No kernel extension, no administrator rights.
 - **Windows**: [WinFsp](https://github.com/winfsp/winfsp), mounted on a drive letter or a folder.
 
-> **Status: pre-alpha.** The engine and the command-line mount work and are tested in CI on macOS and Windows. The desktop app is implemented, pending final manual checks on both platforms. No release is published.
+> **Status: first release, 2026.12.0.** macOS 13 or later (Apple silicon and Intel): a signed and notarized DMG. Windows 10 and 11 x64: a per-user installer that installs WinFsp 2.2 on the first install if it is missing. The Windows installer is not Authenticode-signed, so SmartScreen warns on first run (see [Installation](#installation)).
 
 ## What works today
 
@@ -21,10 +21,23 @@ Amarre combines the client (like `sshfs`) and the connection manager (like `sshf
 
 ## Requirements
 
-- macOS (arm64 or x86_64) or Windows x64.
+- macOS 13 or later (Apple silicon or Intel), or Windows 10 or 11 x64.
 - Windows: [WinFsp](https://winfsp.dev/rel/) 2.1 or later. The Windows installer installs WinFsp 2.2 when it is missing, after one administrator prompt.
 - An OpenSSH server with the SFTP subsystem.
 - To build: Rust (the version is pinned by `rust-toolchain.toml`).
+
+## Installation
+
+Download the file for your machine from the [latest release](https://github.com/Greite/amarre/releases/latest):
+
+| Machine | File |
+|---|---|
+| Mac with Apple silicon | `Amarre_<version>_aarch64.dmg` |
+| Mac with an Intel processor | `Amarre_<version>_x86_64.dmg` |
+| Windows x64 | `amarre_<version>_x64-setup.exe` |
+
+- **macOS**: open the DMG, drag Amarre to Applications, then open it from Applications. The app is notarized: it opens without a Gatekeeper warning. Amarre lives in the menu bar.
+- **Windows**: run the installer. It installs Amarre for the current user, without administrator rights; if WinFsp is missing, it offers to install it, which asks for administrator rights once. SmartScreen shows "Windows protected your PC" because the installer is not signed: choose **More info**, then **Run anyway**. Amarre lives in the notification area.
 
 ## Try the app
 
@@ -79,7 +92,7 @@ Secrets only travel through stdin, never on the command line.
 
 ## Updates
 
-Released builds check for a new version one minute after launch, then after each day of use (time asleep does not count): one HTTPS request to GitHub. A new version appears in the menu bar/tray menu; installing it asks first, downloads and verifies the signed package, unmounts every volume, then installs and restarts Amarre. Builds without the `updater` feature, such as `cargo run -p amarre`, never check, nor does a macOS app run from a read-only volume, such as the disk image.
+Released builds check for a new version one minute after launch, then after each day of use (time asleep does not count): one HTTPS request to GitHub. A new version appears in the menu bar/tray menu; installing it asks first, downloads and verifies the signed package, unmounts every volume, then installs and restarts Amarre. On Windows the update runs the installer in passive mode: a progress bar, no administrator prompt, and the shortcuts you removed stay removed. Builds without the `updater` feature, such as `cargo run -p amarre`, never check, nor does a macOS app run from a read-only volume, such as the disk image.
 
 ## Known limitations
 
