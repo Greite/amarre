@@ -144,10 +144,10 @@ System notifications need the development bundle: built with `cargo packager` as
   - Setup: the OpenSSH server ran in a container on another machine; the notification checks used a profile whose remote folder is a 64 MiB tmpfs instead of a local VHD, so the failing `Write` reports an input/output error rather than a full disk.
   - Fixed and retested: the window woken after `--background` opened behind the active app (a new window was shown but never activated); at 900 × 600, About's nested notices list never received the mouse wheel (now a single scroll area).
   - N/A: Mica (the VM renders no backdrop; the opaque fallback stays readable); the pre-22H2 fallback (no older system available); the sign-out check (not run on the test VM).
-  - Left unchecked:
-    - "Choose a letter" never shows, since a free letter is always preselected (the rest of that check passed).
-    - Sidebar readability over Mica: Mica is not rendered in the VM. Over the opaque fallback, the sidebar text and grey secondary lines stay readable in light and dark.
-    - The `S:` VHD full-disk scenario was not run. On the 64 MiB remote tmpfs, a failing `FileStream.Write` showed the red toast and a Windows notification from "Amarre" with the same text, but the cause read "An input/output error occurred" rather than a full disk. The repeated-failure and click checks below passed on that setup.
+  - Left unchecked: sidebar readability over Mica: Mica is not rendered in the VM. Over the opaque fallback, the sidebar text and grey secondary lines stay readable in light and dark.
+  - Retested during gate 3 (2026-12-09, release 2026.12.0), now passing:
+    - "Choose a letter" shows when a folder profile is switched to "Drive letter".
+    - The `S:` VHD full-disk scenario: writing 80 MiB to the mounted drive shows the red toast "A write failed on <name>" with "The remote disk is full…" and a Windows notification from "Amarre" with the same text.
   - Minor, for later: the unknown-host dialog draws the focus ring on "Cancel" while Enter trusts; an imported key path mixes separators (`C:\Users\…\.ssh/key`); the empty screen's Settings button sits bottom-left; the folder error example reads `~/Mounts/server`; Windows lists the tray icon as "amarre.exe"; a toast shown before a language switch keeps its old text; the warning toast stays until dismissed; a dropped connection is noticed only on the next file access; ◌ looks like ○; Animation effects are read at launch only; the tray menu's digit underline shows only with "Underline access keys" on (OS policy).
 
 Run `amarre_<version>_x64-setup.exe` from the `windows-x86_64` artifact of a release workflow dry run (it installs WinFsp 2.2 when missing), and use a local sshd with a writable test folder. For checks referring to macOS, use the equivalent Windows paths and shortcuts. The opaque fallback check below is N/A on Windows 11 22H2 or later unless an older system is also available.
@@ -187,7 +187,7 @@ Use the tray profiles and a failing profile (`127.0.0.1`, port 1); clear profile
 
 Use the tray profiles, free and taken drive letters, empty and non-empty test folders and an existing private key.
 
-- [ ] Mount point offers "Drive letter" and "Folder": "Drive letter" shows a list of free letters, "Folder" a path with "Choose…" (folder picker). The "Choose a letter" placeholder shows only when a folder profile is switched to "Drive letter" (a new draft already has a letter).
+- [x] Mount point offers "Drive letter" and "Folder": "Drive letter" shows a list of free letters, "Folder" a path with "Choose…" (folder picker). The "Choose a letter" placeholder shows only when a folder profile is switched to "Drive letter" (a new draft already has a letter).
 - [x] A new draft (Ctrl+N) gets the highest free letter, from Z: down; a letter used by another profile or already in use shows an error under the field.
 - [x] Folder mode: a missing parent folder, a non-empty folder (even one holding only `.DS_Store`) or a file shows an error; an absent folder whose parent exists is accepted.
 - [x] Key picker, inline errors and Ctrl+S behave as on macOS; in the delete dialog Enter and Escape cancel, "Delete" works only by a click or Tab then Space. There is no "Hide macOS files" switch.
@@ -226,32 +226,51 @@ Run the extracted executable from its stable path; set a working profile to moun
 
 Use a mounted profile exporting a disposable 64 MiB VHD through local sshd, provisioned as in the CI Windows job; never fill a real disk. Enable Windows notifications for Amarre.
 
-- [ ] The plan-1 full-disk failure (64 MiB VHD as `S:`, `WriteFile` then `CloseHandle` without flush on the mounted drive) shows the red toast in the window and a Windows notification from "Amarre" with the same text (no bundle or installer needed).
+- [x] The plan-1 full-disk failure (64 MiB VHD as `S:`, `WriteFile` then `CloseHandle` without flush on the mounted drive) shows the red toast in the window and a Windows notification from "Amarre" with the same text (no bundle or installer needed).
 - [x] Repeated failures on the same profile replace its notification instead of stacking; clicking the notification opens the window on that profile, also when the window was closed. Clicking it later from the Action Center (after the banner timed out) may do nothing: record it.
 
 ## Gate 3
+
+Checks without a platform prefix run on both platforms: check them only once both have passed.
+
+- Windows build/version: installer of release `v2026.12.0`, updated to `v2026.12.1` by the updater; About retested on 2026.12.1.
+- Windows OS version: Windows 11 Enterprise Evaluation (build 26100) in a VM without GPU, 1024 × 768, English UI with a French keyboard; WinFsp 2.2.
+- Windows date: 2026-12-09.
+- Windows gate 3 result and notes: passed after one fix.
+  - Setup: the OpenSSH server ran on another machine of the local network. The dialog checks used the VM's own sshd. "Reduce motion" is Windows' Animation effects, switched off while Amarre ran. The network cut was an outbound firewall rule blocking `amarre.exe` except on the local network, so the mounted volume stayed connected.
+  - Passed on Windows, left unchecked until macOS runs them: the discard dialog, ↑/↓ and filter checks; dialog focus and button widths; the static connecting ring; the language switch clearing toasts; the tray ◐ and the gear position; About on 2026.12.1; the three updater checks.
+  - Fixed and retested: About's third-party licence list did not scroll vertically, because the dialog body took the mouse wheel. Fixed in 2026.12.1.
+  - N/A on Windows: the force-unmount dialog (none on Windows) and the AZERTY known limit (macOS only). The toast entrance under "Reduce motion" (known limit) was not re-checked.
+  - Uninstall also: the uninstaller offers to close a running Amarre; `%APPDATA%\amarre` (configuration and logs) is kept.
+  - Minor, for later:
+    - After the WinFsp UAC prompt (accepted or declined), the installer windows fall behind the Explorer.
+    - The installer shows the default NSIS images.
+    - With the Windows ssh-agent service disabled, an agent profile fails before the host-key check with the generic "An input/output error occurred".
+    - After a failed settings save, the theme radio shows the unsaved choice.
+    - An error toast shown before the update dialog covers part of it.
+- macOS: not run yet.
 
 - [ ] Discard dialog: edit a profile's name, click another profile in the sidebar; "Unsaved changes" opens. Enter keeps the edited draft and the selection; Tab then Space on "Discard changes" shows the other profile.
 - [ ] With an edited draft, ↑/↓ in the sidebar ask the same way, and Cancel puts the highlight back on the edited profile.
 - [ ] With an edited draft, typing a sidebar filter that hides the shown profile opens no discard dialog and keeps the draft.
 - [ ] Unknown host dialog: the focus ring is on "Trust" when it opens; "Cancel" and "Trust" keep their natural width, as do "Cancel" and the red button of the changed-key, force-unmount and discard dialogs.
 - [ ] Turn on the system's "Reduce motion" while Amarre runs, then reactivate its window: the connecting ring is static.
-- [ ] The "hosts not imported" toast (Windows, import without a free drive letter) disappears on its own.
+- [x] The "hosts not imported" toast (Windows, import without a free drive letter) disappears on its own.
 - [ ] Switching the language in Settings removes every toast shown.
 - [ ] Tray: a connecting profile shows ◐. With no profile, the settings gear sits at the right of the sidebar footer.
 - [ ] Known limit, not fixed: toasts still slide in under "Reduce motion"; gpui-component codes that entrance without checking `reduce_motion`, and the repository does not fork it.
 - [ ] Known limit, not fixed: on AZERTY the tray shortcuts show as `⌘&`; macOS shows the key of the current layout, and the shortcut stays the "1" key.
 - [ ] About: the third-party licence list scrolls vertically and horizontally, one line per row with no irregular wrapping, in light and dark themes; on Windows the WinFsp notice stays above it.
-- [ ] Windows: the tray shows as "Amarre" in Settings > Personalization > Taskbar.
-- [ ] Windows: amarre.exe shows the app icon in Explorer.
+- [x] Windows: the tray shows as "Amarre" in Settings > Personalization > Taskbar.
+- [x] Windows: amarre.exe shows the app icon in Explorer.
 - [ ] macOS: `dist/Amarre.app` built with `cargo packager` (CONTRIBUTING.md) launches from Finder, and system notifications work as with the old development bundle.
 - [ ] macOS: with the app and the system both in French, the file picker (NSOpenPanel) is in French.
-- [ ] Windows installer, on a VM without WinFsp: a single UAC prompt (for WinFsp), then Amarre is installed and mounts a profile.
-- [ ] Windows installer, on the same VM now with WinFsp: no UAC prompt.
-- [ ] Windows installer, on a VM without WinFsp: declining the WinFsp UAC prompt shows a message in the installer's language (English or French), the install continues, and the app shows the WinFsp link when mounting.
-- [ ] Windows update (passive install) on a VM without WinFsp: no UAC prompt.
-- [ ] Windows installer: SmartScreen warns about an unrecognized app (the installer is not signed); this is expected.
-- [ ] Windows uninstall: Amarre's files and shortcuts are removed. Known limit, not fixed: the launch-at-login `Run` value stays in the registry.
+- [x] Windows installer, on a VM without WinFsp: a single UAC prompt (for WinFsp), then Amarre is installed and mounts a profile.
+- [x] Windows installer, on the same VM now with WinFsp: no UAC prompt.
+- [x] Windows installer, on a VM without WinFsp: declining the WinFsp UAC prompt shows a message in the installer's language (English or French), the install continues, and the app shows the WinFsp link when mounting.
+- [x] Windows update (passive install) on a VM without WinFsp: no UAC prompt.
+- [x] Windows installer: SmartScreen warns about an unrecognized app (the installer is not signed); this is expected.
+- [x] Windows uninstall: Amarre's files and shortcuts are removed. Known limit, not fixed: the launch-at-login `Run` value stays in the registry.
 - [ ] Updater (release built with `--features updater`, older version installed): about a minute after launch the tray shows "Update to <version>…" above "Quit"; the dialog shows Cancel and Install, and Cancel keeps the entry.
 - [ ] Updater, network cut before clicking Install: an error toast and notification appear, every volume stays mounted, and the tray entry stays.
 - [ ] Updater, Install with a mounted profile: the volume unmounts, then macOS replaces `/Applications/Amarre.app` and reopens it on the new version; Windows runs the passive installer (progress bar, no UAC) and restarts Amarre.
