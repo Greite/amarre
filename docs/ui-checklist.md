@@ -12,7 +12,7 @@ Use disposable test profiles, SSH credentials, configuration and mount points; b
 - Gate 2 result and notes: passed after fixes.
   - Setup: the OpenSSH server ran in a local container; the reconnect check paused it instead of turning the Wi-Fi off; `config.toml`, `~/.ssh` and `~/Library/LaunchAgents` lived in a temporary `HOME`.
   - Fixed and retested: no system notification for write failures (one notice per failed write, each replacing the previous one before delivery; now coalesced per profile); a cancelled secret prompt shown as "credentials rejected"; "Applied on next mount" kept after unmounting; the mount time redrawn only every 30 seconds while it shows seconds.
-  - Left unchecked: the tray glyph during the busy-volume quit was not observed (the rest passed); in the "Amarre" menu, only the entries were checked, not the guard against a second dialog; "Launch at login" was checked in a temporary `HOME` only, and the log-out check was not run on the real session; "Open Logs Folder" was not checked with a missing folder; the first-notice prompt is N/A: macOS had already recorded the bundle's notification choice, so it cannot ask again.
+  - Left unchecked: the tray glyph during the busy-volume quit was not observed (the rest passed); in the "Amarre" menu, only the entries were checked, not the guard against a second dialog; the log-out check was not run on the real session; "Open Logs Folder" was not checked with a missing folder; the first-notice prompt is N/A: macOS had already recorded the bundle's notification choice, so it cannot ask again. "Launch at login", first checked in a temporary `HOME` only, passed on the real session during gate 3.
   - Minor, for later: with an AZERTY layout the tray shortcuts read ⌘& ⌘é … instead of ⌘1 …; the file pickers show English labels in the French app (the bundle declares no French localization); ◌ is hard to tell from ○ in the tray menu; Reduce motion is read at launch only; hard-wrapped license lines re-wrap raggedly in About; "Cancel" stretches across the force-unmount dialog.
 
 ### App shell (Task 9)
@@ -116,7 +116,7 @@ Launch from the development bundle, with a working profile set to mount at launc
 
 - [ ] The "Amarre" menu shows "About Amarre", "Settings…", a separator, then "Quit Amarre" (French: « À propos d'Amarre », « Réglages… », « Quitter Amarre »); each opens its dialog over the window. With a dialog already open (a password prompt, Settings), choosing either does nothing.
 - [x] The sidebar's Settings button opens "Settings": "Launch at login" switch, "Language" (Automatic, Français, English), "Theme" (System, Light, Dark), "Open Logs Folder", "Import from ~/.ssh/config" and "About Amarre".
-- [ ] Turning "Launch at login" on creates `~/Library/LaunchAgents/io.github.greite.amarre.plist` (runs the executable with `--background`); turning it off removes it.
+- [x] Turning "Launch at login" on creates `~/Library/LaunchAgents/io.github.greite.amarre.plist` (runs the executable with `--background`); turning it off removes it.
 - [x] With `~/Library/LaunchAgents` made read-only (`chmod a-w`, restored afterwards), turning "Launch at login" on shows the error "Launch at login could not be changed" and the switch stays off.
 - [ ] With "Launch at login" on and a profile with "Mount at launch", log out and back in: Amarre starts with no window and no Dock icon, its tray icon appears and the profile is mounted. On Wi-Fi the network may not be up yet: an unreachable server is retried after 5, 10, 20 then 40 s, so the profile may show as failed (▲) for a moment before it mounts; record how long it took.
 - [x] Picking "English" then "Français" switches the window, the open dialog, the tray menu and the "Amarre" menu at once; "Automatic" follows the system language. The choice survives a restart.
@@ -238,7 +238,7 @@ Checks without a platform prefix run on both platforms: check them only once bot
 - Windows date: 2026-12-09.
 - Windows gate 3 result and notes: passed after one fix.
   - Setup: the OpenSSH server ran on another machine of the local network. The dialog checks used the VM's own sshd. "Reduce motion" is Windows' Animation effects, switched off while Amarre ran. The network cut was an outbound firewall rule blocking `amarre.exe` except on the local network, so the mounted volume stayed connected.
-  - Passed on Windows, left unchecked until macOS runs them: the discard dialog, ↑/↓ and filter checks; dialog focus and button widths; the static connecting ring; the language switch clearing toasts; the tray ◐ and the gear position; About on 2026.12.1; the three updater checks.
+  - The checks without a platform prefix passed on Windows first, then on macOS.
   - Fixed and retested: About's third-party licence list did not scroll vertically, because the dialog body took the mouse wheel. Fixed in 2026.12.1.
   - N/A on Windows: the force-unmount dialog (none on Windows) and the AZERTY known limit (macOS only). The toast entrance under "Reduce motion" (known limit) was not re-checked.
   - Uninstall also: the uninstaller offers to close a running Amarre; `%APPDATA%\amarre` (configuration and logs) is kept.
@@ -248,30 +248,42 @@ Checks without a platform prefix run on both platforms: check them only once bot
     - With the Windows ssh-agent service disabled, an agent profile fails before the host-key check with the generic "An input/output error occurred".
     - After a failed settings save, the theme radio shows the unsaved choice.
     - An error toast shown before the update dialog covers part of it.
-- macOS: not run yet.
+- macOS build/version: release `v2026.12.1` (signed and notarized) installed from its DMG; the updater checks used `v2026.12.0` from its arm64 DMG, updated to 2026.12.1.
+- macOS OS version: macOS 27.2.1 on Apple silicon, system in French with an AZERTY keyboard.
+- macOS date: 2026-12-09.
+- macOS gate 3 result and notes: passed.
+  - Setup: the same OpenSSH server. The dialog checks used the Windows VM's sshd: its `known_hosts` lines removed for the unknown host, a fake ed25519 line for the changed key. "Reduce motion" was switched in System Settings; `defaults write` does not reach a running app. The network cut was a local HTTPS proxy passed at launch (`open --env HTTPS_PROXY=…`) and switched to refuse connections; the SFTP connection does not use it.
+  - Gatekeeper: with the quarantine attribute set, the DMG and the app were accepted as "Notarized Developer ID"; the first launch showed the usual "downloaded from the Internet" prompt, with Apple's malware check passed.
+  - The bundle check ran on the released bundle (built by `cargo packager` in the release workflow), not on a local `dist/Amarre.app`. Notifications were off for Amarre in System Settings (an earlier choice): turned on for the check, then off again.
+  - Not run: the x86_64 DMG (no Intel Mac); the toast entrance under "Reduce motion" (known limit).
+  - A quarantined copy not moved by the Finder runs translocated and, like the DMG, shows no update entry.
+  - Minor, for later:
+    - System notifications and the Notifications settings show a blank grey icon instead of the app icon.
+    - The first unmount asks to let "Amarre.app" access files on a network volume.
+    - A failed profile save shows its error in the form footer; in French the text pushes "Tester" and "Enregistrer" out of the window.
 
-- [ ] Discard dialog: edit a profile's name, click another profile in the sidebar; "Unsaved changes" opens. Enter keeps the edited draft and the selection; Tab then Space on "Discard changes" shows the other profile.
-- [ ] With an edited draft, ↑/↓ in the sidebar ask the same way, and Cancel puts the highlight back on the edited profile.
-- [ ] With an edited draft, typing a sidebar filter that hides the shown profile opens no discard dialog and keeps the draft.
-- [ ] Unknown host dialog: the focus ring is on "Trust" when it opens; "Cancel" and "Trust" keep their natural width, as do "Cancel" and the red button of the changed-key, force-unmount and discard dialogs.
-- [ ] Turn on the system's "Reduce motion" while Amarre runs, then reactivate its window: the connecting ring is static.
+- [x] Discard dialog: edit a profile's name, click another profile in the sidebar; "Unsaved changes" opens. Enter keeps the edited draft and the selection; Tab then Space on "Discard changes" shows the other profile.
+- [x] With an edited draft, ↑/↓ in the sidebar ask the same way, and Cancel puts the highlight back on the edited profile.
+- [x] With an edited draft, typing a sidebar filter that hides the shown profile opens no discard dialog and keeps the draft.
+- [x] Unknown host dialog: the focus ring is on "Trust" when it opens; "Cancel" and "Trust" keep their natural width, as do "Cancel" and the red button of the changed-key, force-unmount and discard dialogs.
+- [x] Turn on the system's "Reduce motion" while Amarre runs, then reactivate its window: the connecting ring is static.
 - [x] The "hosts not imported" toast (Windows, import without a free drive letter) disappears on its own.
-- [ ] Switching the language in Settings removes every toast shown.
-- [ ] Tray: a connecting profile shows ◐. With no profile, the settings gear sits at the right of the sidebar footer.
+- [x] Switching the language in Settings removes every toast shown.
+- [x] Tray: a connecting profile shows ◐. With no profile, the settings gear sits at the right of the sidebar footer.
 - [ ] Known limit, not fixed: toasts still slide in under "Reduce motion"; gpui-component codes that entrance without checking `reduce_motion`, and the repository does not fork it.
-- [ ] Known limit, not fixed: on AZERTY the tray shortcuts show as `⌘&`; macOS shows the key of the current layout, and the shortcut stays the "1" key.
-- [ ] About: the third-party licence list scrolls vertically and horizontally, one line per row with no irregular wrapping, in light and dark themes; on Windows the WinFsp notice stays above it.
+- [x] Known limit, not fixed: on AZERTY the tray shortcuts show as `⌘&`; macOS shows the key of the current layout, and the shortcut stays the "1" key.
+- [x] About: the third-party licence list scrolls vertically and horizontally, one line per row with no irregular wrapping, in light and dark themes; on Windows the WinFsp notice stays above it.
 - [x] Windows: the tray shows as "Amarre" in Settings > Personalization > Taskbar.
 - [x] Windows: amarre.exe shows the app icon in Explorer.
-- [ ] macOS: `dist/Amarre.app` built with `cargo packager` (CONTRIBUTING.md) launches from Finder, and system notifications work as with the old development bundle.
-- [ ] macOS: with the app and the system both in French, the file picker (NSOpenPanel) is in French.
+- [x] macOS: `dist/Amarre.app` built with `cargo packager` (CONTRIBUTING.md) launches from Finder, and system notifications work as with the old development bundle.
+- [x] macOS: with the app and the system both in French, the file picker (NSOpenPanel) is in French.
 - [x] Windows installer, on a VM without WinFsp: a single UAC prompt (for WinFsp), then Amarre is installed and mounts a profile.
 - [x] Windows installer, on the same VM now with WinFsp: no UAC prompt.
 - [x] Windows installer, on a VM without WinFsp: declining the WinFsp UAC prompt shows a message in the installer's language (English or French), the install continues, and the app shows the WinFsp link when mounting.
 - [x] Windows update (passive install) on a VM without WinFsp: no UAC prompt.
 - [x] Windows installer: SmartScreen warns about an unrecognized app (the installer is not signed); this is expected.
 - [x] Windows uninstall: Amarre's files and shortcuts are removed. Known limit, not fixed: the launch-at-login `Run` value stays in the registry.
-- [ ] Updater (release built with `--features updater`, older version installed): about a minute after launch the tray shows "Update to <version>…" above "Quit"; the dialog shows Cancel and Install, and Cancel keeps the entry.
-- [ ] Updater, network cut before clicking Install: an error toast and notification appear, every volume stays mounted, and the tray entry stays.
-- [ ] Updater, Install with a mounted profile: the volume unmounts, then macOS replaces `/Applications/Amarre.app` and reopens it on the new version; Windows runs the passive installer (progress bar, no UAC) and restarts Amarre.
-- [ ] Updater, macOS: Amarre opened straight from the mounted DMG shows no update entry, even with a newer release published.
+- [x] Updater (release built with `--features updater`, older version installed): about a minute after launch the tray shows "Update to <version>…" above "Quit"; the dialog shows Cancel and Install, and Cancel keeps the entry.
+- [x] Updater, network cut before clicking Install: an error toast and notification appear, every volume stays mounted, and the tray entry stays.
+- [x] Updater, Install with a mounted profile: the volume unmounts, then macOS replaces `/Applications/Amarre.app` and reopens it on the new version; Windows runs the passive installer (progress bar, no UAC) and restarts Amarre.
+- [x] Updater, macOS: Amarre opened straight from the mounted DMG shows no update entry, even with a newer release published.
