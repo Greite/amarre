@@ -390,7 +390,7 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
   - pas de sandbox, donc pas de Mac App Store.
 - **Windows** :
   - installeur NSIS via `cargo-packager` (x64), qui enchaîne le MSI officiel de WinFsp si WinFsp est absent ;
-  - signature Authenticode.
+  - pas de signature Authenticode : SmartScreen avertit à la première installation ; l'installeur n'est signé (minisign) que pour l'updater, qui vérifie cette signature avant de l'exécuter.
 - **Auto-update** :
   - `cargo-packager-updater` 0.2.3, derrière la feature `updater` du crate `amarre` (les builds de développement sans la feature ne vérifient jamais), avec un manifeste `latest.json` signé (minisign) publié sur les GitHub Releases ;
   - première vérification 60 s après le lancement, puis après chaque journée d'utilisation (le minuteur de GPUI s'arrête pendant la veille) : une requête HTTPS vers GitHub ; sous macOS, seulement depuis un `.app` sur un volume accessible en écriture (pas depuis le DMG ni une copie translocée par Gatekeeper, en lecture seule) ; un dossier où l'utilisateur ne peut pas écrire (`/Applications` d'un compte non administrateur) reste à jour, l'updater demandant alors un administrateur ;
