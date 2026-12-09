@@ -14,16 +14,21 @@ pub struct MountEntry {
     pub fstype: String,
 }
 
-/// Arguments of `mount_nfs` for `localhost:/<export>` on `target`.
+/// Server name in the mount source, which the Finder shows in its sidebar. With the `localhost`
+/// option (undocumented, in `mount_nfs` since macOS 13), `mount_nfs` connects to `localhost`
+/// whatever server the source names.
+const SERVER: &str = "Amarre";
+
+/// Arguments of `mount_nfs` for `Amarre:/<export>` on `target`.
 pub fn mount_nfs_args(port: u16, export: &str, target: &Path, read_only: bool) -> Vec<OsString> {
-    let mut opts = format!("vers=3,tcp,port={port},mountport={port},{MOUNT_NFS_OPTIONS}");
+    let mut opts = format!("vers=3,tcp,localhost,port={port},mountport={port},{MOUNT_NFS_OPTIONS}");
     if read_only {
         opts.push_str(",rdonly");
     }
     vec![
         "-o".into(),
         opts.into(),
-        format!("localhost:/{export}").into(),
+        format!("{SERVER}:/{export}").into(),
         target.into(),
     ]
 }
@@ -112,7 +117,7 @@ pub fn read_mount_table() -> Result<Vec<MountEntry>> {
     Ok(parse_mount_table(&String::from_utf8_lossy(&out.stdout)))
 }
 
-/// Mounts `localhost:/<export>` served on `port` at `target` (see [`preflight`]).
+/// Mounts `Amarre:/<export>` served on `port` at `target` (see [`preflight`]).
 #[cfg(target_os = "macos")]
 pub async fn mount(port: u16, export: &str, target: &Path, read_only: bool) -> Result<()> {
     let out = tokio::process::Command::new("/sbin/mount_nfs")
@@ -209,8 +214,8 @@ async fn output_until_cancel(
     Ok(None)
 }
 
-/// Force-unmounts a mount left by a previous run: `target` mounted from `localhost:/…` in
-/// `nfs`. Returns whether it unmounted something.
+/// Force-unmounts a mount left by a previous run: an Amarre mount (see [`is_amarre_mount`]) on
+/// `target`. Returns whether it unmounted something.
 #[cfg(target_os = "macos")]
 pub async fn cleanup_orphan(target: &Path) -> Result<bool> {
     // Canonicalize the parent only: a stat of the mount point itself hangs on a dead server.
@@ -224,11 +229,24 @@ pub async fn cleanup_orphan(target: &Path) -> Result<bool> {
     let canonical = parent.join(name);
     let orphan = read_mount_table()?
         .iter()
-        .any(|e| e.target == canonical && e.fstype == "nfs" && e.source.starts_with("localhost:/"));
+        .any(|e| e.target == canonical && is_amarre_mount(e));
     if orphan {
         unmount(&canonical, true).await?;
     }
     Ok(orphan)
+}
+
+/// Whether `entry` was mounted by Amarre: `nfs` from `Amarre:/…`, or from `localhost:/…` as
+/// earlier versions did.
+#[cfg(any(target_os = "macos", test))]
+fn is_amarre_mount(entry: &MountEntry) -> bool {
+    entry.fstype == "nfs"
+        && [SERVER, "localhost"].iter().any(|server| {
+            entry
+                .source
+                .strip_prefix(server)
+                .is_some_and(|rest| rest.starts_with(":/"))
+        })
 }
 
 #[cfg(target_os = "macos")]
@@ -284,15 +302,28 @@ mod tests {
 
     #[test]
     fn mount_args_are_exact() {
-        let opts = "vers=3,tcp,port=4242,mountport=4242,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5";
+        let opts = "vers=3,tcp,localhost,port=4242,mountport=4242,locallocks,soft,intr,timeo=400,retrans=2,rsize=1048576,wsize=1048576,acregmax=5,acdirmax=5";
         assert_eq!(
             mount_nfs_args(4242, "abc", Path::new("/Users/u/Mounts/web"), false),
-            ["-o", opts, "localhost:/abc", "/Users/u/Mounts/web"].map(OsString::from)
+            ["-o", opts, "Amarre:/abc", "/Users/u/Mounts/web"].map(OsString::from)
         );
         assert_eq!(
             mount_nfs_args(4242, "abc", Path::new("/Users/u/Mounts/web"), true)[1],
             OsString::from(format!("{opts},rdonly"))
         );
+    }
+
+    #[test]
+    fn amarre_mounts_include_earlier_sources() {
+        let entry = |source: &str, fstype: &str| MountEntry {
+            source: source.into(),
+            target: "/Users/u/Mounts/web".into(),
+            fstype: fstype.into(),
+        };
+        assert!(is_amarre_mount(&entry("Amarre:/Dev container", "nfs")));
+        assert!(is_amarre_mount(&entry("localhost:/6a1f0c52", "nfs")));
+        assert!(!is_amarre_mount(&entry("nas.example.com:/photos", "nfs")));
+        assert!(!is_amarre_mount(&entry("Amarre:/web", "smbfs")));
     }
 
     #[test]
