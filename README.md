@@ -7,7 +7,7 @@ Amarre combines the client (like `sshfs`) and the connection manager (like `sshf
 - **macOS**: a small embedded NFSv3 server, mounted with `mount_nfs` over loopback. No kernel extension, no administrator rights.
 - **Windows**: [WinFsp](https://github.com/winfsp/winfsp), mounted on a drive letter or a folder.
 
-> **Status: first release, 2026.12.0.** macOS 13 or later (Apple silicon and Intel): a signed and notarized DMG. Windows 10 and 11 x64: a per-user installer that installs WinFsp 2.2 on the first install if it is missing. The Windows installer is not Authenticode-signed, so SmartScreen warns on first run (see [Installation](#installation)).
+> **Status: early release.** macOS 13 or later (Apple silicon and Intel): a signed and notarized DMG. Windows 10 and 11 x64: a per-user installer that installs WinFsp 2.2 on the first install if it is missing. The Windows installer is not Authenticode-signed, so SmartScreen warns on first run (see [Installation](#installation)).
 
 ## What works today
 
