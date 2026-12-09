@@ -34,9 +34,17 @@ pub const READAHEAD_MIN: u32 = 128 * 1024;
 pub const READAHEAD_MAX: u32 = 8 * 1024 * 1024;
 /// Inodes keeping a read-ahead buffer (LRU).
 pub const READAHEAD_BUFFERS: usize = 16;
-/// SFTP READs in flight per read or prefetch. russh-sftp starts each request's
-/// `request_timeout` once it is sent: a whole 8 MiB window sent at once could time out on a
-/// slow link before its last replies arrive.
+/// SFTP READs in flight per read or prefetch. WinFsp without the Cache Manager hands the
+/// worker one synchronous read at a time, so the bytes in flight per RTT
+/// (`READ_INFLIGHT` × `read_len`, about 255 KiB each with OpenSSH) bound a sequential read:
+/// 8 lifts it from 0.64 to 0.83 × `scp` at 21 ms RTT; 16 gained nothing and pushed `stat`
+/// during a copy over its threshold. The macOS NFS client already sends several READs in
+/// parallel and lost read throughput at 8, so it keeps 4. russh-sftp starts each request's
+/// `request_timeout` once it is sent: all of them (8 × ~255 KiB, about 2 MiB) must arrive
+/// within it, i.e. a link above ~70 KiB/s at the default 30 s.
+#[cfg(windows)]
+pub const READ_INFLIGHT: usize = 8;
+#[cfg(not(windows))]
 pub const READ_INFLIGHT: usize = 4;
 /// Write errors kept for a slow `RemoteFs::on_write_error` subscriber.
 pub const WRITE_ERROR_BACKLOG: usize = 64;
