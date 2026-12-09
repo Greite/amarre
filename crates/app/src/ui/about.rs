@@ -3,6 +3,7 @@
 
 use std::sync::LazyLock;
 
+use gpui_kit::base::ScrollBounce;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::link::Link;
 use gpui_kit::component::{ActiveTheme, WindowExt, v_flex};
@@ -25,16 +26,18 @@ static LINES: LazyLock<(Vec<&'static str>, Option<usize>)> = LazyLock::new(|| {
 const WINFSP_URL: &str = "https://github.com/winfsp/winfsp";
 
 pub fn open(window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, |dialog, _, cx| {
+    // Created once: the list keeps its offset across the dialog's re-renders.
+    let scroll = UniformListScrollHandle::new();
+    window.open_dialog(cx, move |dialog, _, cx| {
         dialog
             .entrance(DialogEntrance::None)
             .w(px(640.))
             .title(SharedString::from(t!("menu.about")))
-            .child(content(cx))
+            .child(content(&scroll, cx))
     });
 }
 
-fn content(cx: &App) -> impl IntoElement {
+fn content(scroll: &UniformListScrollHandle, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let repository = env!("CARGO_PKG_REPOSITORY");
     let mono = theme.mono_font_family.clone();
@@ -45,6 +48,7 @@ fn content(cx: &App) -> impl IntoElement {
         range
             .map(|i| {
                 div()
+                    .debug_selector(move || format!("about-third-party-{i}"))
                     .font_family(mono.clone())
                     .text_xs()
                     .text_color(muted)
@@ -55,7 +59,9 @@ fn content(cx: &App) -> impl IntoElement {
     })
     .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
     .with_width_from_item(*widest)
-    .h(px(320.));
+    .h(px(320.))
+    .track_scroll(scroll)
+    .debug_selector(|| "about-third-party".into());
     let winfsp = {
         #[cfg(windows)]
         {
@@ -93,12 +99,59 @@ fn content(cx: &App) -> impl IntoElement {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(SharedString::from(t!("about.notices"))),
         )
-        .child(list)
+        // When the dialog body overflows, its ScrollBounce takes every wheel event over
+        // it in the capture phase; this one claims the vertical wheel for the list.
+        .child(ScrollBounce::new("third-party-bounce", scroll, list))
 }
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::{
+        AppContext, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+    };
+
     use super::THIRD_PARTY;
+    use crate::config::Config;
+    use crate::ui::state::AppState;
+    use crate::ui::window::open_main_window;
+    use crate::vault;
+
+    /// Gate 3, Windows: in a 900x600 window the dialog body overflows and scrolls itself;
+    /// the wheel over the list must still scroll the list, not the dialog.
+    #[gpui_kit::test]
+    fn wheel_over_list_scrolls_the_list(cx: &mut TestAppContext) {
+        vault::use_mock();
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(gpui_kit::init);
+        let path = dir.path().join("config.toml");
+        let state =
+            cx.new(|cx| AppState::new(Config::default(), path, "/nonexistent/amarre".into(), cx));
+        cx.update(|cx| open_main_window(&state, cx));
+        let window = cx.update(|cx| cx.windows()[0]);
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        vcx.simulate_resize(size(px(900.), px(600.)));
+        vcx.update(super::open);
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let list = vcx.debug_bounds("about-third-party").expect("list");
+        let row = vcx.debug_bounds("about-third-party-0").expect("first row");
+        assert_eq!(row.left(), list.left());
+
+        // Scrolls over the list and returns the first row, if still rendered.
+        let mut scroll = |delta| {
+            vcx.simulate_event(ScrollEvent {
+                position: list.center(),
+                delta,
+                ..Default::default()
+            });
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.debug_bounds("about-third-party-0")
+        };
+        let row = scroll(ScrollDelta::Pixels(point(px(-40.), px(0.)))).expect("first row");
+        assert!(row.left() < list.left(), "no horizontal scroll");
+        // The first row has scrolled out of the list, so it is no longer rendered.
+        assert!(scroll(ScrollDelta::Lines(point(0., -10.))).is_none());
+    }
 
     #[test]
     fn third_party_list_covers_bsd_notices() {
