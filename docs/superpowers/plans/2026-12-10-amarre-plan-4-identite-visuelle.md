@@ -456,7 +456,7 @@ Expected: `PC bitmap, Windows 3.x format, 150 x 57 x 24` et `164 x 314 x 24`, `d
 
 - [ ] **Step 2: `docs/ui-checklist.md`** :
   - le contrôle de la ligne 40 (« ring icon ») devient la silhouette de la bitte ;
-  - nouvelle section « Visual identity », avec des cases non cochées pour : la marque dans la barre de titre (macOS après les feux, Windows à gauche) ; l'écran vide ; la carte teintée selon chaque état ; la ligne sélectionnée lisible au-dessus d'un fond d'écran sombre et clair ; About ; Inter effectivement chargée, c'est-à-dire que le journal de l'app (`logs_dir()`) ne contient pas `Inter is not registered`, sur macOS comme sur Windows ; les glyphes `⌘`, `…` et les accents français en Inter (infobulles, menus de l'app) ; la fenêtre du DMG ; les pages d'accueil et d'en-tête de l'installeur ; Windows 10 (fond opaque) et Windows 11 (Mica).
+  - nouvelle section « Visual identity », avec des cases non cochées pour : la marque dans la barre de titre (macOS après les feux, Windows à gauche) ; l'écran vide ; la carte teintée selon chaque état ; la ligne sélectionnée lisible au-dessus d'un fond d'écran sombre et clair ; About ; Inter effectivement chargée, c'est-à-dire que le journal de l'app (`logs_dir()`) ne contient pas `Inter is not registered`, sur macOS comme sur Windows ; les glyphes `⌘`, `…` et les accents français en Inter sur les surfaces dessinées par GPUI (infobulles de raccourcis, boutons, listes des Réglages), hors menus natifs dessinés par l'OS ; la fenêtre du DMG ; les pages d'accueil et d'en-tête de l'installeur ; Windows 10 (fond opaque) et Windows 11 (Mica).
 
 - [ ] **Step 3: README** : les captures sont remplacées à l'identique (mêmes chemins). La ligne 159 dit que l'app embarque aussi Inter (SIL OFL 1.1).
 

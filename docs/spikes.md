@@ -146,9 +146,9 @@ Le spike et son job CI sont retirés à la fin du plan 2 (Task 18), au profit du
 ### Fond flouté et contraste
 
 - Mesuré le 2026-12-05 (Task 11, macOS 27.2) : gpui retire la teinte et la saturation du `NSVisualEffectView` (`remove_layer_background`), le fond flouté est donc la fenêtre ou le bureau derrière, brut. La barre latérale peignait alors `sidebar` à 85 % (valeur de la Task 9) par-dessus ; sur fond blanc, la capture donne 250 en clair et 46 en sombre, conforme au calcul (0,85 × barre + 0,15 × fond).
-- Pire cas en clair, fond noir derrière (un terminal sombre) : barre à 212, ligne d'état en `muted_foreground` (`#737373`) à **3,2:1**, sous le seuil de 4,5:1. En sombre, le pire fond (blanc) donne 46 contre `#a3a3a3` : 5,4:1.
+- Pire cas en clair, fond noir derrière (un terminal sombre) : barre à 212, ligne d'état en `muted_foreground` (`#737373`) à **3,2:1**, sous le seuil de 4,5:1. En sombre, le pire fond (blanc) donne 46 contre `#a3a3a3` : 5,4:1. Valeurs du thème par défaut, antérieures au plan 4.
 - Décision de l'utilisateur : garder le flou macOS et régler le contraste. La barre passe à 92 % (`SIDEBAR_OPACITY`) et la ligne d'état prend `muted_foreground` rapproché de 15 % de `foreground` (`secondary_text`, plus sombre en clair, plus clair en sombre).
-- Calcul (fond composé = 0,92 × barre + 0,08 × fond derrière, contraste WCAG) :
+- Calcul (fond composé = 0,92 × barre + 0,08 × fond derrière, contraste WCAG) : (lignes non sélectionnées : chiffres antérieurs à la palette Marine/Graphite du plan 4)
   - clair sur fond noir : barre à 230, ligne d'état à 99 → **4,8:1** ; nom (`sidebar_foreground`) 14,4:1 ;
   - sombre sur fond blanc : barre à 30, ligne d'état à 176 → **7,7:1** ; nom 15,4:1 ;
   - ligne sélectionnée (plan 4) : aplat `primary` opaque `#2563EB`, indépendant du fond ; ligne d'état en blanc à 92 % → **4,63:1**, nom en blanc 5,17:1.

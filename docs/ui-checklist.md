@@ -37,7 +37,7 @@ Start with no profiles. Use `cargo run -p amarre` for the development binary and
 
 Needs at least two profiles in `config.toml` (create them with the profile form), with working remote folders and distinct mount points; one should need a secret or host-key prompt.
 
-- [x] The menu bar shows the bollard silhouette that follows the menu bar's light or dark appearance.
+- [ ] The menu bar shows the bollard silhouette that follows the menu bar's light or dark appearance.
 - [x] Its menu lists the profiles in config order, each as "○ <name>", then a separator, "Unmount All", "Open Amarre…", a separator and "Quit" (French: « Tout démonter », « Ouvrir Amarre… », « Quitter »). A name with `&` shows it literally.
 - [x] Clicking a profile mounts it: its glyph goes ◌ then ●; clicking it again unmounts it (◌ then ○). A profile that needs a password or a host key opens the window.
 - [x] With the menu open, ⌘1 toggles the first profile; ⌘1…⌘9 are shown next to the first nine entries.
@@ -170,7 +170,7 @@ Start with no profiles and no running Amarre process.
 
 Create at least ten disposable profiles with distinct mount points; use two working profiles for mounting and a prompt-requiring profile as on macOS.
 
-- [x] The notification area shows the bollard silhouette, readable on light and dark taskbars.
+- [ ] The notification area shows the bollard silhouette, readable on light and dark taskbars.
 - [x] Its menu lists the profiles as "1 ○ <name>"… with the digit underlined; pressing "1" with the menu open toggles the first profile; the 10th entry has no digit.
 - [x] Clicking a profile mounts it, clicking it again unmounts it; the glyph follows (◌, ●, ○).
 - [x] While a mount is reconnecting or failed, the icon shows a dot in its bottom-right corner.
@@ -236,16 +236,17 @@ Run the DMG and the installer of a release dry run, on macOS and on Windows. Che
 
 - [ ] Title bar: the brand (icon and name) sits after the traffic lights on macOS and at the left on Windows.
 - [ ] The empty screen shows the 96 px icon.
-- [ ] The detail view's status card is tinted for each state: mounted, connecting, reconnecting, failed, unmounted.
+- [ ] The detail view's status card is tinted `success` when mounted, `warning` while connecting, reconnecting or unmounting, `danger` when failed, and stays neutral when unmounted.
 - [ ] A selected row's text stays readable over a dark and a light wallpaper.
 - [ ] About shows the 64 px icon beside the name.
-- [ ] Inter is loaded: the app log (`logs_dir()`) does not contain `Inter is not registered`, on macOS and on Windows.
-- [ ] `⌘`, `…` and French accents render in Inter (tooltips, app menus).
+- [ ] Inter is loaded: the app log (Settings → "Open Logs Folder", file `app.<date>.log`) does not contain `Inter is not registered`, on macOS and on Windows.
+- [ ] `⌘`, `…` and French accents render in Inter on GPUI-drawn surfaces (shortcut tooltips, buttons, Settings selects); native menus (app menu, tray menu) are drawn by the OS and excluded.
 - [ ] macOS: the tray bollard silhouette follows the light and dark menu bar, and the badge appears during a reconnection.
 - [ ] Windows: Inter Medium and SemiBold render as real weights, not synthesized bold (DirectWrite groups them by nameID 16).
+- [ ] Windows: the notification-area bollard silhouette is readable on light and dark taskbars, and its badge appears during a reconnection.
 - [ ] macOS: the DMG window shows its background and icon positions, including the dry-run DMG downloaded from CI (proves the Finder layout ran on the runner).
 - [ ] Windows: the installer's welcome page shows the sidebar image and its pages show the header bitmap at the left.
-- [ ] Windows 10: the window background is opaque; Windows 11: Mica shows through.
+- [ ] Windows 10: the window background is opaque; Windows 11 22H2 (build 22621) or later: Mica shows through; Windows 11 21H2 stays opaque.
 
 ## Gate 3
 
