@@ -1,18 +1,20 @@
 //! The sidebar: filter field, profile list with state shapes, New and Settings buttons.
 
 use engine::profile::Profile;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
-use gpui_kit::component::{ActiveTheme, IconName, IndexPath, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, IndexPath, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
 use uuid::Uuid;
 
 use crate::import;
+use crate::supervisor::Status;
 use crate::ui::brand;
 use crate::ui::state::AppState;
-use crate::ui::status::{shape_element, status_view};
+use crate::ui::status::{Shape, shape_element, status_view};
 use crate::ui::window::{CONTEXT, LIST_CONTEXT, NewProfile, ToggleMount};
 
 /// Profiles whose name, host or user contains `query`, ignoring case, in config order.
@@ -199,6 +201,14 @@ pub(crate) fn selected_text(cx: &App) -> (Hsla, Hsla) {
     (fg, fg.opacity(0.92))
 }
 
+/// Row subtitle: "host · state", the state omitted when unmounted.
+fn subtitle(p: &Profile, status: &Status) -> String {
+    match status {
+        Status::Unmounted => p.host.clone(),
+        _ => format!("{} · {}", p.host, status_view(status).1),
+    }
+}
+
 pub struct ProfileList {
     state: Entity<AppState>,
     query: String,
@@ -265,30 +275,71 @@ impl ListDelegate for ProfileList {
     ) -> Option<ListItem> {
         let id = *self.ids.get(ix.row)?;
         let state = self.state.read(cx);
-        let name = state
-            .config
-            .profiles
-            .iter()
-            .find(|p| p.id == id)?
-            .name
-            .clone();
-        let (shape, text) = status_view(&state.status(id));
+        let profile = state.config.profiles.iter().find(|p| p.id == id)?;
+        let status = state.status(id);
+        let name = profile.name.clone();
+        let sub = subtitle(profile, &status);
+        let shape: Shape = status_view(&status).0;
         let selected = self.selected_ix(cx) == Some(ix);
+        let theme = cx.theme();
         let (name_color, state_color) = if selected {
             selected_text(cx)
         } else {
-            (cx.theme().sidebar_foreground, secondary_text(cx))
+            (theme.sidebar_foreground, secondary_text(cx))
         };
+        let (tile_bg, tile_border, icon_color, badge_border) = if selected {
+            let fg = theme.primary_foreground;
+            (fg.opacity(0.18), fg.opacity(0.35), fg, theme.primary)
+        } else {
+            (
+                theme.background,
+                theme.border,
+                secondary_text(cx),
+                theme.border,
+            )
+        };
+        let badge = div()
+            .debug_selector(move || format!("sidebar-badge-{}", ix.row))
+            .absolute()
+            .right(px(-4.))
+            .bottom(px(-4.))
+            .size(px(16.))
+            .rounded_full()
+            .bg(theme.background)
+            .border_1()
+            .border_color(badge_border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(shape_element(shape, None, cx));
+        let tile = div()
+            .debug_selector(move || format!("sidebar-tile-{}", ix.row))
+            .relative()
+            .flex_none()
+            .size(px(30.))
+            .rounded(px(8.))
+            .bg(tile_bg)
+            .border_1()
+            .border_color(tile_border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                Icon::new(IconName::Server)
+                    .size(px(16.))
+                    .text_color(icon_color),
+            )
+            .child(badge);
         // gpui-component clamps `list_active` to 20 % alpha: the row content fills the item,
         // padding included, and paints solid `primary` over it.
         Some(
             ListItem::new(ix).p_0().child(
                 h_flex()
-                    .py_1()
+                    .py_1p5()
                     .px_3()
-                    .gap_2()
-                    .when(selected, |this| this.bg(cx.theme().primary))
-                    .child(shape_element(shape, selected.then_some(name_color), cx))
+                    .gap_3()
+                    .when(selected, |this| this.bg(theme.primary))
+                    .child(tile)
                     .child(
                         v_flex()
                             .min_w_0()
@@ -304,7 +355,7 @@ impl ListDelegate for ProfileList {
                                     .text_xs()
                                     .truncate()
                                     .text_color(state_color)
-                                    .child(text),
+                                    .child(sub),
                             ),
                     ),
             ),
@@ -351,8 +402,11 @@ mod tests {
     use gpui_kit::component::ActiveTheme;
     use gpui_kit::{black, white};
 
-    use super::{Sidebar, filter, secondary_text, selected_text};
+    use super::{Sidebar, filter, secondary_text, selected_text, subtitle};
+    use crate::config::Language;
     use crate::config::{Config, ThemeChoice};
+    use crate::i18n::locale_lock;
+    use crate::supervisor::Status;
     use crate::ui::state::{AppEvent, AppState};
     use crate::ui::theme::{contrast, install};
     use crate::ui::window::{SIDEBAR_OPACITY, apply_theme};
@@ -496,6 +550,42 @@ mod tests {
     }
 
     #[test]
+    fn subtitle_omits_unmounted() {
+        let _lock = locale_lock(Language::Fr);
+        let p = profile("NAS", "nas.local", "bob");
+        assert_eq!(subtitle(&p, &Status::Unmounted), "nas.local");
+        let mounted = Status::Mounted {
+            path: "/tmp/x".into(),
+            read_only: false,
+            since: std::time::Instant::now(),
+        };
+        assert_eq!(subtitle(&p, &mounted), "nas.local · Monté");
+        assert_eq!(
+            subtitle(&p, &Status::Reconnecting { attempt: 2 }),
+            "nas.local · Reconnexion 2/5"
+        );
+    }
+
+    /// Every row has a badge, in the bottom-right corner of its tile.
+    #[gpui_kit::test]
+    fn badge_per_row(cx: &mut TestAppContext) {
+        let f = Fixture::new(cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(f.window, cx);
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        for (b, t) in [
+            ("sidebar-badge-0", "sidebar-tile-0"),
+            ("sidebar-badge-1", "sidebar-tile-1"),
+            ("sidebar-badge-2", "sidebar-tile-2"),
+        ] {
+            let badge = vcx.debug_bounds(b).expect(b);
+            let tile = vcx.debug_bounds(t).expect(t);
+            let six = gpui_kit::px(6.);
+            assert!(badge.right() > tile.right() - six, "{badge:?} {tile:?}");
+            assert!(badge.bottom() > tile.bottom() - six, "{badge:?} {tile:?}");
+        }
+    }
+
+    #[test]
     fn filter_matches_name_host_user() {
         let profiles = [
             profile("Work", "files.example.com", "alice"),
@@ -531,7 +621,7 @@ mod tests {
                 let bar = backdrop.blend(t.sidebar.opacity(SIDEBAR_OPACITY));
                 for (label, fg, bg) in [
                     ("selected name", name, t.primary),
-                    ("selected state", t.primary.blend(state), t.primary),
+                    ("selected subtitle", t.primary.blend(state), t.primary),
                     ("name", t.sidebar_foreground, bar),
                     ("state", bar.blend(secondary_text(cx)), bar),
                 ] {
