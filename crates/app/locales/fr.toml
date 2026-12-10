@@ -72,6 +72,10 @@ empty = "Amarrez votre premier dossier distant"
 import_one = "Importer 1 hôte"
 import_many = "Importer %{count} hôtes"
 
+[empty]
+subtitle_mac = "Un dossier d'un serveur SSH apparaît comme un disque sur ce Mac."
+subtitle_pc = "Un dossier d'un serveur SSH apparaît comme un disque sur ce PC."
+
 [tray]
 unmount_all = "Tout démonter"
 open = "Ouvrir Amarre…"

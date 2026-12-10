@@ -72,6 +72,10 @@ empty = "Moor your first remote folder"
 import_one = "Import 1 host"
 import_many = "Import %{count} hosts"
 
+[empty]
+subtitle_mac = "A folder on an SSH server shows up as a disk on this Mac."
+subtitle_pc = "A folder on an SSH server shows up as a disk on this PC."
+
 [tray]
 unmount_all = "Unmount All"
 open = "Open Amarre…"

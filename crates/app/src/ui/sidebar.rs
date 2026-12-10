@@ -10,9 +10,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 use uuid::Uuid;
 
-use crate::import;
 use crate::supervisor::Status;
-use crate::ui::brand;
 use crate::ui::state::AppState;
 use crate::ui::status::{Shape, shape_element, status_view};
 use crate::ui::window::{CONTEXT, LIST_CONTEXT, NewProfile, ToggleMount};
@@ -32,7 +30,6 @@ pub fn filter<'a>(profiles: &'a [Profile], query: &str) -> Vec<&'a Profile> {
 
 pub enum SidebarEvent {
     New,
-    Import,
     Settings,
 }
 
@@ -41,8 +38,6 @@ pub enum SidebarEvent {
 pub struct Sidebar {
     state: Entity<AppState>,
     list: Entity<ListState<ProfileList>>,
-    /// Hosts of ~/.ssh/config offered by the empty screen; 0 while profiles exist.
-    importable: usize,
     _observe: [Subscription; 2],
 }
 
@@ -72,29 +67,19 @@ impl Sidebar {
         let mut this = Self {
             state,
             list,
-            importable: 0,
             _observe: [observe, cancel],
         };
         this.sync(window, cx);
         this
     }
 
-    /// Focuses the filter field (⌘F); nothing without profiles, the field is not shown then.
+    /// Focuses the filter field (⌘F).
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.state.read(cx).config.profiles.is_empty() {
-            self.list.update(cx, |list, cx| list.focus(window, cx));
-        }
+        self.list.update(cx, |list, cx| list.focus(window, cx));
     }
 
     /// Profiles, states and selection changed in `AppState`: rows and highlight follow.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // ponytail: re-read on every notify while empty; cache if a huge or network-mounted
-        // config ever stutters.
-        self.importable = if self.state.read(cx).config.profiles.is_empty() {
-            import::read_hosts().len()
-        } else {
-            0
-        };
         self.list.update(cx, |list, cx| {
             list.delegate_mut().refresh(cx);
             let ix = list.delegate().selected_ix(cx);
@@ -109,50 +94,9 @@ impl Sidebar {
 
 impl Render for Sidebar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let empty = self.state.read(cx).config.profiles.is_empty();
-        let new = |id: &'static str| {
-            Button::new(id)
-                .label(t!("sidebar.new"))
-                .icon(IconName::Plus)
-                .tooltip_with_action(t!("sidebar.new"), &NewProfile, Some(CONTEXT))
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::New)))
-        };
-        let body = if empty {
-            v_flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .child(brand::app_icon(px(96.)).debug_selector(|| "empty-icon".into()))
-                .child(
-                    div()
-                        .px_3()
-                        .text_center()
-                        .text_lg()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(t!("sidebar.empty")),
-                )
-                .child(new("sidebar-new-empty").primary())
-                .when(self.importable > 0, |this| {
-                    let label = match self.importable {
-                        1 => t!("sidebar.import_one"),
-                        n => t!("sidebar.import_many", count = n),
-                    };
-                    this.child(
-                        Button::new("sidebar-import")
-                            .ghost()
-                            .label(label)
-                            .tooltip(t!("import.title"))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Import))),
-                    )
-                })
-                .into_any_element()
-        } else {
-            List::new(&self.list)
-                .search_placeholder(t!("sidebar.filter"))
-                .flex_1()
-                .into_any_element()
-        };
+        let body = List::new(&self.list)
+            .search_placeholder(t!("sidebar.filter"))
+            .flex_1();
         v_flex()
             .key_context(LIST_CONTEXT)
             .on_action(cx.listener(|this, _: &ToggleMount, _, cx| {
@@ -171,10 +115,15 @@ impl Render for Sidebar {
                 h_flex()
                     .p_2()
                     .gap_1()
-                    .when(empty, |this| this.justify_end())
-                    .when(!empty, |this| {
-                        this.justify_between().child(new("sidebar-new").ghost())
-                    })
+                    .justify_between()
+                    .child(
+                        Button::new("sidebar-new")
+                            .ghost()
+                            .label(t!("sidebar.new"))
+                            .icon(IconName::Plus)
+                            .tooltip_with_action(t!("sidebar.new"), &NewProfile, Some(CONTEXT))
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::New))),
+                    )
                     .child(
                         Button::new("sidebar-settings")
                             .ghost()

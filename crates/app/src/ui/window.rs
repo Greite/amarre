@@ -8,7 +8,6 @@ use crate::config::ThemeChoice;
 use crate::ui::app::APP_NAME;
 use crate::ui::brand;
 use crate::ui::detail::Detail;
-use crate::ui::import_dialog;
 use crate::ui::notifications;
 use crate::ui::prompts;
 use crate::ui::settings;
@@ -207,7 +206,6 @@ impl MainWindow {
                 SidebarEvent::New => this
                     .detail
                     .update(cx, |d, cx| d.request_show(None, window, cx)),
-                SidebarEvent::Import => import_dialog::open(&this.state, window, cx),
                 SidebarEvent::Settings => settings::open(&this.state, window, cx),
             },
         );
@@ -343,6 +341,32 @@ mod tests {
         vcx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(vcx.debug_bounds("title-brand").is_some());
         assert!(vcx.debug_bounds("empty-icon").is_some());
+    }
+
+    /// Without profile, the empty screen sits in the detail, right of the sidebar.
+    #[gpui_kit::test]
+    fn empty_screen_sits_in_the_detail(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let state = cx.new(|cx| {
+            AppState::new(
+                Config::default(),
+                dir.path().join("config.toml"),
+                "/nonexistent/amarre".into(),
+                cx,
+            )
+        });
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+            open_main_window(&state, cx);
+        });
+        let window = cx.update(|cx| cx.windows()[0]);
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let icon = vcx.debug_bounds("empty-icon").expect("empty-icon");
+        let gear = vcx.debug_bounds("sidebar-settings").expect("gear");
+        assert!(icon.left() > gear.right(), "{icon:?} {gear:?}");
     }
 
     /// The filter field has focus; removing the last profile drops it from the tree.

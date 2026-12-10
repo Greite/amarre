@@ -13,12 +13,14 @@ use rust_i18n::t;
 use uuid::Uuid;
 
 use crate::i18n::error_message;
+use crate::import;
 use crate::supervisor::Status;
 use crate::ui::profile_form::ProfileForm;
 use crate::ui::prompts;
 use crate::ui::state::{AppState, TestState};
 use crate::ui::status::{Shape, TINT, TINT_BORDER, shape_element, status_view, tone};
 use crate::ui::window::{CONTEXT, OpenInFiles, Save};
+use crate::ui::{brand, import_dialog};
 
 /// The mount time is checked this often and redrawn when its text changes.
 const MOUNT_TIME_TICK: Duration = Duration::from_secs(1);
@@ -45,6 +47,8 @@ pub struct Detail {
     pane: Option<Pane>,
     /// Selection the form was built for: a new draft stays until the selection changes.
     shown: Option<Uuid>,
+    /// Hosts of ~/.ssh/config offered by the empty screen; 0 while profiles exist.
+    importable: usize,
     _selection: Subscription,
     _refresh: Task<()>,
 }
@@ -69,6 +73,7 @@ impl Detail {
                 this.shown = selected;
                 this.pane = selected.map(|id| this.new_pane(Some(id), window, cx));
             }
+            this.importable = importable(state.read(cx));
             cx.notify();
         });
         let refresh = cx.spawn(async move |this, cx| {
@@ -91,6 +96,7 @@ impl Detail {
         });
         let shown = state.read(cx).selected();
         let mut this = Self {
+            importable: importable(state.read(cx)),
             state,
             pane: None,
             shown,
@@ -342,8 +348,80 @@ impl Detail {
     }
 }
 
+/// Hosts of ~/.ssh/config to offer while there is no profile, else 0.
+// ponytail: re-read on every notify while empty; cache if a huge or network-mounted config
+// ever stutters.
+fn importable(state: &AppState) -> usize {
+    if state.config.profiles.is_empty() {
+        import::read_hosts().len()
+    } else {
+        0
+    }
+}
+
+impl Detail {
+    /// No profile and no draft: logo, title, one line, New Connection and Import.
+    fn empty_screen(&self, cx: &mut Context<Self>) -> AnyElement {
+        let subtitle = if cfg!(windows) {
+            t!("empty.subtitle_pc")
+        } else {
+            t!("empty.subtitle_mac")
+        };
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .p_4()
+            .child(brand::app_icon(px(96.)).debug_selector(|| "empty-icon".into()))
+            .child(
+                div()
+                    .text_center()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t!("sidebar.empty")),
+            )
+            .child(
+                div()
+                    .text_center()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(subtitle),
+            )
+            .child(
+                Button::new("empty-new")
+                    .primary()
+                    .label(t!("sidebar.new"))
+                    .icon(IconName::Plus)
+                    .debug_selector(|| "empty-new".into())
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.request_show(None, window, cx)),
+                    ),
+            )
+            .when(self.importable > 0, |this| {
+                let label = match self.importable {
+                    1 => t!("sidebar.import_one"),
+                    n => t!("sidebar.import_many", count = n),
+                };
+                this.child(
+                    Button::new("empty-import")
+                        .ghost()
+                        .label(label)
+                        .tooltip(t!("import.title"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            import_dialog::open(&this.state, window, cx)
+                        })),
+                )
+            })
+            .into_any_element()
+    }
+}
+
 impl Render for Detail {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.pane.is_none() && self.state.read(cx).config.profiles.is_empty() {
+            return self.empty_screen(cx);
+        }
         let saved = self.shown.and_then(|id| {
             self.state
                 .read(cx)
@@ -363,6 +441,7 @@ impl Render for Detail {
                 this.child(div().flex_1().min_h_0().child(pane.form.clone()))
             })
             .children(result)
+            .into_any_element()
     }
 }
 
@@ -476,6 +555,35 @@ mod tests {
         });
         cx.run_until_parked();
         (profile, state, window, detail)
+    }
+
+    /// No profile: the empty screen; New Connection replaces it with the draft form.
+    #[gpui_kit::test]
+    fn empty_screen_actions(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+        });
+        let path = dir.path().join("config.toml");
+        let state =
+            cx.new(|cx| AppState::new(Config::default(), path, "/nonexistent/amarre".into(), cx));
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Detail::new(state.clone(), window, cx))
+            })
+            .unwrap()
+        });
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let new = vcx.debug_bounds("empty-new").expect("empty-new");
+        vcx.simulate_click(new.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(vcx.debug_bounds("empty-new").is_none());
+        assert!(vcx.debug_bounds("empty-icon").is_none());
+        assert!(vcx.debug_bounds("form-host").is_some());
     }
 
     #[test]

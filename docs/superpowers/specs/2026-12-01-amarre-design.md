@@ -322,7 +322,7 @@ L'anneau qui tourne est la **seule animation** de l'app ; il est statique quand 
 
 ### Comportements
 
-- **Écran vide** : « Aucune connexion », avec « Importer N hôtes depuis ~/.ssh/config » (N détecté ; action masquée si N = 0) et « Nouvelle connexion ».
+- **Écran vide** : sans profil ni brouillon, dans la zone de détail (la barre latérale garde sa liste et son pied) : logo, « Amarrez votre premier dossier distant », une phrase par OS, « Nouvelle connexion » et « Importer N hôtes depuis ~/.ssh/config » (N détecté ; action masquée si N = 0).
 - **Tester** : lance un worker `--test` ; résultat affiché en ligne sous le formulaire.
 - **Validation en ligne**, à côté du champ concerné : port hors plage, point de montage occupé, fichier de clé introuvable. Chaque message dit ce qui s'est passé et quoi faire.
 - **Enregistrement explicite** : `Enregistrer` reste désactivé tant que rien n'a changé. Si le profil est monté : « Appliqué au prochain montage ».
