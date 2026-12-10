@@ -20,13 +20,12 @@ use crate::ui::status::status_view;
 use crate::ui::window::{open_in_main_window, open_main_window};
 
 const SIZE: u32 = 32;
-/// Ring centered in the icon; the badge dot sits in the bottom-right corner, at pixel (DOT, DOT).
-const RING_CENTER: f32 = 16.0;
-const RING_OUTER: f32 = 12.5;
-const RING_INNER: f32 = 9.0;
+/// Bollard silhouette, 32 × 32 RGBA (only alpha is used); the badge dot sits in the bottom-right
+/// corner, at pixel (DOT, DOT), where the mask is empty.
+const MASK: &[u8; 4096] = include_bytes!("../../icons/tray.rgba");
 const DOT: usize = 25;
 const DOT_RADIUS: f32 = 5.5;
-/// The ring is cleared this far from the dot's center, so the dot reads as separate.
+/// The silhouette is cleared this far from the dot's center, so the dot reads as separate.
 const DOT_GAP: f32 = 8.0;
 
 const UNMOUNT_ALL: &str = "amarre.unmount_all";
@@ -69,7 +68,7 @@ pub fn badge(profiles: &[Profile], status: impl Fn(Uuid) -> Status) -> bool {
     })
 }
 
-/// 32 × 32 RGBA: a ring, plus a filled dot in the bottom-right corner if `badge`.
+/// 32 × 32 RGBA: the bollard silhouette, plus a filled dot in the bottom-right corner if `badge`.
 /// macOS: template icon (alpha only). Windows: a fixed color readable on light and dark taskbars.
 pub fn icon_rgba(badge: bool) -> Vec<u8> {
     let rgb = if cfg!(target_os = "macos") {
@@ -84,8 +83,7 @@ pub fn icon_rgba(badge: bool) -> Vec<u8> {
     for y in 0..SIZE {
         for x in 0..SIZE {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            let d = (px - RING_CENTER).hypot(py - RING_CENTER);
-            let mut a = cover(0.5 + RING_OUTER - d) * cover(0.5 + d - RING_INNER);
+            let mut a = MASK[((y * SIZE + x) * 4 + 3) as usize] as f32 / 255.0;
             if badge {
                 let d_dot = (px - dot).hypot(py - dot);
                 a = (a * cover(0.5 + d_dot - DOT_GAP)).max(cover(0.5 + DOT_RADIUS - d_dot));
@@ -353,10 +351,11 @@ mod tests {
         assert_eq!(badged.len(), 32 * 32 * 4);
         assert_eq!(alpha(&plain, DOT, DOT), 0);
         assert_eq!(alpha(&badged, DOT, DOT), 255);
-        assert_eq!(alpha(&plain, 16, 16), 0);
-        assert_eq!(alpha(&badged, 16, 16), 0);
-        // The ring itself is drawn.
-        assert_eq!(alpha(&plain, 16, 5), 255);
+        // The silhouette is drawn, and the badge leaves most of it untouched.
+        let drawn = |rgba: &[u8]| (0..32 * 32).filter(|i| rgba[i * 4 + 3] > 127).count();
+        assert!(drawn(&plain) > 60);
+        // A clear gap separates the dot from the silhouette.
+        assert_eq!(alpha(&badged, DOT - DOT_GAP as usize + 1, DOT), 0);
     }
 
     #[test]
