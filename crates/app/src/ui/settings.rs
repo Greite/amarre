@@ -390,7 +390,12 @@ impl SettingsView {
             .child(layout::section(tr("settings.updates"), cx))
             .child(layout::group(
                 [layout::toggle_row(
-                    described(version, tr("settings.updates_hint"), cx),
+                    v_flex().gap_0p5().child(version).when(updates, |d| {
+                        d.child(
+                            hint(tr("settings.updates_hint"), cx)
+                                .debug_selector(|| "updates-hint".into()),
+                        )
+                    }),
                     div().children(updates.then(|| {
                         Button::new("check-updates")
                             .debug_selector(|| "check-updates".into())
@@ -572,6 +577,7 @@ mod tests {
             let mut vcx = draw(window, cx);
             assert!(vcx.debug_bounds("settings-page-support").is_some());
             assert_eq!(vcx.debug_bounds("check-updates").is_some(), updates);
+            assert_eq!(vcx.debug_bounds("updates-hint").is_some(), updates);
         }
     }
 

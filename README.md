@@ -88,7 +88,7 @@ The bench is `crates/app/tests/bench.rs`; the method, the full results and the t
 
 ## Updates
 
-Released builds check for a new version one minute after launch, then after each day of use (time asleep does not count): one HTTPS request to GitHub. **Check for Updates…**, in the Amarre menu on macOS and in About, checks right away and says when Amarre is up to date. A new version appears in the menu bar/tray menu; installing it asks first, downloads and verifies the signed package, unmounts every volume, then installs and restarts Amarre. On Windows the update runs the installer in passive mode: a progress bar, no administrator prompt, and the shortcuts you removed stay removed. Builds without the `updater` feature, such as `cargo run -p amarre`, never check and show no Check for Updates…, nor does a macOS app run from a read-only volume, such as the disk image.
+Released builds check for a new version one minute after launch, then after each day of use (time asleep does not count): one HTTPS request to GitHub. **Check for Updates…**, in the Amarre menu on macOS, and **Check Now** in Settings › Support, checks right away and says when Amarre is up to date. A new version appears in the menu bar/tray menu; installing it asks first, downloads and verifies the signed package, unmounts every volume, then installs and restarts Amarre. On Windows the update runs the installer in passive mode: a progress bar, no administrator prompt, and the shortcuts you removed stay removed. Builds without the `updater` feature, such as `cargo run -p amarre`, never check and show no Check for Updates…, nor does a macOS app run from a read-only volume, such as the disk image.
 
 ## Known limitations
 
