@@ -266,6 +266,14 @@ mod tests {
                     let ratio = contrast(fg, bg);
                     assert!(ratio >= 4.5, "{choice:?} {label}: {ratio:.2}");
                 }
+                // Non-text parts of a control need 3:1 (WCAG 1.4.11).
+                for (label, fg, bg) in [
+                    ("switch track on card", t.switch, t.group_box),
+                    ("switch thumb", t.switch_thumb, t.switch),
+                ] {
+                    let ratio = contrast(fg, bg);
+                    assert!(ratio >= 3.0, "{choice:?} {label}: {ratio:.2}");
+                }
             });
         }
     }

@@ -38,6 +38,8 @@
         "secondary.background": "#EEF3FC",
         "secondary.foreground": "#0F1B33",
         "secondary.hover.background": "#E3ECFB",
+        "switch.background": "#7A8AA3",
+        "switch.thumb.background": "#FFFFFF",
         "caret": "#2563EB",
         "selection.background": "#3B82F640"
       }
@@ -78,6 +80,8 @@
         "secondary.background": "#2C2C2E",
         "secondary.foreground": "#F2F2F4",
         "secondary.hover.background": "#38383B",
+        "switch.background": "#6E6E73",
+        "switch.thumb.background": "#FFFFFF",
         "caret": "#60A5FA",
         "selection.background": "#3B82F64D"
       }
