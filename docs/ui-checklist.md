@@ -241,8 +241,8 @@ Run the DMG and the installer of a release dry run, on macOS and on Windows. Che
 - [x] About shows the 64 px icon beside the name.
 - [x] Inter is loaded: the app log (Settings → "Open Logs Folder", file `app.<date>.log`) does not contain `Inter is not registered`, on macOS and on Windows.
 - [x] `⌘`, `…` and French accents render in Inter on GPUI-drawn surfaces (shortcut tooltips, buttons, Settings selects); native menus (app menu, tray menu) are drawn by the OS and excluded.
-- [x] macOS: the tray bollard silhouette follows the light and dark menu bar, and the badge appears during a reconnection.
-- [x] Windows: Inter Medium and SemiBold render as real weights, not synthesized bold (DirectWrite groups them by nameID 16).
+- [ ] macOS: the tray bollard silhouette follows the light and dark menu bar, and the badge appears during a reconnection.
+- [ ] Windows: Inter Medium and SemiBold render as real weights, not synthesized bold (DirectWrite groups them by nameID 16).
 - [x] Windows: the notification-area bollard silhouette is readable on light and dark taskbars, and its badge appears during a reconnection.
 - [x] macOS: the DMG window shows its background and icon positions, including the dry-run DMG downloaded from CI (proves the Finder layout ran on the runner).
 - [x] Windows: the installer's welcome page shows the sidebar image and its pages show the header bitmap at the left.
@@ -252,9 +252,10 @@ Visual identity gate:
 
 - Build: release dry run of `feature/visual-identity` (version 2026.12.2), its arm64 DMG and its Windows installer. Date: 2026-12-10.
 - macOS: macOS 27.2.1 on Apple silicon. Windows: Windows 11 Enterprise Evaluation (build 26300) in a VM without GPU, 1024 × 768.
-- Result: passed, except the Mica check, not verifiable in the VM.
+- Result: partial. Three checks stay open: Mica, the light macOS menu bar, and the Windows Inter weights.
   - Mica: the VM's display adapter has no GPU, and the sidebar paints its opaque `sidebar` colour although transparency effects are on. Check it on real hardware.
-  - macOS menu bar: observed on a dark, wallpaper-tinted menu bar only. The icon is a template image, so AppKit draws the light variant.
+  - macOS menu bar: the silhouette and the badge during a reconnection were seen on a dark, wallpaper-tinted menu bar only. Check it on a light menu bar.
+  - Windows Inter weights: titles and labels look heavier than body text in screenshots, which cannot tell a real face from a synthesized one. Check the matched face weights (500, 600) and `IDWriteFontFace::GetSimulations()` returning `DWRITE_FONT_SIMULATIONS_NONE`.
   - Windows badge: shown while reconnecting, with a failed profile also present, so the reconnection alone was not isolated. `badge_rule` covers the rule.
 
 ## Gate 3
