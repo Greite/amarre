@@ -239,6 +239,7 @@ fn watch_updates(state: &Entity<AppState>, cx: &mut App) {
 fn check_now(state: &Entity<AppState>, cx: &mut App) {
     use crate::ui::prompts;
     use crate::ui::state::CheckOutcome;
+    use crate::ui::window::open_in_main_window;
 
     let state = state.clone();
     cx.spawn(async move |cx| {
