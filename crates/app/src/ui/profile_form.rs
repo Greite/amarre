@@ -287,6 +287,16 @@ impl ProfileForm {
         }
     }
 
+    fn set_auth(&mut self, auth: usize, cx: &mut Context<Self>) {
+        self.auth = auth;
+        self.changed(None, cx);
+    }
+
+    fn set_drive(&mut self, use_drive: bool, cx: &mut Context<Self>) {
+        self.use_drive = use_drive;
+        self.changed(Some(Field::MountPoint), cx);
+    }
+
     fn changed(&mut self, field: Option<Field>, cx: &mut Context<Self>) {
         if field.is_some() && self.pick_error.map(|(f, _)| f) == field {
             self.pick_error = None;
@@ -484,17 +494,15 @@ impl Render for ProfileForm {
                         .child(
                             Button::new("mount-drive")
                                 .label(tr("form.mount_drive"))
-                                .selected(self.use_drive),
+                                .selected(self.use_drive)
+                                .on_click(cx.listener(|this, _, _, cx| this.set_drive(true, cx))),
                         )
                         .child(
                             Button::new("mount-folder")
                                 .label(tr("form.mount_folder"))
-                                .selected(!self.use_drive),
-                        )
-                        .on_click(cx.listener(|this, ix: &Vec<usize>, _, cx| {
-                            this.use_drive = ix.contains(&0);
-                            this.changed(Some(Field::MountPoint), cx);
-                        })),
+                                .selected(!self.use_drive)
+                                .on_click(cx.listener(|this, _, _, cx| this.set_drive(false, cx))),
+                        ),
                 )
                 .map(|this| {
                     if self.use_drive {
@@ -570,24 +578,23 @@ impl Render for ProfileForm {
                     .child(
                         Button::new("auth-agent")
                             .label(tr("form.auth_agent"))
-                            .selected(self.auth == AUTH_AGENT),
+                            .selected(self.auth == AUTH_AGENT)
+                            .on_click(cx.listener(|this, _, _, cx| this.set_auth(AUTH_AGENT, cx))),
                     )
                     .child(
                         Button::new("auth-key")
                             .label(tr("form.auth_key"))
-                            .selected(self.auth == AUTH_KEY),
+                            .selected(self.auth == AUTH_KEY)
+                            .on_click(cx.listener(|this, _, _, cx| this.set_auth(AUTH_KEY, cx))),
                     )
                     .child(
                         Button::new("auth-password")
                             .label(tr("form.auth_password"))
-                            .selected(self.auth == AUTH_PASSWORD),
-                    )
-                    .on_click(cx.listener(|this, ix: &Vec<usize>, _, cx| {
-                        if let Some(&ix) = ix.first() {
-                            this.auth = ix;
-                            this.changed(None, cx);
-                        }
-                    })),
+                            .selected(self.auth == AUTH_PASSWORD)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.set_auth(AUTH_PASSWORD, cx)),
+                            ),
+                    ),
             )
             .when(self.auth == AUTH_PASSWORD, |this| {
                 this.child(
@@ -618,6 +625,7 @@ impl Render for ProfileForm {
             layout::toggle_row(
                 tr("form.auto_mount"),
                 Switch::new("auto-mount")
+                    .accessibility_label(tr("form.auto_mount"))
                     .checked(self.auto_mount)
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         this.auto_mount = *on;
@@ -636,6 +644,7 @@ impl Render for ProfileForm {
                             .ghost()
                             .xsmall()
                             .icon(IconName::CircleQuestionMark)
+                            .accessibility_label(tr("form.hide_macos_help_label"))
                             .tooltip(help.clone()),
                     )
                     .content(move |_, _, _| {
@@ -652,6 +661,7 @@ impl Render for ProfileForm {
                         label,
                         div().debug_selector(|| "hide-macos".into()).child(
                             Switch::new("hide-macos")
+                                .accessibility_label(tr("form.hide_macos"))
                                 .checked(self.hide_macos_metadata)
                                 .on_click(cx.listener(|this, on: &bool, _, cx| {
                                     this.hide_macos_metadata = *on;
@@ -956,6 +966,24 @@ mod tests {
                 auth == AUTH_PASSWORD
             );
         }
+    }
+
+    /// The method changes from the keyboard: Tab to "Key", Space.
+    #[gpui_kit::test]
+    fn auth_method_changes_from_keyboard(cx: &mut TestAppContext) {
+        let (mut vcx, form, _dir) = drawn(cx);
+        // Name, Host, Port, User, Remote folder, Agent, then Key.
+        vcx.update(|window, cx| form.update(cx, |f, cx| f.focus_name(window, cx)));
+        vcx.simulate_keystrokes("tab tab tab tab tab tab");
+        let space = Keystroke::parse("space").unwrap();
+        vcx.simulate_event(KeyDownEvent {
+            keystroke: space.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        vcx.simulate_event(KeyUpEvent { keystroke: space });
+        redraw(&mut vcx);
+        assert_eq!(form.read_with(&vcx, |f, _| f.auth), AUTH_KEY);
     }
 
     #[cfg(target_os = "macos")]

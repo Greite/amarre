@@ -28,6 +28,7 @@
         "ring": "#3B82F6",
         "link": "#2563EB",
         "danger.background": "#D82323",
+        "warning.background": "#A16207",
         "button.danger.foreground": "#7F1D1D",
         "success.background": "#11803A",
         "popover.background": "#FFFFFF",

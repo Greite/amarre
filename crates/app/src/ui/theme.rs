@@ -190,6 +190,7 @@ mod tests {
                     ("link", t.link, t.background),
                     ("danger", t.danger, t.background),
                     ("danger on card", t.danger, t.group_box),
+                    ("warning on card", t.warning, t.group_box),
                     ("danger on secondary", t.danger, t.secondary),
                     ("success", t.success, t.background),
                     ("success on card", t.success, t.group_box),
