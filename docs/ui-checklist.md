@@ -245,7 +245,7 @@ Run the DMG and the installer of a release dry run, on macOS and on Windows. Che
 - [x] Windows: Inter Medium and SemiBold render as real weights, not synthesized bold (DirectWrite groups them by nameID 16).
 - [x] Windows: the notification-area bollard silhouette is readable on light and dark taskbars, and its badge appears during a reconnection.
 - [x] macOS: the DMG window shows its background and icon positions, including the dry-run DMG downloaded from CI (proves the Finder layout ran on the runner).
-- [ ] macOS 26 or later: the Dock shows the app icon in the system's rounded shape, without a grey plate around it.
+- [x] macOS 26 or later: the Dock shows the app icon in the system's rounded shape, without a grey plate around it.
 - [x] Windows: the installer's welcome page shows the sidebar image and its pages show the header bitmap at the left.
 - [ ] Windows 10: the window background is opaque; Windows 11 22H2 (build 22621) or later: Mica shows through; Windows 11 21H2 stays opaque.
 
@@ -258,6 +258,7 @@ Visual identity gate:
   - macOS menu bar: light on a white wallpaper, dark on the default one. The silhouette is drawn dark on the light bar and light on the dark bar, and the badge appears while the only profile is reconnecting. A full-screen app gives a black bar, not a light one.
   - Windows Inter weights: checked in the VM by a small C++ program that repeats GPUI's DirectWrite path (`gpui-pre-windows` 0.3.15) on the four bundled TTFs. It registers them through an in-memory loader into a font set builder, matches with `IDWriteFontSet::GetMatchingFonts`, then draws through `CreateTextFormat` and `CreateTextLayout`. For 400, 500, 600 and 700, the face drawn is Regular, Medium, SemiBold and Bold, at its own weight, with `GetSimulations()` returning `DWRITE_FONT_SIMULATIONS_NONE`.
   - Windows badge: shown while reconnecting, with a failed profile also present, so the reconnection alone was not isolated. `badge_rule` covers the rule.
+  - macOS Dock icon (added after 2026.12.3, which showed a grey plate): seen without a plate on macOS 27.2.1, from a local `cargo packager` bundle running beside 2026.12.3. The release dry run of `fix/macos-icon-plate` (run 48569964272) ships the same `icon.icns`, byte for byte.
 
 ## Gate 3
 
