@@ -113,14 +113,15 @@ The reference `scp` goes through the same tunnel, so the read ratio stays compar
 
 ## Icons
 
-The sources are the SVG files in `crates/app/icons/` (`icon.svg` for the app icon, `tray.svg` for the tray silhouette) and in `crates/app/packaging/`. After changing one, regenerate the PNGs, `icon.ico` and `tray.rgba`, then commit the outputs:
+The sources are the SVG files in `crates/app/icons/` (`icon.svg` for the app icon, `tray.svg` for the tray silhouette) and in `crates/app/packaging/` (the DMG background and the installer's header and sidebar). After changing one, regenerate the PNGs, `icon.ico`, `tray.rgba` and the installer BMPs, then commit the outputs:
 
 ```bash
 cargo install resvg --version 0.51.0 --locked
 scripts/icons.sh
 ```
 
-The script needs `python3`; CI does not run it. Only the five app-icon PNGs belong in `crates/app/icons/`: `cargo packager` ships every `icons/*.png` as an app icon. `docs/assets/logo-light.svg` and `logo-dark.svg` carry a hand copy of `icon.svg`'s drawing: update them with it.
+The script needs `python3` and macOS (`sips`); CI does not run it. Only the five app-icon PNGs belong in `crates/app/icons/`: `cargo packager` ships every `icons/*.png` as an app icon. `docs/assets/logo-light.svg` and `logo-dark.svg` carry a hand copy of `icon.svg`'s drawing: update them with it.
+`crates/app/packaging/nsis-header.svg` and `nsis-sidebar.svg` carry a hand copy of it too.
 
 ## Pull requests
 

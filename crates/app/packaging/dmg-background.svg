@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="400" viewBox="0 0 660 400">
+  <rect width="660" height="400" fill="#EEF3FC"/>
+  <!-- The app sits at x 180 and Applications at x 480 (y 200, 128 px icons): the arrow spans the gap. -->
+  <g fill="none" stroke="#2563EB" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M268 200 H390"/>
+    <path d="M366 176 L392 200 L366 224"/>
+  </g>
+  <path d="M40 352 Q330 378 620 352" fill="none" stroke="#E8B66B" stroke-width="4" stroke-linecap="round" opacity="0.6"/>
+</svg>

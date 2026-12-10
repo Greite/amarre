@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Regenerates the committed icon assets from the SVG sources in crates/app/icons.
+# Regenerates the committed icon and packaging assets from the SVG sources in crates/app/icons
+# and crates/app/packaging. macOS only (`sips`).
 # Requires resvg 0.51.0 (`cargo install resvg --version 0.51.0 --locked`) and python3.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -9,6 +10,7 @@ command -v python3 >/dev/null || { echo "error: python3 not found" >&2; exit 1; 
 [[ "$(resvg --version)" == *0.51.0* ]] || echo "warning: resvg $(resvg --version) is not 0.51.0; the rendered outputs may differ from the committed ones" >&2
 
 icons=crates/app/icons
+packaging=crates/app/packaging
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -22,10 +24,16 @@ for size in 16 24 32 48 64 128 256; do
 done
 resvg -w 32 -h 32 "$icons/tray.svg" "$tmp/tray.png"
 
-python3 - "$tmp" "$icons" <<'EOF'
+# Rendered at 2x then tagged 144 dpi: Finder shows it at 660 x 400, sharp on Retina.
+resvg -w 1320 -h 800 "$packaging/dmg-background.svg" "$packaging/dmg-background.png"
+sips -s dpiWidth 144 -s dpiHeight 144 "$packaging/dmg-background.png" >/dev/null
+resvg "$packaging/nsis-header.svg" "$tmp/nsis-header.png"
+resvg "$packaging/nsis-sidebar.svg" "$tmp/nsis-sidebar.png"
+
+python3 - "$tmp" "$icons" "$packaging" <<'EOF'
 import struct, sys, zlib
 
-tmp, icons = sys.argv[1], sys.argv[2]
+tmp, icons, packaging = sys.argv[1], sys.argv[2], sys.argv[3]
 
 def decode_rgba(path):
     """Decode an 8-bit RGBA non-interlaced PNG into (width, height, bytes)."""
@@ -90,4 +98,21 @@ width, height, rgba = decode_rgba(f"{tmp}/tray.png")
 if (width, height) != (32, 32):
     sys.exit(f"tray.png: expected 32x32, got {width}x{height}")
 open(f"{icons}/tray.rgba", "wb").write(rgba)
+
+# NSIS wants 24-bit BMPs without alpha: composite onto white, then BGR rows bottom-up,
+# each padded to 4 bytes, behind a BITMAPFILEHEADER and a BITMAPINFOHEADER.
+for name in ("nsis-header", "nsis-sidebar"):
+    width, height, rgba = decode_rgba(f"{tmp}/{name}.png")
+    pad = b"\0" * (-width * 3 % 4)
+    rows = []
+    for y in range(height):
+        row = bytearray()
+        for x in range(width):
+            r, g, b, a = rgba[(y * width + x) * 4:(y * width + x + 1) * 4]
+            row += bytes(c * a // 255 + 255 - a for c in (b, g, r))
+        rows.append(bytes(row) + pad)
+    pixels = b"".join(reversed(rows))
+    header = struct.pack("<2sIHHI", b"BM", 54 + len(pixels), 0, 0, 54)
+    info = struct.pack("<IiiHHIIiiII", 40, width, height, 1, 24, 0, len(pixels), 2835, 2835, 0, 0)
+    open(f"{packaging}/{name}.bmp", "wb").write(header + info + pixels)
 EOF

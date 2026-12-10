@@ -71,6 +71,10 @@ info-plist-path = "macos/Info.plist"
 minimum-system-version = "13.0"
 
 [package.metadata.packager.dmg]
+background = "packaging/dmg-background.png"
+window-size = { width = 660, height = 400 }
+app-position = { x = 180, y = 200 }
+application-folder-position = { x = 480, y = 200 }
 
 [package.metadata.packager.nsis]
 installer-mode = "currentUser"
@@ -78,3 +82,5 @@ languages = ["English", "French"]
 # makensis runs in <out-dir>/.cargo-packager/nsis/x64 (dist/ here), so this path is relative to it.
 # Backslashes: makensis on Windows splits !include paths only on `\`; POSIX hosts convert them.
 preinstall-section = '!include /CHARSET=UTF8 "..\..\..\..\crates\app\windows\winfsp.nsh"'
+header-image = "packaging/nsis-header.bmp"
+sidebar-image = "packaging/nsis-sidebar.bmp"
