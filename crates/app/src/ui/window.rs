@@ -369,7 +369,8 @@ mod tests {
         assert!(icon.left() > gear.right(), "{icon:?} {gear:?}");
     }
 
-    /// The filter field has focus; removing the last profile drops it from the tree.
+    /// The form's host field has focus; removing the last profile drops the form, and the
+    /// focused field with it, from the tree.
     #[gpui_kit::test]
     fn shortcuts_survive_removed_focus(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -403,10 +404,15 @@ mod tests {
             open_main_window(&state, cx);
         });
         let window = cx.update(|cx| cx.windows()[0]);
-        cx.run_until_parked();
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let host = vcx.debug_bounds("form-host").expect("form-host");
+        vcx.simulate_click(host.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
         state.update(cx, |s, cx| {
             s.config.profiles.clear();
-            cx.notify();
+            s.select(None, cx);
         });
         cx.run_until_parked();
         cx.simulate_keystrokes(window, &shortcut("w"));

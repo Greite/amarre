@@ -104,7 +104,7 @@ Cas particuliers :
 
 ## 8. Écran vide
 
-Sans profil, dans la zone de détail (la barre latérale garde son filtre et son pied) : logo 96 px, « Amarrez votre premier dossier distant », une phrase (« Un dossier d'un serveur SSH apparaît comme un disque sur ce Mac. », « sur ce PC » sous Windows), puis « Nouvelle connexion » (principal) et « Importer N hôtes de ~/.ssh/config », masqué quand N = 0.
+Sans profil, dans la zone de détail (la barre latérale garde son filtre et son pied) : logo 96 px, « Amarrez votre premier dossier distant », une phrase (« Un dossier d'un serveur SSH apparaît comme un disque sur ce Mac. », « sur ce PC » sous Windows), puis « Nouvelle connexion » (principal) et « Importer N hôtes » (chemin `~/.ssh/config` dans l'info-bulle), masqué quand N = 0.
 
 ## 9. Textes
 

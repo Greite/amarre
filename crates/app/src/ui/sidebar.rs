@@ -212,6 +212,15 @@ impl ListDelegate for ProfileList {
         })
     }
 
+    /// No profile: the detail shows the empty screen, the list stays blank.
+    fn render_empty(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<ListState<Self>>,
+    ) -> impl IntoElement {
+        div()
+    }
+
     fn items_count(&self, _: usize, _: &App) -> usize {
         self.ids.len()
     }
