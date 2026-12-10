@@ -102,7 +102,9 @@ pub fn run(background: bool) -> ! {
     }
     let shared: Rc<OnceCell<Entity<AppState>>> = Rc::default();
     let app = gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        // `Assets` holds only the components' own icons; the app uses others (`Server`,
+        // `KeyRound`…). The whole Lucide catalog is ~750 KB of SVG.
+        .with_assets(gpui_kit::assets::AllAssets)
         .with_quit_mode(QuitMode::Explicit);
     let reopen = shared.clone();
     app.on_reopen(move |cx| {
