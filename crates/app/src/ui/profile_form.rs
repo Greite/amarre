@@ -3,20 +3,24 @@
 use std::path::Path;
 
 use engine::profile::{MountTarget, Profile};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::ButtonGroup;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::{DialogClose, DialogEntrance, DialogFooter};
-use gpui_kit::component::form::{Field as FormField, field, v_form};
-use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
-use gpui_kit::component::radio::{Radio, RadioGroup};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, Disableable, IndexPath, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, IndexPath, Selectable, Sizable, WindowExt, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
 use uuid::Uuid;
 
 use crate::form::{AuthChoice, Draft, Env, Field, MountChoice, mount_example, path_text};
+use crate::ui::layout;
 use crate::ui::state::{AppState, SaveError};
 use crate::ui::tr;
 use crate::ui::window::Save;
@@ -127,9 +131,6 @@ impl ProfileForm {
             InputState::new(window, cx)
                 .default_value(draft.port.clone())
                 .validate(|text, _| text.chars().all(|c| c.is_ascii_digit()))
-                .step(1.)
-                .min(1.)
-                .max(65535.)
         });
         subs.push(cx.subscribe(&port, |this, _, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
@@ -433,45 +434,42 @@ fn mount_table() -> Vec<String> {
     Vec::new()
 }
 
-/// A labelled form field, with its error under the control.
-fn row(
-    label: &str,
-    control: impl IntoElement,
-    error: Option<&'static str>,
-    danger: Hsla,
-) -> FormField {
-    field()
-        .label(t!(label).into_owned())
-        .child(control)
-        .when_some(error, |this, key| {
-            this.child(
-                div()
-                    .text_xs()
-                    .text_color(danger)
-                    .child(t!(key, example = mount_example()).into_owned()),
-            )
-        })
-}
-
 impl Render for ProfileForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let checked = self.check(cx);
         let can_save = self.savable(&checked, cx);
         let errors = checked.err().unwrap_or_default();
-        let error = |f: Field| {
-            errors
+        let errs = |fields: &[Field]| -> Vec<SharedString> {
+            fields
                 .iter()
-                .chain(&self.pick_error)
-                .find(|(e, _)| *e == f)
-                .map(|(_, key)| *key)
+                .flat_map(|f| {
+                    errors
+                        .iter()
+                        .chain(&self.pick_error)
+                        .filter(move |(e, _)| e == f)
+                        .take(1)
+                })
+                .map(|(_, key)| t!(*key, example = mount_example()).into_owned().into())
+                .collect()
         };
-        let (danger, muted) = (cx.theme().danger, cx.theme().muted_foreground);
+        let theme = cx.theme();
+        let (danger, muted, warning) = (theme.danger, theme.muted_foreground, theme.warning);
+        let mono = theme.mono_font_family.clone();
+        // The faulty field gets a danger border.
+        let input = |state: &Entity<InputState>, field: Field| {
+            Input::new(state).when(!errs(&[field]).is_empty(), |i| i.border_color(danger))
+        };
         let saved = self.saved(cx).is_some();
         let picker =
-            |id: &'static str, input: &Entity<InputState>, field: Field, cx: &mut Context<Self>| {
+            |id: &'static str, state: &Entity<InputState>, field: Field, cx: &mut Context<Self>| {
                 h_flex()
                     .gap_2()
-                    .child(div().flex_1().child(Input::new(input)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_family(mono.clone())
+                            .child(input(state, field)),
+                    )
                     .child(Button::new(id).label(t!("form.choose")).on_click(
                         cx.listener(move |this, _, window, cx| this.pick(field, window, cx)),
                     ))
@@ -481,12 +479,20 @@ impl Render for ProfileForm {
             v_flex()
                 .gap_2()
                 .child(
-                    RadioGroup::horizontal("mount-kind")
-                        .selected_index(Some(if self.use_drive { 0 } else { 1 }))
-                        .child(Radio::new("mount-drive").label(tr("form.mount_drive")))
-                        .child(Radio::new("mount-folder").label(tr("form.mount_folder")))
-                        .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                            this.use_drive = *ix == 0;
+                    ButtonGroup::new("mount-kind")
+                        .outline()
+                        .child(
+                            Button::new("mount-drive")
+                                .label(tr("form.mount_drive"))
+                                .selected(self.use_drive),
+                        )
+                        .child(
+                            Button::new("mount-folder")
+                                .label(tr("form.mount_folder"))
+                                .selected(!self.use_drive),
+                        )
+                        .on_click(cx.listener(|this, ix: &Vec<usize>, _, cx| {
+                            this.use_drive = ix.contains(&0);
                             this.changed(Some(Field::MountPoint), cx);
                         })),
                 )
@@ -507,87 +513,176 @@ impl Render for ProfileForm {
         };
         let key = picker("pick-key", &self.key_path, Field::KeyPath, cx);
 
-        let form = v_form()
-            .child(row(
-                "form.name",
-                Input::new(&self.name),
-                error(Field::Name),
-                danger,
-            ))
-            .child(row(
-                "form.host",
-                Input::new(&self.host),
-                error(Field::Host),
-                danger,
-            ))
-            .child(row(
-                "form.port",
-                NumberInput::new(&self.port),
-                error(Field::Port),
-                danger,
-            ))
-            .child(row(
-                "form.user",
-                Input::new(&self.user),
-                error(Field::User),
-                danger,
-            ))
-            .child(row(
-                "form.remote_path",
-                Input::new(&self.remote_path),
-                error(Field::RemotePath),
-                danger,
-            ))
-            .child(row(
-                "form.mount_point",
+        let host = h_flex()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .debug_selector(|| "form-host".into())
+                    .child(input(&self.host, Field::Host)),
+            )
+            .child(div().text_sm().text_color(muted).child(tr("form.port")))
+            .child(
+                div()
+                    .w(px(64.))
+                    .flex_none()
+                    .debug_selector(|| "form-port".into())
+                    .child(input(&self.port, Field::Port)),
+            );
+        let server = layout::group(
+            [
+                layout::row(
+                    tr("form.name"),
+                    input(&self.name, Field::Name),
+                    &errs(&[Field::Name]),
+                    cx,
+                ),
+                layout::row(
+                    tr("form.host"),
+                    host,
+                    &errs(&[Field::Host, Field::Port]),
+                    cx,
+                ),
+                layout::row(
+                    tr("form.user"),
+                    input(&self.user, Field::User),
+                    &errs(&[Field::User]),
+                    cx,
+                ),
+                layout::row(
+                    tr("form.remote_path"),
+                    div()
+                        .font_family(mono.clone())
+                        .child(input(&self.remote_path, Field::RemotePath)),
+                    &errs(&[Field::RemotePath]),
+                    cx,
+                ),
+            ]
+            .map(IntoElement::into_any_element),
+            cx,
+        );
+
+        let method = v_flex()
+            .gap_1()
+            .child(
+                ButtonGroup::new("auth")
+                    .outline()
+                    .child(
+                        Button::new("auth-agent")
+                            .label(tr("form.auth_agent"))
+                            .selected(self.auth == AUTH_AGENT),
+                    )
+                    .child(
+                        Button::new("auth-key")
+                            .label(tr("form.auth_key"))
+                            .selected(self.auth == AUTH_KEY),
+                    )
+                    .child(
+                        Button::new("auth-password")
+                            .label(tr("form.auth_password"))
+                            .selected(self.auth == AUTH_PASSWORD),
+                    )
+                    .on_click(cx.listener(|this, ix: &Vec<usize>, _, cx| {
+                        if let Some(&ix) = ix.first() {
+                            this.auth = ix;
+                            this.changed(None, cx);
+                        }
+                    })),
+            )
+            .when(self.auth == AUTH_PASSWORD, |this| {
+                this.child(
+                    div()
+                        .debug_selector(|| "auth-hint".into())
+                        .text_xs()
+                        .text_color(muted)
+                        .child(tr("form.password_hint")),
+                )
+            });
+        let mut auth = vec![layout::row(tr("form.method"), method, &[], cx).into_any_element()];
+        if self.auth == AUTH_KEY {
+            auth.push(
+                layout::row(tr("form.key_path"), key, &errs(&[Field::KeyPath]), cx)
+                    .into_any_element(),
+            );
+        }
+        let auth = layout::group(auth, cx);
+
+        let mut mounting = vec![
+            layout::row(
+                tr("form.mount_point"),
                 mount,
-                error(Field::MountPoint),
-                danger,
-            ))
-            .child(row(
-                "form.auth",
-                RadioGroup::horizontal("auth")
-                    .selected_index(Some(self.auth))
-                    .child(Radio::new("auth-agent").label(tr("form.auth_agent")))
-                    .child(Radio::new("auth-key").label(tr("form.auth_key")))
-                    .child(Radio::new("auth-password").label(tr("form.auth_password")))
-                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                        this.auth = *ix;
+                &errs(&[Field::MountPoint]),
+                cx,
+            )
+            .into_any_element(),
+            layout::toggle_row(
+                tr("form.auto_mount"),
+                Switch::new("auto-mount")
+                    .checked(self.auto_mount)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        this.auto_mount = *on;
                         this.changed(None, cx);
                     })),
-                None,
-                danger,
-            ))
-            .when(self.auth == AUTH_KEY, |this| {
-                this.child(row("form.key_path", key, error(Field::KeyPath), danger))
-            })
-            .child(
-                field().child(
-                    Switch::new("auto-mount")
-                        .checked(self.auto_mount)
-                        .label(tr("form.auto_mount"))
-                        .on_click(cx.listener(|this, on: &bool, _, cx| {
-                            this.auto_mount = *on;
-                            this.changed(None, cx);
-                        })),
-                ),
             )
-            // The Finder's files only: elsewhere the option is inert (`run.rs`).
-            .when(cfg!(target_os = "macos"), |this| {
-                this.child(
-                    field()
-                        .child(
+            .into_any_element(),
+        ];
+        // The Finder's files only: elsewhere the option is inert (`run.rs`).
+        if cfg!(target_os = "macos") {
+            let help = tr("form.hide_macos_description");
+            let label = h_flex().gap_1().child(tr("form.hide_macos")).child(
+                Popover::new("hide-macos-help-popover")
+                    .trigger(
+                        Button::new("hide-macos-help")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::CircleQuestionMark)
+                            .tooltip(help.clone()),
+                    )
+                    .content(move |_, _, _| {
+                        div()
+                            .debug_selector(|| "hide-macos-help-text".into())
+                            .max_w(px(320.))
+                            .text_sm()
+                            .child(help.clone())
+                    }),
+            );
+            mounting.push(
+                v_flex()
+                    .child(layout::toggle_row(
+                        label,
+                        div().debug_selector(|| "hide-macos".into()).child(
                             Switch::new("hide-macos")
                                 .checked(self.hide_macos_metadata)
-                                .label(tr("form.hide_macos"))
                                 .on_click(cx.listener(|this, on: &bool, _, cx| {
                                     this.hide_macos_metadata = *on;
                                     this.changed(None, cx);
                                 })),
+                        ),
+                    ))
+                    .when(self.hide_macos_metadata, |this| {
+                        this.child(
+                            div()
+                                .debug_selector(|| "hide-macos-warning".into())
+                                .px_3()
+                                .pb_2()
+                                .text_xs()
+                                .text_color(warning)
+                                .child(tr("form.hide_macos_warning")),
                         )
-                        .description(t!("form.hide_macos_description").into_owned()),
-                )
-            });
+                    })
+                    .into_any_element(),
+            );
+        }
+        let mounting = layout::group(mounting, cx);
+
+        let form = v_flex()
+            .gap_1()
+            .child(layout::section(tr("form.server"), cx))
+            .child(server)
+            .child(layout::section(tr("form.auth"), cx).pt_4())
+            .child(auth)
+            .child(layout::section(tr("form.mount"), cx).pt_4())
+            .child(mounting);
 
         let footer =
             h_flex()
@@ -641,12 +736,13 @@ mod tests {
     use engine::worker::protocol::{Event, MountState};
     use gpui_kit::{
         AnyWindowHandle, AppContext, Context, Entity, InteractiveElement, IntoElement,
-        KeyDownEvent, KeyUpEvent, Keystroke, ParentElement, Render, Styled, TestAppContext,
-        VisualTestContext, Window, WindowOptions, div,
+        KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ParentElement, Render, Styled,
+        TestAppContext, VisualTestContext, Window, WindowOptions, div, px,
     };
+    use tempfile::TempDir;
     use uuid::Uuid;
 
-    use super::ProfileForm;
+    use super::{AUTH_AGENT, AUTH_KEY, AUTH_PASSWORD, ProfileForm};
     use crate::config::{self, Config};
     use crate::supervisor::{Key, Run, WorkerMsg};
     use crate::ui::state::AppState;
@@ -819,5 +915,80 @@ mod tests {
         vcx.simulate_event(KeyUpEvent { keystroke: space });
         cx.run_until_parked();
         assert_eq!(count(cx), 0);
+    }
+
+    /// A drawn window over a fresh form, with its visual context.
+    fn drawn(cx: &mut TestAppContext) -> (VisualTestContext, Entity<ProfileForm>, TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = profile(dir.path().join("m"));
+        let state = app_state(cx, &profile, &dir.path().join("config.toml"));
+        let (window, form) = open(cx, &state, profile.id);
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        (vcx, form, dir)
+    }
+
+    fn redraw(vcx: &mut VisualTestContext) {
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui_kit::test]
+    fn host_and_port_share_a_row(cx: &mut TestAppContext) {
+        let (mut vcx, _form, _dir) = drawn(cx);
+        let host = vcx.debug_bounds("form-host").unwrap();
+        let port = vcx.debug_bounds("form-port").unwrap();
+        assert_eq!(host.top(), port.top());
+        assert_eq!(port.size.width, px(64.));
+    }
+
+    #[gpui_kit::test]
+    fn password_hint_only_for_password(cx: &mut TestAppContext) {
+        let (mut vcx, form, _dir) = drawn(cx);
+        for auth in [AUTH_AGENT, AUTH_KEY, AUTH_PASSWORD] {
+            form.update(&mut vcx, |f, cx| {
+                f.auth = auth;
+                cx.notify()
+            });
+            redraw(&mut vcx);
+            assert_eq!(
+                vcx.debug_bounds("auth-hint").is_some(),
+                auth == AUTH_PASSWORD
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui_kit::test]
+    fn hide_macos_warning_follows_the_switch(cx: &mut TestAppContext) {
+        let (mut vcx, _form, _dir) = drawn(cx);
+        for shown in [false, true, false] {
+            assert_eq!(vcx.debug_bounds("hide-macos-warning").is_some(), shown);
+            let switch = vcx.debug_bounds("hide-macos").unwrap();
+            vcx.simulate_click(switch.center(), Modifiers::none());
+            redraw(&mut vcx);
+        }
+    }
+
+    /// The help is reachable without a mouse: Shift-Tab from the switch lands on "?",
+    /// whose Space opens the same text.
+    #[cfg(target_os = "macos")]
+    #[gpui_kit::test]
+    fn hide_macos_help_opens_from_keyboard(cx: &mut TestAppContext) {
+        let (mut vcx, _form, _dir) = drawn(cx);
+        let switch = vcx.debug_bounds("hide-macos").unwrap();
+        vcx.simulate_click(switch.center(), Modifiers::none());
+        redraw(&mut vcx);
+        assert!(vcx.debug_bounds("hide-macos-help-text").is_none());
+        vcx.simulate_keystrokes("shift-tab");
+        let space = Keystroke::parse("space").unwrap();
+        vcx.simulate_event(KeyDownEvent {
+            keystroke: space.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        vcx.simulate_event(KeyUpEvent { keystroke: space });
+        redraw(&mut vcx);
+        assert!(vcx.debug_bounds("hide-macos-help-text").is_some());
     }
 }
