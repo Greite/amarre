@@ -1,0 +1,127 @@
+# Amarre — identité visuelle
+
+Date : 2026-12-10
+Statut : validé en brainstorming, en attente de relecture de la spec écrite
+
+## 1. Objectif
+
+Donner à Amarre une identité visuelle propre, au-delà du thème par défaut de `gpui-component` (noir et blanc, bleu du logo absent de l'app), et refaire le logo pour qu'on comprenne qu'une amarre retient un dossier.
+
+Niveau retenu : **identité forte**. L'app ne doit plus ressembler à un utilitaire système générique. Elle reste flat, sobre dans le détail, et lisible.
+
+Cette spec remplace la « Direction » de la spec principale (§6 de `2026-12-01-amarre-design.md`), qui est mise à jour dans le même commit que l'implémentation.
+
+### Décisions
+
+| Sujet | Décision |
+|---|---|
+| Niveau | Identité forte : palette propre, police de marque, moments de marque |
+| Logo | Dossier (onglet en haut à gauche), bitte d'amarrage posée sur son bord haut à droite, œil de l'amarre autour de la bitte, la corde part hors cadre ; flat |
+| Couleurs de marque | Bleu `#3B82F6` (logo) et chanvre `#E8B66B` (corde) |
+| Thème clair | Marine : surfaces légèrement bleutées |
+| Thème sombre | Graphite : gris neutre, proche du sombre natif de macOS |
+| Police | Inter embarquée ; monospace système inchangée |
+| Thème dans le code | `crates/app/assets/theme.json` au format `ThemeSet` de `gpui-component`, source unique |
+| Icônes | Sources SVG, rendus générés par `scripts/icons.sh` et commités |
+
+## 2. Logo
+
+Fond carré arrondi `#3B82F6`, sans dégradé ni ombre. Dossier à deux plans : arrière (avec l'onglet) `#BFD5FD`, avant blanc. Bitte blanche (tête arrondie plus large que le fût) posée sur le bord haut du dossier, à droite. Corde chanvre `#E8B66B` en trait uni, sans texture ni contour : l'œil fait le tour du fût (moitié arrière masquée par le fût), le courant part vers le coin haut droit et sort du cadre. Sens : le dossier local est amarré au serveur distant.
+
+Croquis validé (proportions à affiner, l'esprit ne change pas) :
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs><clipPath id="sq"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath></defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="#3B82F6"/>
+<g clip-path="url(#sq)" stroke-linecap="round" stroke-linejoin="round"><path d="M196 430 Q196 400 226 400 H410 Q436 400 451 420 L482 470 H798 Q828 470 828 500 V776 Q828 806 798 806 H226 Q196 806 196 776 Z" fill="#BFD5FD"/><rect x="196" y="522" width="632" height="284" rx="32" fill="#fff"/><path d="M568 396 A104 38 0 0 1 776 396" fill="none" stroke="#E8B66B" stroke-width="38"/><g fill="#fff"><rect x="630" y="286" width="84" height="184"/><rect x="596" y="246" width="152" height="72" rx="36"/></g><path d="M568 396 A104 38 0 0 0 776 396 C832 390 887 345 960 296" fill="none" stroke="#E8B66B" stroke-width="38"/></g></svg>
+```
+
+Lisible à 32 px : le dossier et la bitte restent identifiables. Le croquis respecte déjà la marge de la grille d'icônes macOS (carré de 824 dans 1024).
+
+### Déclinaisons
+
+| Fichier | Contenu |
+|---|---|
+| `crates/app/icons/icon.svg` | Icône d'app, source unique du logo |
+| `crates/app/icons/tray.svg` | Silhouette monochrome : bitte et œil de corde, sans le carré ni le dossier, lisible à 16 pt |
+| `crates/app/icons/mark.svg` | Dossier amarré sans le carré, pour la barre de titre, l'écran vide et About |
+| `docs/assets/logo-light.svg`, `logo-dark.svg` | Nouvelle icône et wordmark Inter actuel (chemins existants réutilisés) |
+
+## 3. Palette
+
+Toutes les couleurs de l'interface viennent de `theme.json`. Aucune valeur hexadécimale dans les vues (règle inchangée de la spec principale). Le chanvre n'apparaît que dans les SVG ; il n'a pas de jeton de thème.
+
+Le bleu des actions est `#2563EB` dans les deux modes : un texte blanc sur `#3B82F6` ne donne que 3,68:1, contre 5,17:1 sur `#2563EB`. `#3B82F6` reste la couleur du logo et de l'anneau de focus.
+
+| Rôle (clés `ThemeConfig`) | Amarre Light (Marine) | Amarre Dark (Graphite) |
+|---|---|---|
+| `background` | `#FFFFFF` | `#1C1C1E` |
+| `foreground` | `#0F1B33` | `#F2F2F4` |
+| `muted.foreground` | `#5B6B85` | `#9A9AA0` |
+| `border`, `input.border` | `#D5DEEC` | `#38383B` |
+| `sidebar.background` | `#EEF3FC`, semi-transparent au-dessus du flou ou de Mica | `#161618`, idem |
+| `group_box.background` (cartes) | `#F4F8FF` | `#232325` |
+| `primary.background` / `.foreground` | `#2563EB` / `#FFFFFF` | `#2563EB` / `#FFFFFF` |
+| `primary.hover.background` / `primary.active.background` | `#1D4ED8` / `#1E40AF` | `#3B6FF0` / `#1D4ED8` |
+| `list.active.background` (sélection) | `#2563EB`, texte `#FFFFFF`, sous-titre `#EAF0FF` | idem |
+| `ring` | `#3B82F6` | `#60A5FA` |
+| `link` | `#2563EB` | `#60A5FA` |
+| `danger.background` | `#DC2626` | `#F87171` |
+| `success.background` | `#16A34A` | `#4ADE80` |
+
+Les autres clés gardent les valeurs par défaut de `gpui-component`, sauf si le contraste l'exige. Rayons : un cran au-dessus des valeurs par défaut (`radius` 8, `radius_lg` 12).
+
+Contraste ≥ 4,5:1 (spec principale, §accessibilité), mesuré pour : texte et texte atténué sur fond, sur barre latérale et sur carte ; texte et sous-titre sur sélection ; texte de bouton principal ; lien et danger sur fond. Mesures du brouillon : texte atténué sur barre latérale 4,85 (clair), sous-titre sur sélection 4,53, texte atténué sur carte 5,61 (sombre).
+
+## 4. Typographie
+
+Inter, en fichiers statiques Regular, Medium, SemiBold et Bold (environ 1,2 Mo), embarquée par `include_bytes!` et chargée au démarrage par `TextSystem::add_fonts` avant l'ouverture de la première fenêtre. `font_family` vaut `Inter` dans les deux thèmes. La monospace reste celle du système (valeurs techniques : hôte, chemins, port).
+
+Licence SIL OFL 1.1 : un bloc statique dans `about.hbs`, pour que `THIRD-PARTY-LICENSES.txt`, généré par `cargo about` et vérifié par la CI, la contienne.
+
+## 5. Moments de marque
+
+- **Barre de titre** : `mark.svg` en petit et « Amarre » en Inter SemiBold, à droite des boutons de fenêtre sur macOS et à gauche sur Windows. Le bas de la barre latérale ne change pas.
+- **Écran vide** (aucun profil) : `mark.svg` en grand, un titre d'accroche, puis les actions « Nouvelle connexion » et « Importer depuis ~/.ssh/config ». Les textes passent par i18n (fr, en).
+- **Carte d'état** : fond et bord dérivés du jeton d'état à faible opacité. `success` quand le volume est monté, `warning` pendant une connexion, une reconnexion ou un démontage, `danger` en cas d'échec. Neutre (`group_box`) quand le volume est démonté. La forme et le texte d'état sont inchangés : l'état n'est jamais porté par la seule couleur.
+- **About** : grande icône, « Amarre » en Inter Bold, version, une phrase d'accroche (i18n), liens existants.
+
+## 6. Tray
+
+`tray.svg` est rendu en masque alpha 32×32 (16 pt @2x), commité en RGBA brut (4 Kio) et embarqué par `include_bytes!` : aucun décodeur PNG. `icon_rgba` remplace l'anneau dessiné en code par ce masque. Le reste ne change pas : badge en bas à droite, icône template sur macOS, couleur fixe sur Windows.
+
+## 7. Génération des assets
+
+`scripts/icons.sh` (macOS) prend les SVG sources et produit :
+
+- les PNG de `crates/app/icons/` (32, 128, 256, 512, 512@2x) et `icon.ico` (16 à 256, PNG embarqués) ;
+- `tray.rgba` ;
+- le fond du DMG et les images NSIS (§8).
+
+Outils requis : `resvg` (installé avec `cargo install`, c'est un outil, pas une dépendance du projet), ainsi que `sips` et `python3`, présents sur macOS. Python ne sert qu'à assembler l'ICO et le RGBA. Le script est idempotent, ses sorties sont commitées, et la CI n'en dépend pas. CONTRIBUTING.md documente son usage.
+
+## 8. Packaging
+
+- **DMG** : fond Marine 660×400 avec sa version @2x, flèche de l'app vers Applications, rappel de corde discret. Déclaré dans `[package.metadata.packager.dmg]` : `background`, `window-size`, `app-position`, `application-folder-position`.
+- **NSIS** : `header-image` (150×57) et `sidebar-image` (164×314), au format BMP.
+- Sources dans `crates/app/packaging/`.
+
+## 9. Docs mises à jour
+
+- Spec principale §6 : la « Direction » renvoie à cette spec (police Inter, palette, moments de marque).
+- `docs/ui-checklist.md` : contrôle de l'icône du tray (bitte au lieu de l'anneau), plus des contrôles visuels pour la barre de titre, l'écran vide, la carte d'état teintée, About et les fenêtres du DMG et du NSIS.
+- README : logo clair et sombre régénéré ; captures `window-light.png`, `window-dark.png` et `menu.png` refaites à la main sur macOS, avec l'app lancée.
+
+## 10. Tests
+
+- Test unitaire : `theme.json` se désérialise en `ThemeSet`, il contient un thème clair et un thème sombre, et les paires de §3 atteignent 4,5:1. Le test lit les couleurs du JSON, pas des constantes dupliquées.
+- Test unitaire : `tray.rgba` fait 32 × 32 × 4 octets, son alpha n'est pas vide, et le badge se compose toujours dans le coin attendu.
+- Vérification visuelle : l'app en clair et en sombre sur macOS, les contrôles de `docs/ui-checklist.md` sur macOS et Windows, le DMG et l'installeur d'un dry run de release.
+
+## 11. Hors périmètre
+
+- Thèmes supplémentaires ou choix de couleur d'accent par l'utilisateur.
+- Animations de marque.
+- Monospace de marque.
+- Linux (pas de build d'app).
