@@ -65,7 +65,7 @@ Le bleu des actions est `#2563EB` dans les deux modes : un texte blanc sur `#3B8
 | `group_box.background` (cartes) | `#F4F8FF` | `#232325` |
 | `primary.background` / `.foreground` | `#2563EB` / `#FFFFFF` | `#2563EB` / `#FFFFFF` |
 | `primary.hover.background` / `primary.active.background` | `#1D4ED8` / `#1E40AF` | `#396EF0` / `#1D4ED8` |
-| `list.active.background` (sélection) | `#2563EB`, texte `#FFFFFF`, sous-titre `#EAF0FF` | idem |
+| Sélection de la barre latérale : aplat `primary` peint par la ligne (`gpui-component` plafonne `list.active.background` à 20 % d'opacité) | `#2563EB`, texte `#FFFFFF`, sous-titre `#FFFFFF` à 92 % (4,63:1 ; 90 % donne 4,4999:1) | idem |
 | `ring` | `#3B82F6` | `#60A5FA` |
 | `link` | `#2563EB` | `#60A5FA` |
 | `danger.background` | `#D82323` | `#F87171` |
@@ -75,7 +75,7 @@ Le bleu des actions est `#2563EB` dans les deux modes : un texte blanc sur `#3B8
 
 Les autres clés gardent les valeurs par défaut de `gpui-component`, sauf si le contraste l'exige. Rayons : un cran au-dessus des valeurs par défaut (`radius` 8, `radius.lg` 12).
 
-Contraste ≥ 4,5:1 (spec principale, §accessibilité), mesuré pour : texte et texte atténué sur fond, sur barre latérale et sur carte ; texte et sous-titre sur sélection ; texte de bouton principal ; lien et danger sur fond. Mesures du brouillon : texte atténué sur barre latérale 4,85 (clair), sous-titre sur sélection 4,53, texte atténué sur carte 5,61 (sombre).
+Contraste ≥ 4,5:1 (spec principale, §accessibilité), mesuré pour : texte et texte atténué sur fond, sur barre latérale et sur carte ; texte et sous-titre sur sélection ; texte de bouton principal ; lien et danger sur fond. Mesures du brouillon : texte atténué sur barre latérale 4,85 (clair), sous-titre sur sélection 4,63, texte atténué sur carte 5,61 (sombre).
 
 ## 4. Typographie
 

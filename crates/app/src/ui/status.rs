@@ -3,7 +3,7 @@
 use engine::config::SessionConfig;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
-use gpui_kit::{AnyElement, App, IntoElement, Styled, div, px};
+use gpui_kit::{AnyElement, App, Hsla, IntoElement, Styled, div, px};
 use rust_i18n::t;
 
 use crate::i18n::error_cause;
@@ -57,31 +57,49 @@ pub fn status_view(status: &Status) -> (Shape, String) {
     (shape, text.into_owned())
 }
 
+/// Background opacity of a tinted status card, over `background`.
+pub const CARD_TINT: f32 = 0.06;
+/// Border opacity of a tinted status card.
+pub const CARD_TINT_BORDER: f32 = 0.4;
+
+/// Tone of the status card: `success` mounted, `warning` in transition, `danger` failed, none
+/// unmounted. The shape and the text carry the state; the tint only reinforces them.
+pub fn card_tone(shape: Shape, cx: &App) -> Option<Hsla> {
+    let theme = cx.theme();
+    match shape {
+        Shape::Filled => Some(theme.success),
+        Shape::Spinner => Some(theme.warning),
+        Shape::Triangle => Some(theme.danger),
+        Shape::Ring => None,
+    }
+}
+
 /// 12 px element: filled `success` dot, `warning` spinner (static under reduced motion),
-/// `danger` triangle, `muted_foreground` ring.
-pub fn shape_element(shape: Shape, cx: &App) -> AnyElement {
+/// `danger` triangle, `muted_foreground` ring. A `tint` replaces the state color, for a shape
+/// over a colored background: the shape still tells the state.
+pub fn shape_element(shape: Shape, tint: Option<Hsla>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let size = px(12.);
     match shape {
         Shape::Filled => div()
             .size(size)
             .rounded_full()
-            .bg(theme.success)
+            .bg(tint.unwrap_or(theme.success))
             .into_any_element(),
         Shape::Spinner => Spinner::new()
             .icon(IconName::LoaderCircle)
-            .color(theme.warning)
+            .color(tint.unwrap_or(theme.warning))
             .with_size(size)
             .into_any_element(),
         Shape::Triangle => Icon::new(IconName::TriangleAlert)
             .with_size(size)
-            .text_color(theme.danger)
+            .text_color(tint.unwrap_or(theme.danger))
             .into_any_element(),
         Shape::Ring => div()
             .size(size)
             .rounded_full()
             .border_1()
-            .border_color(theme.muted_foreground)
+            .border_color(tint.unwrap_or(theme.muted_foreground))
             .into_any_element(),
     }
 }
@@ -92,9 +110,54 @@ mod tests {
 
     use engine::error::ErrorKind;
 
+    use gpui_kit::TestAppContext;
+
     use super::*;
-    use crate::config::Language;
+    use crate::config::{Language, ThemeChoice};
     use crate::i18n::locale_lock;
+    use crate::ui::theme::{contrast, install};
+    use crate::ui::window::apply_theme;
+
+    #[gpui_kit::test]
+    fn card_tone_follows_shape(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx);
+            let t = cx.theme();
+            assert_eq!(card_tone(Shape::Ring, cx), None);
+            assert_eq!(card_tone(Shape::Filled, cx), Some(t.success));
+            assert_eq!(card_tone(Shape::Spinner, cx), Some(t.warning));
+            assert_eq!(card_tone(Shape::Triangle, cx), Some(t.danger));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn card_tint_keeps_contrast(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx)
+        });
+        for choice in [ThemeChoice::Light, ThemeChoice::Dark] {
+            cx.update(|cx| {
+                apply_theme(choice, None, cx);
+                let t = cx.theme();
+                for (label, tone) in [
+                    ("success", t.success),
+                    ("warning", t.warning),
+                    ("danger", t.danger),
+                ] {
+                    let card = t.background.blend(tone.opacity(CARD_TINT));
+                    for (text, fg) in [("foreground", t.foreground), ("muted", t.muted_foreground)]
+                    {
+                        let ratio = contrast(fg, card);
+                        assert!(ratio >= 4.5, "{choice:?} {text} on {label}: {ratio:.2}");
+                    }
+                }
+                let ratio = contrast(t.danger, t.background.blend(t.danger.opacity(CARD_TINT)));
+                assert!(ratio >= 4.5, "{choice:?} danger on danger card: {ratio:.2}");
+            });
+        }
+    }
 
     fn mounted(read_only: bool) -> Status {
         Status::Mounted {

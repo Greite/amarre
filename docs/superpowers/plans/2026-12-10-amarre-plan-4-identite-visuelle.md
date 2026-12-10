@@ -289,7 +289,7 @@ Expected: PASS.
   - `pub fn shape_element(shape: Shape, tint: Option<Hsla>, cx: &App) -> AnyElement`. Un `tint` à `Some` remplace la couleur d'état de la forme. Les trois appelants actuels (`detail.rs:248`, `detail.rs:299`, `sidebar.rs:262`) passent `None`, sauf la ligne sélectionnée ;
   - `pub fn card_tone(shape: Shape, cx: &App) -> Option<Hsla>` : `Filled` donne `success`, `Spinner` donne `warning`, `Triangle` donne `danger`, `Ring` donne `None` ;
   - `pub const CARD_TINT: f32 = 0.06;` et `pub const CARD_TINT_BORDER: f32 = 0.4;` (opacités du fond et du bord) ;
-  - dans `sidebar.rs` : `pub(crate) fn secondary_text(cx: &App) -> Hsla` (visibilité élargie) et `pub(crate) fn selected_text(cx: &App) -> (Hsla, Hsla)` (nom et ligne d'état d'une ligne sélectionnée : `primary_foreground`, et `primary_foreground.opacity(0.9)`).
+  - dans `sidebar.rs` : `pub(crate) fn secondary_text(cx: &App) -> Hsla` (visibilité élargie) et `pub(crate) fn selected_text(cx: &App) -> (Hsla, Hsla)` (nom et ligne d'état d'une ligne sélectionnée : `primary_foreground`, et `primary_foreground.opacity(0.92)`, 4,63:1 sur `primary` ; 0.9 donne 4,4999:1).
 
 - [ ] **Step 1: Écrire les tests**
 

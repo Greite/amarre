@@ -178,9 +178,16 @@ impl Render for Sidebar {
 
 /// State line color: `muted_foreground` moved 15 % toward `foreground` (darker in the light
 /// theme, lighter in the dark one), for 4.5:1 over the worst blurred backdrop.
-fn secondary_text(cx: &App) -> Hsla {
+pub(crate) fn secondary_text(cx: &App) -> Hsla {
     let theme = cx.theme();
     theme.muted_foreground.blend(theme.foreground.opacity(0.15))
+}
+
+/// Name and state line colors of the selected row, on solid `primary`. The state line at 92 %
+/// gives 4.63:1; 90 % falls just short of 4.5:1.
+pub(crate) fn selected_text(cx: &App) -> (Hsla, Hsla) {
+    let fg = cx.theme().primary_foreground;
+    (fg, fg.opacity(0.92))
 }
 
 pub struct ProfileList {
@@ -257,20 +264,40 @@ impl ListDelegate for ProfileList {
             .name
             .clone();
         let (shape, text) = status_view(&state.status(id));
+        let selected = self.selected_ix(cx) == Some(ix);
+        let (name_color, state_color) = if selected {
+            selected_text(cx)
+        } else {
+            (cx.theme().sidebar_foreground, secondary_text(cx))
+        };
+        // gpui-component clamps `list_active` to 20 % alpha: the row content fills the item,
+        // padding included, and paints solid `primary` over it.
         Some(
-            ListItem::new(ix).child(
-                h_flex().gap_2().child(shape_element(shape, cx)).child(
-                    v_flex()
-                        .min_w_0()
-                        .child(div().text_sm().truncate().child(name))
-                        .child(
-                            div()
-                                .text_xs()
-                                .truncate()
-                                .text_color(secondary_text(cx))
-                                .child(text),
-                        ),
-                ),
+            ListItem::new(ix).p_0().child(
+                h_flex()
+                    .py_1()
+                    .px_3()
+                    .gap_2()
+                    .when(selected, |this| this.bg(cx.theme().primary))
+                    .child(shape_element(shape, selected.then_some(name_color), cx))
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .truncate()
+                                    .text_color(name_color)
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .truncate()
+                                    .text_color(state_color)
+                                    .child(text),
+                            ),
+                    ),
             ),
         )
     }
@@ -312,9 +339,14 @@ mod tests {
     use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions};
     use uuid::Uuid;
 
-    use super::{Sidebar, filter};
-    use crate::config::Config;
+    use gpui_kit::component::ActiveTheme;
+    use gpui_kit::{black, white};
+
+    use super::{Sidebar, filter, secondary_text, selected_text};
+    use crate::config::{Config, ThemeChoice};
     use crate::ui::state::{AppEvent, AppState};
+    use crate::ui::theme::{contrast, install};
+    use crate::ui::window::{SIDEBAR_OPACITY, apply_theme};
     use crate::ui::window::{bind_keys, open_main_window, shortcut};
     use crate::vault;
 
@@ -472,6 +504,33 @@ mod tests {
         assert_eq!(names("EXAMPLE"), ["Work", "Backup"]);
         assert_eq!(names("Alice"), ["Work", "Backup"]);
         assert!(names("zzz").is_empty());
+    }
+
+    /// The selected row paints solid `primary` over `list_active`, which gpui-component clamps
+    /// to 20 % alpha; the other rows sit on the blurred bar, worst backdrop behind it.
+    #[gpui_kit::test]
+    fn selected_row_contrast(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx)
+        });
+        for (choice, backdrop) in [(ThemeChoice::Light, black()), (ThemeChoice::Dark, white())] {
+            cx.update(|cx| {
+                apply_theme(choice, None, cx);
+                let t = cx.theme();
+                let (name, state) = selected_text(cx);
+                let bar = backdrop.blend(t.sidebar.opacity(SIDEBAR_OPACITY));
+                for (label, fg, bg) in [
+                    ("selected name", name, t.primary),
+                    ("selected state", t.primary.blend(state), t.primary),
+                    ("name", t.sidebar_foreground, bar),
+                    ("state", bar.blend(secondary_text(cx)), bar),
+                ] {
+                    let ratio = contrast(fg, bg);
+                    assert!(ratio >= 4.5, "{choice:?} {label}: {ratio:.2}");
+                }
+            });
+        }
     }
 
     #[gpui_kit::test]

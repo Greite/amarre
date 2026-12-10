@@ -16,7 +16,9 @@ use crate::supervisor::Status;
 use crate::ui::profile_form::ProfileForm;
 use crate::ui::prompts;
 use crate::ui::state::{AppState, TestState};
-use crate::ui::status::{Shape, shape_element, status_view};
+use crate::ui::status::{
+    CARD_TINT, CARD_TINT_BORDER, Shape, card_tone, shape_element, status_view,
+};
 use crate::ui::window::{CONTEXT, OpenInFiles, Save};
 
 /// The mount time is checked this often and redrawn when its text changes.
@@ -235,17 +237,25 @@ impl Detail {
         };
         let unmounting = status == Status::Unmounting;
         let id = p.id;
+        let (bg, border) = match card_tone(shape, cx) {
+            Some(tone) => (
+                theme.background.blend(tone.opacity(CARD_TINT)),
+                tone.opacity(CARD_TINT_BORDER),
+            ),
+            None => (theme.group_box, theme.border),
+        };
         v_flex()
             .gap_2()
             .p_3()
+            .bg(bg)
             .border_1()
-            .border_color(theme.border)
+            .border_color(border)
             .rounded(theme.radius)
             .child(
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(shape_element(shape, cx))
+                    .child(shape_element(shape, None, cx))
                     .child(text)
                     .when_some(since, |this, since| {
                         this.child(div().text_color(theme.muted_foreground).child(
@@ -296,7 +306,7 @@ impl Detail {
             None => h_flex()
                 .gap_2()
                 .items_center()
-                .child(shape_element(Shape::Spinner, cx))
+                .child(shape_element(Shape::Spinner, None, cx))
                 .child(t!("detail.testing").into_owned()),
             Some(_) if pane.test.read(cx).tested != pane.form.read(cx).validated(cx) => {
                 return None;
