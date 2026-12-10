@@ -153,7 +153,7 @@ Le spike et son job CI sont retirés à la fin du plan 2 (Task 18), au profit du
   - sombre sur fond blanc : barre à 30, ligne d'état à 176 → **7,7:1** ; nom 15,4:1 ;
   - ligne sélectionnée (plan 4) : aplat `primary` opaque `#2563EB`, indépendant du fond ; ligne d'état en blanc à 92 % → **4,63:1**, nom en blanc 5,17:1.
   - Avec `muted_foreground` seul, il faudrait une barre à 99 % en clair ; aucune opacité n'est donc imposée par la ligne d'état réglée, 92 % est la valeur choisie par l'utilisateur.
-- Limite : le texte indicatif du filtre (« Filtrer ») vient de l'`Input` de gpui-component, qui lit `muted_foreground` dans le thème global, sans réglage par élément : **3,8:1** en clair sur fond noir (6,6:1 en sombre). Le champ porte aussi l'icône de recherche.
+- Limite : le texte indicatif du filtre (« Filtrer ») vient de l'`Input` de gpui-component, qui lit `muted_foreground` dans le thème global, sans réglage par élément : **4,06:1** en clair sur fond noir (5,21:1 en sombre, palette du plan 4). Le champ porte aussi l'icône de recherche.
 - Captures (fond d'écran derrière la fenêtre) : ligne d'état mesurée à 99 en clair et 176 en sombre, conforme au calcul.
 
 ### Vérifications

@@ -194,6 +194,21 @@ mod tests {
                     ("success", t.success, t.background),
                     ("success on card", t.success, t.group_box),
                     ("success on secondary", t.success, t.secondary),
+                    (
+                        "danger button",
+                        t.button_danger_foreground,
+                        t.background.blend(t.button_danger),
+                    ),
+                    (
+                        "danger button hover",
+                        t.button_danger_foreground,
+                        t.background.blend(t.button_danger_hover),
+                    ),
+                    (
+                        "danger button active",
+                        t.button_danger_foreground,
+                        t.background.blend(t.button_danger_active),
+                    ),
                 ] {
                     let ratio = contrast(fg, bg);
                     assert!(ratio >= 4.5, "{choice:?} {label}: {ratio:.2}");

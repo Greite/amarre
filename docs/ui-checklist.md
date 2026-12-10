@@ -57,7 +57,7 @@ Same profiles as the tray, plus one with `host = "127.0.0.1"`, `port = 1` (fails
 - [x] Tab and Shift+Tab reach the filter, "New Connection" and the Settings button; the focused button shows a focus ring; the filter field shows its caret.
 - [x] Hovering the Settings icon shows the "Settings" tooltip ("Réglages" in French); "New Connection" shows its ⌘N shortcut in its tooltip.
 - [x] With System Settings → Accessibility → Display → Reduce motion on, the connecting spinner is static.
-- [x] With no profiles: "No connections" ("Aucune connexion") and a "New Connection" button, no import button when no concrete SSH hosts exist.
+- [ ] With no profiles: "Moor your first remote folder" (« Amarrez votre premier dossier distant ») and a "New Connection" button, no import button when no concrete SSH hosts exist.
 
 ### Profile form (Task 12)
 

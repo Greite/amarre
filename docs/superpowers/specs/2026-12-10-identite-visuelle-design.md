@@ -70,16 +70,17 @@ Le bleu des actions est `#2563EB` dans les deux modes : un texte blanc sur `#3B8
 | `link` | `#2563EB` | `#60A5FA` |
 | `danger.background` | `#D82323` | `#F87171` |
 | `success.background` | `#11803A` | `#4ADE80` |
+| `button.danger.foreground` | `#7F1D1D` | `#FECACA` |
 
-`success` et `danger` servent aussi de couleur de texte (résultat du test, erreurs) : en clair, ils sont assombris au plus proche dans la même teinte pour atteindre 4,5:1 sur fond, carte et `secondary`. Le survol du bouton principal sombre (`#396EF0`) garde 4,5:1 sous le texte blanc.
+`success` et `danger` servent aussi de couleur de texte (résultat du test, erreurs) : en clair, ils sont assombris au plus proche dans la même teinte pour atteindre 4,5:1 sur fond, carte et `secondary`. Le survol du bouton principal sombre (`#396EF0`) garde 4,5:1 sous le texte blanc. Le bouton danger (`Button::danger`) écrit par défaut en `danger` sur une teinte de `danger` (3,64:1 en clair, 4,49:1 en sombre) : `button.danger.foreground` le fonce en clair et l'éclaircit en sombre pour tenir 4,5:1 au repos, au survol et à l'appui.
 
 Les autres clés gardent les valeurs par défaut de `gpui-component`, sauf si le contraste l'exige. Rayons : un cran au-dessus des valeurs par défaut (`radius` 8, `radius.lg` 12).
 
-Contraste ≥ 4,5:1 (spec principale, §accessibilité), mesuré pour : texte et texte atténué sur fond, sur barre latérale et sur carte ; texte et sous-titre sur sélection ; texte de bouton principal ; lien et danger sur fond. Mesures du brouillon : texte atténué sur barre latérale 4,85 (clair), sous-titre sur sélection 4,63, texte atténué sur carte 5,61 (sombre).
+Contraste ≥ 4,5:1 (spec principale, §accessibilité), vérifié par le test `text_contrast` de `theme.rs` dans les deux modes pour : texte sur fond et sur barre latérale ; texte atténué sur fond, sur carte et sur barre latérale ; texte de bouton principal, au repos et au survol ; lien sur fond ; `danger` et `success` en texte sur fond, sur carte et sur `secondary` ; texte du bouton danger sur ses teintes au repos, au survol et à l'appui. Le sous-titre sur sélection est calculé à part (4,63:1). Mesures du brouillon : texte atténué sur barre latérale 4,85 (clair), sous-titre sur sélection 4,63, texte atténué sur carte 5,61 (sombre).
 
 ## 4. Typographie
 
-Inter, en fichiers statiques Regular, Medium, SemiBold et Bold (environ 1,2 Mo), embarquée par `include_bytes!` et chargée au démarrage par `TextSystem::add_fonts` avant l'ouverture de la première fenêtre. `font_family` vaut `Inter` dans les deux thèmes. La monospace reste celle du système (valeurs techniques : hôte, chemins, port).
+Inter, en fichiers statiques Regular, Medium, SemiBold et Bold (environ 1,6 Mio), embarquée par `include_bytes!` et chargée au démarrage par `TextSystem::add_fonts` avant l'ouverture de la première fenêtre. `font_family` vaut `Inter` dans les deux thèmes. La monospace reste celle du système (valeurs techniques : hôte, chemins, port).
 
 Licence SIL OFL 1.1 : un bloc statique dans `about.hbs`, pour que `THIRD-PARTY-LICENSES.txt`, généré par `cargo about` et vérifié par la CI, la contienne.
 
