@@ -119,6 +119,10 @@ impl Render for Sidebar {
                     .child(
                         Button::new("sidebar-new")
                             .ghost()
+                            // The narrowest sidebar cannot fit "Nouvelle connexion" and the
+                            // gear: the label gives way (ellipsis), the gear stays.
+                            .flex_shrink(1.)
+                            .min_w_0()
                             .label(t!("sidebar.new"))
                             .icon(IconName::Plus)
                             .tooltip_with_action(t!("sidebar.new"), &NewProfile, Some(CONTEXT))
@@ -524,6 +528,33 @@ mod tests {
         assert!(
             gear.right() > width - gpui_kit::px(20.),
             "{gear:?} in {width:?}"
+        );
+    }
+
+    /// At the narrowest sidebar, in French, the gear stays inside the footer.
+    #[gpui_kit::test]
+    fn narrow_sidebar_keeps_the_gear(cx: &mut TestAppContext) {
+        vault::use_mock();
+        let _lock = locale_lock(Language::Fr);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let state =
+            cx.new(|cx| AppState::new(Config::default(), path, "/nonexistent/amarre".into(), cx));
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Sidebar::new(state, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+        vcx.simulate_resize(gpui_kit::size(gpui_kit::px(180.), gpui_kit::px(400.)));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let gear = vcx.debug_bounds("sidebar-settings").expect("gear");
+        assert!(
+            gear.right() <= gpui_kit::px(180.),
+            "{gear:?} outside 180 px"
         );
     }
 
