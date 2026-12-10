@@ -37,11 +37,13 @@ config_recovered = "The settings file could not be read"
 config_recovered_body = "It was set aside as %{path}. Amarre starts with empty settings."
 update_download_failed = "The update could not be downloaded"
 update_install_failed = "The update could not be installed"
+update_check_failed = "Amarre could not check for updates"
 
 [menu]
 quit = "Quit Amarre"
 about = "About Amarre"
 settings = "Settings…"
+check_updates = "Check for Updates…"
 
 [cause]
 auth_rejected = "credentials rejected"
@@ -169,6 +171,8 @@ discard = "Discard changes"
 update_title = "Update Amarre to %{version}?"
 update_body = "All volumes will be unmounted and Amarre will restart."
 install = "Install"
+up_to_date_title = "Amarre is up to date"
+up_to_date_body = "Version %{version} is the latest version."
 
 [settings]
 title = "Settings"

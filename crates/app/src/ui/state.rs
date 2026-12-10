@@ -63,6 +63,17 @@ pub enum AppEvent {
     ShowTray(bool),
 }
 
+/// What "Check for Updates…" shows after `update_checked`.
+#[derive(Debug, PartialEq)]
+pub enum CheckOutcome {
+    /// The install prompt for this version.
+    Offer(String),
+    UpToDate,
+    Failed,
+    /// Nothing: an install runs.
+    Installing,
+}
+
 /// Why `save_profile` refused: the config, in memory and on disk, is unchanged.
 #[derive(Debug)]
 pub enum SaveError {
@@ -77,6 +88,9 @@ pub struct AppState {
     pub config: Config,
     /// `Loaded::Recovered` at startup: shown by the window on its first render, and by Task 17.
     pub startup_notice: Option<Notice>,
+    /// Whether this copy updates itself (`update::updatable`, `updater` feature): set by `run`;
+    /// shows "Check for Updates…" in the app menu and in About.
+    pub updates: bool,
     config_path: PathBuf,
     supervisor: Supervisor,
     prompts: VecDeque<PendingPrompt>,
@@ -125,6 +139,7 @@ impl AppState {
         Self {
             config,
             startup_notice: None,
+            updates: false,
             config_path,
             supervisor,
             prompts: VecDeque::new(),
@@ -481,23 +496,48 @@ impl AppState {
         self.update.as_ref()
     }
 
-    /// A check found `a`: offered in the tray, unless an install runs.
-    pub fn offer_update(&mut self, a: Available, cx: &mut Context<Self>) {
-        if !self.installing {
-            self.update = Some(a);
-            cx.notify();
+    /// Applies a check's result: a newer release is offered in the tray; none withdraws an
+    /// earlier offer (its release may have been pulled); a failure changes nothing. Ignored while
+    /// an install runs. Returns what "Check for Updates…" shows.
+    pub fn update_checked(
+        &mut self,
+        checked: Result<Option<Available>, String>,
+        cx: &mut Context<Self>,
+    ) -> CheckOutcome {
+        if self.installing {
+            return CheckOutcome::Installing;
+        }
+        match checked {
+            Ok(Some(a)) => {
+                let version = a.version.clone();
+                self.update = Some(a);
+                cx.notify();
+                CheckOutcome::Offer(version)
+            }
+            Ok(None) => {
+                if self.update.take().is_some() {
+                    cx.notify();
+                }
+                CheckOutcome::UpToDate
+            }
+            Err(e) => {
+                tracing::info!("update check failed: {e}");
+                CheckOutcome::Failed
+            }
         }
     }
 
     /// Downloads (signature verified) with every volume still mounted, then stops the workers
     /// like `quit` and waits for their exit, then installs. macOS then relaunches and quits;
     /// Windows exits in `install`. A failure shows a toast: before the stop, nothing changed;
-    /// after it, the app stays open with nothing mounted.
-    pub fn install_update(&mut self, cx: &mut Context<Self>) {
+    /// after it, the app stays open with nothing mounted. Does nothing unless the offer is still
+    /// `version`, the one confirmed: a check may have replaced or withdrawn it meanwhile.
+    pub fn install_update(&mut self, version: &str, cx: &mut Context<Self>) {
         if self.installing || self.quitting {
             return;
         }
-        let Some(available) = self.update.take() else {
+        let Some(available) = self.update.take_if(|a| a.version == version) else {
+            tracing::info!("update {version} is no longer on offer");
             return;
         };
         self.installing = true;
@@ -1443,7 +1483,7 @@ mod tests {
         });
         f.state.update(cx, |s, cx| {
             s.updater = updater;
-            s.offer_update(Available::fake("2026.12.1"), cx);
+            s.update_checked(Ok(Some(Available::fake("2026.12.1"))), cx);
         });
         (f, a, installed)
     }
@@ -1451,7 +1491,8 @@ mod tests {
     #[gpui_kit::test]
     fn download_failure_keeps_mounts(cx: &mut TestAppContext) {
         let (f, a, installed) = offer(cx, Err("offline".into()));
-        f.state.update(cx, |s, cx| s.install_update(cx));
+        f.state
+            .update(cx, |s, cx| s.install_update("2026.12.1", cx));
         cx.run_until_parked();
         assert!(matches!(
             f.state.read_with(cx, |s, _| s.status(a.id)),
@@ -1474,7 +1515,8 @@ mod tests {
     #[gpui_kit::test]
     fn install_waits_for_workers(cx: &mut TestAppContext) {
         let (f, a, installed) = offer(cx, Ok(vec![1, 2, 3]));
-        f.state.update(cx, |s, cx| s.install_update(cx));
+        f.state
+            .update(cx, |s, cx| s.install_update("2026.12.1", cx));
         cx.run_until_parked();
         assert_eq!(
             f.state.read_with(cx, |s, _| s.status(a.id)),
@@ -1500,13 +1542,70 @@ mod tests {
     fn quit_during_download_wins(cx: &mut TestAppContext) {
         let (f, a, installed) = offer(cx, Ok(vec![1, 2, 3]));
         f.state.update(cx, |s, cx| {
-            s.install_update(cx);
+            s.install_update("2026.12.1", cx);
             s.quit(cx);
         });
         cx.run_until_parked();
         f.send(cx, key(&a, Run::Mount), state(MountState::Unmounted));
         f.send(cx, key(&a, Run::Mount), WorkerMsg::Exited);
         cx.run_until_parked();
+        assert!(!installed.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// An offer, then a check that finds nothing newer: the offer goes.
+    #[gpui_kit::test]
+    fn check_without_update_withdraws_the_offer(cx: &mut TestAppContext) {
+        let (f, _, _) = offer(cx, Ok(vec![1, 2, 3]));
+        let outcome = f.state.update(cx, |s, cx| s.update_checked(Ok(None), cx));
+        assert_eq!(outcome, CheckOutcome::UpToDate);
+        assert!(f.state.read_with(cx, |s, _| s.available_update().is_none()));
+    }
+
+    /// An offer, then a failed check (network cut): the failure shows and the offer stays.
+    #[gpui_kit::test]
+    fn failed_check_keeps_the_offer(cx: &mut TestAppContext) {
+        let (f, _, _) = offer(cx, Ok(vec![1, 2, 3]));
+        let outcome = f
+            .state
+            .update(cx, |s, cx| s.update_checked(Err("offline".into()), cx));
+        assert_eq!(outcome, CheckOutcome::Failed);
+        assert_eq!(
+            f.state
+                .read_with(cx, |s, _| s.available_update().map(|a| a.version.clone())),
+            Some("2026.12.1".into())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn check_during_install_offers_nothing(cx: &mut TestAppContext) {
+        let (f, _, _) = offer(cx, Ok(vec![1, 2, 3]));
+        f.state
+            .update(cx, |s, cx| s.install_update("2026.12.1", cx));
+        let outcome = f.state.update(cx, |s, cx| {
+            s.update_checked(Ok(Some(Available::fake("2026.12.3"))), cx)
+        });
+        assert_eq!(outcome, CheckOutcome::Installing);
+        assert!(f.state.read_with(cx, |s, _| s.available_update().is_none()));
+    }
+
+    /// The dialog shows 2026.12.1, then a check offers 2026.12.2: confirming 2026.12.1 starts
+    /// nothing and 2026.12.2 stays on offer.
+    #[gpui_kit::test]
+    fn install_of_a_replaced_offer_does_nothing(cx: &mut TestAppContext) {
+        let (f, a, installed) = offer(cx, Ok(vec![1, 2, 3]));
+        f.state.update(cx, |s, cx| {
+            s.update_checked(Ok(Some(Available::fake("2026.12.2"))), cx);
+            s.install_update("2026.12.1", cx);
+        });
+        cx.run_until_parked();
+        f.state.read_with(cx, |s, _| {
+            assert!(!s.installing);
+            assert!(matches!(s.status(a.id), Status::Mounted { .. }));
+            assert_eq!(
+                s.available_update().map(|a| a.version.as_str()),
+                Some("2026.12.2")
+            );
+        });
         assert!(!installed.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

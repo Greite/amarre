@@ -37,11 +37,13 @@ config_recovered = "Le fichier de réglages est illisible"
 config_recovered_body = "Il a été mis de côté sous %{path}. Amarre démarre avec des réglages vides."
 update_download_failed = "Impossible de télécharger la mise à jour"
 update_install_failed = "Impossible d'installer la mise à jour"
+update_check_failed = "Impossible de rechercher les mises à jour"
 
 [menu]
 quit = "Quitter Amarre"
 about = "À propos d'Amarre"
 settings = "Réglages…"
+check_updates = "Rechercher les mises à jour…"
 
 [cause]
 auth_rejected = "identifiants refusés"
@@ -169,6 +171,8 @@ discard = "Abandonner les modifications"
 update_title = "Mettre à jour Amarre vers %{version} ?"
 update_body = "Tous les volumes seront démontés et Amarre redémarrera."
 install = "Installer"
+up_to_date_title = "Amarre est à jour"
+up_to_date_body = "La version %{version} est la plus récente."
 
 [settings]
 title = "Réglages"

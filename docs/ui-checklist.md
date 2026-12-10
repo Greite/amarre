@@ -288,3 +288,4 @@ Checks without a platform prefix run on both platforms: check them only once bot
 - [x] Updater, network cut before clicking Install: an error toast and notification appear, every volume stays mounted, and the tray entry stays.
 - [x] Updater, Install with a mounted profile: the volume unmounts, then macOS replaces `/Applications/Amarre.app` and reopens it on the new version; Windows runs the passive installer (progress bar, no UAC) and restarts Amarre.
 - [x] Updater, macOS: Amarre opened straight from the mounted DMG shows no update entry, even with a newer release published.
+- [x] Check for Updates…, macOS (debug build with `--features updater` in a `.app` on a writable volume): the Amarre menu lists it under About, and About shows it next to the version. On the latest version it shows "Amarre is up to date" with that version; on an older one, About's button opens the Cancel/Install update dialog. Not yet checked on Windows (About only).

@@ -134,6 +134,7 @@ impl Render for SettingsView {
         let settings = &self.state.read(cx).config.settings;
         let theme = THEMES.iter().position(|&t| t == settings.theme);
         let state = self.state.clone();
+        let updates = self.state.read(cx).updates;
         v_flex().gap_4().child(
             v_form()
                 .child(
@@ -183,9 +184,9 @@ impl Render for SettingsView {
                                 },
                             ))
                             .child(Button::new("about").label(t!("menu.about")).on_click(
-                                |_, window, cx| {
+                                move |_, window, cx| {
                                     window.close_dialog(cx);
-                                    about::open(window, cx);
+                                    about::open(updates, window, cx);
                                 },
                             )),
                     ),

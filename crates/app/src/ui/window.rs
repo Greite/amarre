@@ -24,7 +24,8 @@ actions!(
         CloseWindow,
         Quit,
         About,
-        OpenSettings
+        OpenSettings,
+        CheckForUpdates
     ]
 );
 

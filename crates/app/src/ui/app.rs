@@ -17,21 +17,28 @@ use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::config::{self, Loaded};
 use crate::ui::state::{AppEvent, AppState, Notice};
-use crate::ui::window::{self, About, OpenSettings, Quit, open_in_main_window, open_main_window};
+use crate::ui::window::{
+    self, About, CheckForUpdates, OpenSettings, Quit, open_in_main_window, open_main_window,
+};
 use crate::ui::{about, login, notifications, settings, tray};
 use crate::{i18n, instance, vault};
 
 pub const APP_ID: &str = "io.github.greite.amarre";
 pub const APP_NAME: &str = "Amarre";
 
-/// macOS menus, translated. Called again by the tray when the language changes.
-pub fn set_app_menus(cx: &mut App) {
-    cx.set_menus([Menu::new(APP_NAME).items([
-        MenuItem::action(t!("menu.about"), About),
+/// macOS menus, translated; "Check for Updates…" if `updates`. Called again by the tray when
+/// the language changes.
+pub fn set_app_menus(updates: bool, cx: &mut App) {
+    let mut items = vec![MenuItem::action(t!("menu.about"), About)];
+    if updates {
+        items.push(MenuItem::action(t!("menu.check_updates"), CheckForUpdates));
+    }
+    items.extend([
         MenuItem::action(t!("menu.settings"), OpenSettings),
         MenuItem::separator(),
         MenuItem::action(t!("menu.quit"), Quit),
-    ])]);
+    ]);
+    cx.set_menus([Menu::new(APP_NAME).items(items)]);
 }
 
 /// `dirs::data_dir()/amarre`: the instance lock and the logs.
@@ -109,6 +116,8 @@ pub fn run(background: bool) -> ! {
         gpui_kit::init(cx);
         cx.set_app_identity(APP_ID, APP_NAME);
         let state = cx.new(|cx| AppState::new(config, config_path, exe, cx));
+        #[cfg(feature = "updater")]
+        state.update(cx, |s, _| s.updates = check_updates);
         if let Some(backup) = backup {
             state.update(cx, |s, _| {
                 s.startup_notice = Some(Notice {
@@ -145,10 +154,17 @@ pub fn run(background: bool) -> ! {
         cx.on_action(move |_: &OpenSettings, cx| open_in_main_window(&open, cx, settings::open));
         let open = state.clone();
         cx.on_action(move |_: &About, cx| {
-            open_in_main_window(&open, cx, |_, window, cx| about::open(window, cx))
+            open_in_main_window(&open, cx, |state, window, cx| {
+                about::open(state.read(cx).updates, window, cx)
+            })
         });
+        #[cfg(feature = "updater")]
+        {
+            let check = state.clone();
+            cx.on_action(move |_: &CheckForUpdates, cx| check_now(&check, cx));
+        }
         window::bind_keys(cx);
-        set_app_menus(cx);
+        set_app_menus(state.read(cx).updates, cx);
         #[cfg(target_os = "macos")]
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -201,8 +217,8 @@ pub fn run(background: bool) -> ! {
     std::process::exit(0)
 }
 
-/// `update::check` after `UPDATE_FIRST_CHECK`, then every `UPDATE_EVERY`. A failed check is
-/// logged and changes nothing.
+/// `update::check` after `UPDATE_FIRST_CHECK`, then every `UPDATE_EVERY`; the result goes to
+/// `AppState::update_checked`.
 #[cfg(feature = "updater")]
 fn watch_updates(state: &Entity<AppState>, cx: &mut App) {
     use crate::update::{self, UPDATE_EVERY, UPDATE_FIRST_CHECK};
@@ -213,16 +229,44 @@ fn watch_updates(state: &Entity<AppState>, cx: &mut App) {
         loop {
             cx.background_executor().timer(delay).await;
             delay = UPDATE_EVERY;
-            match cx.background_spawn(async { update::check() }).await {
-                Ok(Some(a)) => {
-                    if state.update(cx, |s, cx| s.offer_update(a, cx)).is_err() {
-                        return;
-                    }
-                }
-                Ok(None) => {}
-                Err(e) => tracing::info!("update check failed: {e}"),
+            let checked = cx.background_spawn(async { update::check() }).await;
+            if state
+                .update(cx, |s, cx| s.update_checked(checked, cx))
+                .is_err()
+            {
+                return;
             }
         }
+    })
+    .detach();
+}
+
+/// "Check for Updates…": a check like the periodic one, then its own result in the main
+/// window: the install prompt, "up to date", or an error toast.
+#[cfg(feature = "updater")]
+fn check_now(state: &Entity<AppState>, cx: &mut App) {
+    use crate::ui::prompts;
+    use crate::ui::state::CheckOutcome;
+
+    let state = state.clone();
+    cx.spawn(async move |cx| {
+        let checked = cx.background_spawn(async { crate::update::check() }).await;
+        cx.update(|cx| {
+            let outcome = state.update(cx, |s, cx| s.update_checked(checked, cx));
+            if outcome == CheckOutcome::Installing {
+                return;
+            }
+            open_in_main_window(&state, cx, move |state, window, cx| match outcome {
+                CheckOutcome::Offer(version) => prompts::open_update(state, version, window, cx),
+                CheckOutcome::UpToDate => prompts::open_up_to_date(window, cx),
+                CheckOutcome::Failed => notifications::push_error(
+                    t!("notify.update_check_failed").into_owned(),
+                    window,
+                    cx,
+                ),
+                CheckOutcome::Installing => {}
+            });
+        });
     })
     .detach();
 }

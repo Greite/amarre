@@ -173,7 +173,7 @@ fn refresh(tray: &RefCell<Option<Tray>>, state: &Entity<AppState>, cx: &mut App)
             .set_menu(Some(Box::new(build_menu(&menu.1, menu.2.as_deref()))));
         tray.menu = Some(menu);
         #[cfg(target_os = "macos")]
-        crate::ui::app::set_app_menus(cx);
+        crate::ui::app::set_app_menus(state.read(cx).updates, cx);
     }
     if tray.badge != Some(badge) {
         let icon =

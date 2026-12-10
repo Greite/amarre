@@ -359,14 +359,16 @@ pub fn open_discard(
     });
 }
 
-/// Asked from the tray: "Install" (also Enter) runs `install_update`, Cancel keeps the offer.
+/// Asked from the tray: "Install" (also Enter) runs `install_update` for `version`, Cancel keeps
+/// the offer.
 pub fn open_update(state: &Entity<AppState>, version: String, window: &mut Window, cx: &mut App) {
     let state = state.clone();
     window.open_alert_dialog(cx, move |a, _, _| {
         let install = {
             let state = state.clone();
+            let version = version.clone();
             Rc::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                state.update(cx, |s, cx| s.install_update(cx));
+                state.update(cx, |s, cx| s.install_update(&version, cx));
                 true
             })
         };
@@ -389,6 +391,18 @@ pub fn open_update(state: &Entity<AppState>, version: String, window: &mut Windo
                         }
                     }),
             ))
+    });
+}
+
+/// "Check for Updates…" found nothing newer: the default footer's OK closes it.
+pub fn open_up_to_date(window: &mut Window, cx: &mut App) {
+    window.open_alert_dialog(cx, |a, _, _| {
+        a.entrance(DialogEntrance::None)
+            .title(SharedString::from(t!("prompt.up_to_date_title")))
+            .description(SharedString::from(t!(
+                "prompt.up_to_date_body",
+                version = env!("CARGO_PKG_VERSION")
+            )))
     });
 }
 
