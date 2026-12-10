@@ -12,6 +12,7 @@ pub mod settings;
 pub mod sidebar;
 pub mod state;
 pub mod status;
+pub mod theme;
 pub mod tray;
 pub mod window;
 

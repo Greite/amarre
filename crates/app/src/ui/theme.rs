@@ -1,0 +1,130 @@
+//! The Marine (light) and Graphite (dark) themes, embedded from `assets/theme.json`.
+
+use std::rc::Rc;
+
+use gpui_kit::App;
+use gpui_kit::component::{Theme, ThemeSet};
+
+const THEME: &str = include_str!("../../assets/theme.json");
+
+/// Makes the Amarre themes the light and dark themes of the app. Call it right after
+/// `gpui_kit::init`, which creates the global `Theme`, and before any `apply_theme`.
+///
+/// The `ThemeRegistry` is bypassed: `load_themes_from_str` ignores `is_default`, and
+/// `Theme::change` reads the registry defaults only when it creates the global. Setting
+/// `light_theme` and `dark_theme` once therefore holds across mode changes (spec §3).
+pub fn install(cx: &mut App) {
+    let set: ThemeSet = serde_json::from_str(THEME).expect("embedded theme.json is valid");
+    let theme = Theme::global_mut(cx);
+    for config in set.themes {
+        if config.mode.is_dark() {
+            theme.dark_theme = Rc::new(config);
+        } else {
+            theme.light_theme = Rc::new(config);
+        }
+    }
+}
+
+/// WCAG contrast ratio between two opaque colors.
+#[cfg(test)]
+pub(crate) fn contrast(a: gpui_kit::Hsla, b: gpui_kit::Hsla) -> f32 {
+    fn luminance(c: gpui_kit::Hsla) -> f32 {
+        let c = gpui_kit::Rgba::from(c);
+        let lin = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+    }
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ThemeChoice;
+    use crate::ui::window::apply_theme;
+    use gpui_kit::component::{ActiveTheme, ThemeMode, try_parse_color};
+    use gpui_kit::{Hsla, TestAppContext, WindowAppearance};
+
+    fn json_color(theme: &str, key: &str) -> Hsla {
+        let set: serde_json::Value = serde_json::from_str(THEME).unwrap();
+        let theme = set["themes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == theme)
+            .unwrap();
+        try_parse_color(theme["colors"][key].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn theme_json_has_light_and_dark() {
+        let set: ThemeSet = serde_json::from_str(THEME).unwrap();
+        let modes: Vec<_> = set
+            .themes
+            .iter()
+            .map(|t| (t.name.as_ref(), t.mode))
+            .collect();
+        assert_eq!(
+            modes,
+            [
+                ("Amarre Light", ThemeMode::Light),
+                ("Amarre Dark", ThemeMode::Dark)
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn brand_theme_stays_active_across_modes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx)
+        });
+        let system = match cx.update(|cx| cx.window_appearance()) {
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => "Amarre Dark",
+            _ => "Amarre Light",
+        };
+        for (choice, name) in [
+            (ThemeChoice::Light, "Amarre Light"),
+            (ThemeChoice::Dark, "Amarre Dark"),
+            (ThemeChoice::Light, "Amarre Light"),
+            (ThemeChoice::System, system),
+        ] {
+            cx.update(|cx| apply_theme(choice, None, cx));
+            cx.update(|cx| {
+                assert_eq!(cx.theme().theme_name().as_ref(), name);
+                assert_eq!(cx.theme().primary, json_color(name, "primary.background"));
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn text_contrast(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx)
+        });
+        for choice in [ThemeChoice::Light, ThemeChoice::Dark] {
+            cx.update(|cx| {
+                apply_theme(choice, None, cx);
+                let t = cx.theme();
+                for (label, fg, bg) in [
+                    ("foreground", t.foreground, t.background),
+                    ("muted", t.muted_foreground, t.background),
+                    ("muted on card", t.muted_foreground, t.group_box),
+                    ("primary", t.primary_foreground, t.primary),
+                    ("link", t.link, t.background),
+                    ("danger", t.danger, t.background),
+                ] {
+                    let ratio = contrast(fg, bg);
+                    assert!(ratio >= 4.5, "{choice:?} {label}: {ratio:.2}");
+                }
+            });
+        }
+    }
+}

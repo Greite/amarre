@@ -114,6 +114,7 @@ pub fn run(background: bool) -> ! {
     });
     app.run(move |cx| {
         gpui_kit::init(cx);
+        crate::ui::theme::install(cx);
         cx.set_app_identity(APP_ID, APP_NAME);
         let state = cx.new(|cx| AppState::new(config, config_path, exe, cx));
         #[cfg(feature = "updater")]
