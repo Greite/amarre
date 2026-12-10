@@ -83,7 +83,7 @@ Against a reachable local sshd (e.g. the engine's test image `amarre-test-sshd`,
 - [x] "Open" and ⌘O open the mounted folder in the Finder; ⌘O does nothing while unmounted.
 - [x] Left alone, the mount time advances by itself ("for 1 min", "for 2 min"…) without moving the mouse.
 - [x] "Unmount" unmounts: back to ○ "Unmounted" with "Mount".
-- [ ] macOS: ejecting the volume in the Finder sidebar (or `diskutil unmount`) brings the card back to ○ "Unmounted" with "Mount", without an error.
+- [ ] macOS: ejecting the volume in the Finder sidebar (or `diskutil unmount`) brings the detail header pill back to ○ "Unmounted" with "Mount", without an error.
 - [x] Mounting the port-1 profile shows ▲ "Failed · server unreachable", the full error in red and "Retry", which mounts again.
 - [x] ⌘N with one profile selected: the sidebar highlights nothing; clicking that profile (or any other) leaves the draft and shows its detail. Draft edits are dropped without asking.
 
@@ -122,7 +122,7 @@ Launch from the development bundle, with a working profile set to mount at launc
 - [ ] With "Launch at login" on and a profile with "Mount at launch", log out and back in: Amarre starts with no window and no Dock icon, its tray icon appears and the profile is mounted. On Wi-Fi the network may not be up yet: an unreachable server is retried after 5, 10, 20 then 40 s, so the profile may show as failed (▲) for a moment before it mounts; record how long it took.
 - [x] Picking "English" then "Français" switches the window, the open dialog, the tray menu and the "Amarre" menu at once; "Automatic" follows the system language. The choice survives a restart.
 - [x] Picking "Dark", "Light" then "System" changes the theme at once; "System" follows the OS again when it switches. The choice survives a restart.
-- [ ] "Open Logs Folder" opens `~/Library/Application Support/amarre/logs` in the Finder (created if missing), holding the `app.*.log` and worker logs.
+- [ ] Settings › Support › "Open Folder" (Logs row) opens `~/Library/Application Support/amarre/logs` in the Finder (created if missing), holding the `app.*.log` and worker logs.
 - [x] "Import from ~/.ssh/config" closes Settings and opens the import dialog.
 - [x] "About Amarre" shows the name, "Version 0.1.0", "License: MIT OR Apache-2.0", the repository link (opens the browser) and the BSD-3-Clause notices, `nfs3_server` included, in a scrolling list.
 
@@ -330,11 +330,12 @@ Spec: `docs/superpowers/specs/2026-12-10-refonte-interface-design.md`. It replac
 - [ ] The form shows the Server, Authentication and Mount sections; the port field takes digits only; the password method shows its help text.
 - [ ] macOS: the "?" help beside "Hide macOS files" opens on hover and from the keyboard (Tab to it, then Enter or Space); with the option on, the warning about Finder tags and comments stays visible under the row.
 - [ ] Windows: the Mount section's Drive letter / Folder segment switches between the letter list and the folder field with "Choose…".
-- [ ] Settings shows five sections (General, Appearance, Connections, Support, About); `↑` / `↓` move in the section column, Tab reaches the panel; without the updater (or from a read-only DMG) Support shows the version without "Check".
+- [ ] Settings shows five sections (General, Appearance, Connections, Support, About); `↑` / `↓` move in the section column, Tab reaches the panel; without the updater (or from a read-only DMG) Support shows the version without "Check Now".
+- [ ] With the updater (`--features updater`, writable volume): Settings › Support › "Check Now" reports "Amarre is up to date" on the latest version and opens the update dialog on an older one.
 - [ ] Appearance: the three theme thumbnails (System, Light, Dark) can be selected with the keyboard alone, with a visible focus.
 - [ ] "About Amarre" from the app menu opens Settings on About (64 px logo, name, version, licence, links, WinFsp notice on Windows, scrolling third-party licences). Also open it while Settings is already open: record what happens.
 - [ ] Each dialog shows its icon tile: `key-round` for a password or passphrase, `shield-alert` for an unknown host key, `download` for an update, `triangle-alert` in `danger` for a changed host key, force unmount, unsaved changes and delete. The import dialog has no tile.
 - [ ] In risky dialogs (changed host key, force unmount, unsaved changes, delete), "Cancel" is the primary button.
 - [ ] Password and passphrase prompts: the "Remember in Keychain" (macOS) or "Remember in Credential Manager" (Windows) box is unchecked by default and absent when the vault cannot store the secret.
-- [ ] Import dialog with many hosts in `~/.ssh/config`: the list scrolls and stays inside the dialog frame; "Import N hosts" counts the checked hosts.
+- [ ] Import dialog with many hosts in `~/.ssh/config`: the list scrolls and stays inside the dialog frame; "Import N" counts the checked hosts.
 - [ ] Empty screen, with and without importable hosts: logo, title, the per-OS sentence, "New Connection", and "Import N hosts" only when N > 0.

@@ -55,7 +55,7 @@ On the first connection to a server, Amarre shows its key fingerprint: compare i
 
 The menu mounts or unmounts a connection in one click, and **Unmount All** releases every volume. In the window, Enter does the same on the selected connection.
 
-Hosts from `~/.ssh/config` can be imported from the sidebar or from **Settings**. Each connection can also be mounted at launch and, on macOS, hide the `._*` and `.DS_Store` files the Finder would write to the server. **Settings** also holds launch at login, language (English or French), theme and the logs folder.
+Hosts from `~/.ssh/config` can be imported from the empty screen or from **Settings › Connections**. Each connection can also be mounted at launch and, on macOS, hide the `._*` and `.DS_Store` files the Finder would write to the server. **Settings** also holds launch at login, language (English or French), theme and the logs folder.
 
 Profiles and settings live in `config.toml`:
 

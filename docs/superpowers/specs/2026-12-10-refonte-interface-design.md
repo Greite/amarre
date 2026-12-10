@@ -26,10 +26,10 @@ Tailles de référence : fenêtre par défaut 900 × 600, minimum 720 × 480 (`u
 Un seul système de mise en page, construit sur les composants `gpui-kit` déjà utilisés. Pas de dépendance nouvelle, pas de composant `setting::Settings` de `gpui-component` (il impose un champ de recherche et une navigation en arbre).
 
 - `section(titre)` : titre de section en petites capitales, `muted_foreground`.
-- `group(rangées)` : bloc arrondi, fond et bordure du thème (`GroupBox` de `gpui-component` s'il donne ce rendu, sinon un `div` stylé), séparateurs fins entre les rangées.
+- `group(rangées)` : bloc arrondi, fond et bordure du thème (un `div` stylé), séparateurs fins entre les rangées.
 - `row(libellé, contrôle)` : libellé dans une colonne de 112 px, contrôle à droite ; une erreur optionnelle s'affiche sous le contrôle, en `danger`, avec le champ fautif encadré en `danger`. Plusieurs erreurs s'empilent, chacune avec son texte.
 - `toggle_row(libellé, interrupteur)` : libellé sur toute la largeur, interrupteur à droite.
-- `alert(icône, ton, titre, corps)` : en-tête de dialogue (§7).
+- `alert_icon(icône, couleur)` : tuile d'icône des dialogues, passée à `AlertDialog::icon` (§7).
 - Contrôles segmentés : `ButtonGroup` de `gpui-component` à la place des `RadioGroup` horizontaux.
 
 La largeur de la colonne des libellés est une constante de `layout.rs` : c'est une mise en page, pas un réglage du moteur (`engine::config` n'est pas concerné). Couleurs uniquement par les jetons du thème ; icônes Lucide du catalogue `gpui_kit_assets::IconName`.
@@ -75,7 +75,7 @@ Mesuré sur maquette : en 900 × 600, en-tête d'une ligne avec « Monté · lec
 
 ## 6. Réglages et À propos
 
-Un dialogue dans la fenêtre principale, comme aujourd'hui, dont le contenu mesure 640 × 400 (le cadre du dialogue ajoute ses marges). Colonne de rubriques de 180 px à gauche, panneau à droite.
+Un dialogue dans la fenêtre principale, comme aujourd'hui, large de 640 px, dont le contenu mesure 400 px de haut (les marges du dialogue s'y ajoutent). Colonne de rubriques de 180 px à gauche, panneau à droite.
 
 | Rubrique | Icône | Contenu |
 |---|---|---|
@@ -91,16 +91,16 @@ Un dialogue dans la fenêtre principale, comme aujourd'hui, dont le contenu mesu
 
 ## 7. Dialogues
 
-Tous les dialogues (clé d'hôte inconnue ou changée, mot de passe, phrase de passe, forcer le démontage, modifications non enregistrées, supprimer, mise à jour) suivent `layout::alert` ; le dialogue d'import est un dialogue de liste, sans tuile de gravité :
+Tous les dialogues (clé d'hôte inconnue ou changée, mot de passe, phrase de passe, forcer le démontage, modifications non enregistrées, supprimer, mise à jour) suivent `layout::alert_icon(icône, couleur)`, passé à `AlertDialog::icon` ; le dialogue d'import est un dialogue de liste, sans tuile de gravité :
 
 - tuile d'icône de 40 px à gauche, teintée selon la gravité : `primary` pour une demande (`key-round` pour un secret, `shield-alert` pour une clé inconnue, `download` pour une mise à jour), `danger` pour une action risquée (`triangle-alert`) ;
 - titre, puis le texte, alignés à gauche ; boutons à droite.
 
 Cas particuliers :
 
-- **Clé changée** : empreintes enregistrée et reçue dans des blocs monospace, la nouvelle bordée de `danger`. « Annuler » est le bouton principal, « Remplacer la clé » un bouton `danger` secondaire.
+- **Clé changée** : empreintes enregistrée et reçue dans des blocs monospace, la nouvelle bordée de `danger`. « Annuler » est le bouton principal, « Remplacer la clé » un bouton `danger` à teinte douce ; de même pour forcer le démontage, abandonner les modifications et supprimer.
 - **Mot de passe, phrase de passe** : chemin de la clé sous le titre pour une phrase de passe (comme aujourd'hui), champ masqué avec le focus. Case « Mémoriser dans le trousseau » (macOS) ou « Mémoriser dans le Gestionnaire d'identification » (Windows), **décochée par défaut**, absente quand `can_remember` est faux.
-- **Import** : liste des hôtes avec case à cocher, alias et `user@host:port` en monospace, bouton « Importer N hôtes ».
+- **Import** : liste des hôtes avec case à cocher, alias et `user@host:port` en monospace, bouton « Importer N » (clé `import.confirm`).
 
 ## 8. Écran vide
 
@@ -123,7 +123,7 @@ Dans le commit qui change le comportement :
 
 - `layout::row` : une erreur s'affiche sous le contrôle ; deux erreurs s'empilent (Hôte et Port).
 - En-tête du détail à 720 × 480 (`debug_bounds`) : la pastille la plus longue est entière et dans la fenêtre ; pas de bouton d'ouverture en échec.
-- Barre latérale : le badge prend la forme de chaque état (le test des formes de `status.rs` reste la référence).
+- Barre latérale : le test `badge_per_row` vérifie la position du badge sur chaque rangée ; la forme de chaque état est vérifiée par le test des formes de `status.rs`.
 - Pastille : le contraste texte / fond teinté reste ≥ 4,5:1 dans les deux thèmes (remplace `card_tint_keeps_contrast`).
 - Réglages : l'action `About` ouvre le panneau « À propos » ; « Rechercher » est absent quand `updates` est faux ; les tests de la liste des licences tierces suivent le panneau.
 - Mot de passe : « Mémoriser » décochée à l'ouverture, absente sans `can_remember`.

@@ -76,7 +76,7 @@ Le bleu des actions est `#2563EB` dans les deux modes : un texte blanc sur `#3B8
 
 Les autres clés gardent les valeurs par défaut de `gpui-component`, sauf si le contraste l'exige. Rayons : un cran au-dessus des valeurs par défaut (`radius` 8, `radius.lg` 12).
 
-Contraste ≥ 4,5:1 (spec principale, §accessibilité), vérifié par le test `text_contrast` de `theme.rs` dans les deux modes pour : texte sur fond et sur barre latérale ; texte atténué sur fond, sur carte et sur barre latérale ; texte de bouton principal, au repos et au survol ; lien sur fond ; `danger` et `success` en texte sur fond, sur carte et sur `secondary` ; texte du bouton danger sur ses teintes au repos, au survol et à l'appui. Le sous-titre sur sélection est calculé à part (4,63:1). Mesures du brouillon : texte atténué sur barre latérale 4,85 (clair), sous-titre sur sélection 4,63, texte atténué sur carte 5,61 (sombre).
+Contraste ≥ 4,5:1 (spec principale, §accessibilité), vérifié par le test `text_contrast` de `theme.rs` dans les deux modes pour : texte sur fond et sur barre latérale ; texte atténué sur fond, sur carte et sur barre latérale ; texte de bouton principal, au repos et au survol ; lien sur fond ; `danger` et `success` en texte sur fond, sur carte et sur `secondary` ; `warning` sur carte (`group_box`) ; texte du bouton danger sur ses teintes au repos, au survol et à l'appui. Le sous-titre sur sélection est calculé à part (4,63:1). Mesures du brouillon : texte atténué sur barre latérale 4,85 (clair), sous-titre sur sélection 4,63, texte atténué sur carte 5,61 (sombre).
 
 ## 4. Typographie
 

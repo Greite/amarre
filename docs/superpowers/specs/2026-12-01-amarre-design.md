@@ -350,7 +350,7 @@ Navigation complète au clavier, focus visible partout, contraste ≥ 4.5:1 dans
 
 - `engine::Error` (`thiserror`) recense les causes : `AuthRejected`, `HostKeyUnknown`, `HostKeyChanged`, `Unreachable`, `RemotePathMissing`, `NotFound`, `PermissionDenied`, `AlreadyExists`, `NotEmpty`, `Unsupported`, `NoSpace` (superposition en mémoire pleine, §3), `DiskFull` (disque distant plein : écriture en échec `Io` alors que `statvfs@openssh.com` annonce moins de place libre que l'écriture demandait ; traduit en `NFS3ERR_NOSPC` et `STATUS_DISK_FULL` ; `statvfs` mesure la racine du montage, si bien qu'un quota, l'épuisement des inodes ou un autre système de fichiers sous la racine restent une erreur `Io`), `SessionLost`, `MountPointBusy`, `WinFspMissing`, `Io`. SFTP v3 renvoie `SSH_FX_FAILURE` pour « existe déjà » et « non vide » : `RemoteFs` les distingue par un `lstat` après l'échec.
 - Chaque variante fournit une traduction NFS3 (`nfsstat3`), une traduction `NTSTATUS` et une clé i18n pour le message utilisateur. L'UI n'affiche jamais de chaîne d'erreur brute.
-- `tracing` : un fichier tournant par profil (`tracing-appender`) dans le dossier de données de l'app ; journal de l'app à part. Les réglages ont un bouton « Ouvrir le dossier des logs ».
+- `tracing` : un fichier tournant par profil (`tracing-appender`) dans le dossier de données de l'app ; journal de l'app à part. La rubrique Support des réglages a une rangée « Journaux » avec un bouton « Ouvrir le dossier ».
 
 ## 9. Tests
 
