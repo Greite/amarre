@@ -26,8 +26,8 @@
         "list.hover.background": "#E3ECFB",
         "ring": "#3B82F6",
         "link": "#2563EB",
-        "danger.background": "#DC2626",
-        "success.background": "#16A34A",
+        "danger.background": "#D82323",
+        "success.background": "#11803A",
         "popover.background": "#FFFFFF",
         "popover.foreground": "#0F1B33",
         "accent.background": "#E3ECFB",
@@ -57,7 +57,7 @@
         "group_box.background": "#232325",
         "primary.background": "#2563EB",
         "primary.foreground": "#FFFFFF",
-        "primary.hover.background": "#3B6FF0",
+        "primary.hover.background": "#396EF0",
         "primary.active.background": "#1D4ED8",
         "list.active.background": "#2563EB",
         "list.active.border": "#2563EB",
@@ -74,7 +74,7 @@
         "secondary.foreground": "#F2F2F4",
         "secondary.hover.background": "#38383B",
         "caret": "#60A5FA",
-        "selection.background": "#3B82F660"
+        "selection.background": "#3B82F64D"
       }
     }
   ]

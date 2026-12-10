@@ -118,8 +118,16 @@ mod tests {
                     ("muted", t.muted_foreground, t.background),
                     ("muted on card", t.muted_foreground, t.group_box),
                     ("primary", t.primary_foreground, t.primary),
+                    ("primary hover", t.primary_foreground, t.primary_hover),
+                    ("sidebar", t.foreground, t.sidebar),
+                    ("muted on sidebar", t.muted_foreground, t.sidebar),
                     ("link", t.link, t.background),
                     ("danger", t.danger, t.background),
+                    ("danger on card", t.danger, t.group_box),
+                    ("danger on secondary", t.danger, t.secondary),
+                    ("success", t.success, t.background),
+                    ("success on card", t.success, t.group_box),
+                    ("success on secondary", t.success, t.secondary),
                 ] {
                     let ratio = contrast(fg, bg);
                     assert!(ratio >= 4.5, "{choice:?} {label}: {ratio:.2}");
