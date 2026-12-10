@@ -68,7 +68,7 @@ Mesuré sur maquette : en 900 × 600, en-tête d'une ligne avec « Monté · lec
 ## 5. Barre latérale
 
 - Filtre en haut, inchangé.
-- Chaque ligne : une tuile de 30 px avec l'icône Lucide `server`, le nom, et un sous-titre « hôte · état ». Le sous-titre omet l'état quand le profil est démonté.
+- Chaque ligne : une tuile de 30 px avec l'icône Lucide `server`, le nom, et un sous-titre « hôte · état court » sur une seule ligne : « Échec » sans la cause, « Monté » sans la lecture seule ; l’hôte s’abrège, jamais l’état. La cause et la lecture seule sont dans l’en-tête du détail. Le sous-titre omet l’état quand le profil est démonté.
 - **Badge** en bas à droite de la tuile : la forme d'état, jamais une simple pastille de couleur. ● monté, anneau qui tourne pendant connexion, reconnexion et démontage (statique si l'OS réduit les animations), ▲ échec, ○ démonté. La couleur ne fait que renforcer la forme.
 - Ligne sélectionnée : fond `primary`, tuile et texte en clair, badge cerclé de `primary`.
 - Pied inchangé : « Nouvelle connexion » à gauche, réglages (icône `settings`) à droite.

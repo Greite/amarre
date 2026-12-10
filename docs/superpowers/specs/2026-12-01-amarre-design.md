@@ -282,7 +282,7 @@ Utilitaire natif et sobre, construit sur les conventions de la plateforme, avec 
 
 - **Barre latérale** :
   - champ de filtre (`⌘F`) en haut ;
-  - liste des profils : tuile serveur avec la forme d'état en badge dans son coin, nom, sous-titre « hôte », ou « hôte · état » quand le profil n'est pas démonté ;
+  - liste des profils : tuile serveur avec la forme d'état en badge dans son coin, nom, sous-titre « hôte », ou « hôte · état court » sur une ligne quand le profil n’est pas démonté (« Échec » sans la cause, « Monté » sans la lecture seule ; l’hôte s’abrège, jamais l’état) ;
   - « Nouvelle connexion » en bas ;
   - réglages accessibles depuis la barre latérale : dialogue à rubriques (Général, Apparence, Connexions, Assistance, À propos), `↑` / `↓` dans la colonne des rubriques.
 - **Détail** :

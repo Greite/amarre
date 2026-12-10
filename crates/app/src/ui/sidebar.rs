@@ -151,11 +151,16 @@ pub(crate) fn selected_text(cx: &App) -> (Hsla, Hsla) {
     (fg, fg.opacity(0.92))
 }
 
-/// Row subtitle: "host · state", the state omitted when unmounted.
-fn subtitle(p: &Profile, status: &Status) -> String {
+/// Row subtitle: the host and the short state, the state omitted when unmounted. The cause of
+/// a failure and read-only stay in the detail header.
+fn subtitle(p: &Profile, status: &Status) -> (String, Option<String>) {
     match status {
-        Status::Unmounted => p.host.clone(),
-        _ => format!("{} · {}", p.host, status_view(status).1),
+        Status::Unmounted => (p.host.clone(), None),
+        Status::Failed { .. } => (p.host.clone(), Some(t!("status.failed_short").into_owned())),
+        Status::Mounted {
+            read_only: true, ..
+        } => (p.host.clone(), Some(t!("status.mounted").into_owned())),
+        _ => (p.host.clone(), Some(status_view(status).1)),
     }
 }
 
@@ -246,7 +251,7 @@ impl ListDelegate for ProfileList {
         let profile = state.config.profiles.iter().find(|p| p.id == id)?;
         let status = state.status(id);
         let name = profile.name.clone();
-        let sub = subtitle(profile, &status);
+        let (host, state_text) = subtitle(profile, &status);
         let shape = status_view(&status).0;
         let selected = self.selected_ix(cx) == Some(ix);
         let theme = cx.theme();
@@ -319,11 +324,31 @@ impl ListDelegate for ProfileList {
                                     .child(name),
                             )
                             .child(
-                                div()
+                                // One line (the list measures a single row height): the host
+                                // ellipsizes, the short state never does.
+                                h_flex()
+                                    .min_w_0()
                                     .text_xs()
-                                    .truncate()
                                     .text_color(state_color)
-                                    .child(sub),
+                                    .child(
+                                        div()
+                                            .debug_selector(move || {
+                                                format!("sidebar-host-{}", ix.row)
+                                            })
+                                            .min_w(px(24.))
+                                            .truncate()
+                                            .child(host),
+                                    )
+                                    .when_some(state_text, |this, s| {
+                                        this.child(
+                                            div()
+                                                .debug_selector(move || {
+                                                    format!("sidebar-state-{}", ix.row)
+                                                })
+                                                .flex_shrink_0()
+                                                .child(format!("\u{a0}· {s}")),
+                                        )
+                                    }),
                             ),
                     ),
             ),
@@ -521,17 +546,65 @@ mod tests {
     fn subtitle_omits_unmounted() {
         let _lock = locale_lock(Language::Fr);
         let p = profile("NAS", "nas.local", "bob");
-        assert_eq!(subtitle(&p, &Status::Unmounted), "nas.local");
+        assert_eq!(subtitle(&p, &Status::Unmounted), ("nas.local".into(), None));
         let mounted = Status::Mounted {
             path: "/tmp/x".into(),
             read_only: false,
             since: std::time::Instant::now(),
         };
-        assert_eq!(subtitle(&p, &mounted), "nas.local · Monté");
+        assert_eq!(subtitle(&p, &mounted).1.as_deref(), Some("Monté"));
+        let read_only = Status::Mounted {
+            path: "/tmp/x".into(),
+            read_only: true,
+            since: std::time::Instant::now(),
+        };
+        assert_eq!(subtitle(&p, &read_only).1.as_deref(), Some("Monté"));
+        let failed = Status::Failed {
+            error: engine::error::ErrorKind::Unreachable,
+        };
+        assert_eq!(subtitle(&p, &failed).1.as_deref(), Some("Échec"));
         assert_eq!(
-            subtitle(&p, &Status::Reconnecting { attempt: 2 }),
-            "nas.local · Reconnexion 2/5"
+            subtitle(&p, &Status::Reconnecting { attempt: 2 })
+                .1
+                .as_deref(),
+            Some("Reconnexion 2/5")
         );
+    }
+
+    /// At the default 240 px sidebar, a 60-character host gives way to the short state, on
+    /// the same line: whole, right of the tile and inside the bar.
+    #[gpui_kit::test]
+    fn state_never_truncated(cx: &mut TestAppContext) {
+        let _lock = locale_lock(Language::Fr);
+        let f = Fixture::new(cx);
+        let id = f.ids[0];
+        let mut vcx = gpui_kit::VisualTestContext::from_window(f.window, cx);
+        vcx.simulate_resize(gpui_kit::size(gpui_kit::px(240.), gpui_kit::px(480.)));
+        for status in [
+            Status::Mounted {
+                path: "/tmp/x".into(),
+                read_only: true,
+                since: std::time::Instant::now(),
+            },
+            Status::Failed {
+                error: engine::error::ErrorKind::Unreachable,
+            },
+        ] {
+            f.state.update(&mut vcx, |s, cx| {
+                s.config.profiles[0].host = "h".repeat(60);
+                s.supervisor().set_status(id, status);
+                cx.notify();
+            });
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            let state = vcx.debug_bounds("sidebar-state-0").expect("state");
+            let host = vcx.debug_bounds("sidebar-host-0").expect("host");
+            let tile = vcx.debug_bounds("sidebar-tile-0").expect("tile");
+            let width = vcx.update(|window, _| window.viewport_size().width);
+            assert!(state.right() <= width, "{state:?} in {width:?}");
+            assert!(state.left() >= tile.right(), "{state:?} {tile:?}");
+            assert_eq!(state.top(), host.top());
+        }
     }
 
     /// Every row has a badge, in the bottom-right corner of its tile.
