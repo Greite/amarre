@@ -6,18 +6,20 @@ use std::rc::Rc;
 
 use engine::profile::Secret;
 use engine::worker::protocol::{PromptAnswer, PromptKind};
+use gpui_kit::assets::IconName;
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{AlertDialog, DialogEntrance, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme, Icon, IconName, WindowExt, v_flex};
+use gpui_kit::component::{ActiveTheme, WindowExt, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
 use uuid::Uuid;
 
 use crate::supervisor::Key;
+use crate::ui::layout::alert_icon;
 use crate::ui::state::{AppState, PendingPrompt};
 
 /// What the open dialog answers.
@@ -131,12 +133,13 @@ fn body() -> Div {
 /// "Cancel" then `action`, both at their natural width (a `DialogClose` stretches). Cancel runs
 /// `cancel` and, like `on_cancel`, closes the dialog when it returns true.
 fn footer(
+    cancel_button: Button,
     cancel: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
     action: Button,
 ) -> DialogFooter {
     DialogFooter::new()
         .child(
-            Button::new("cancel")
+            cancel_button
                 .label(t!("form.cancel"))
                 .debug_selector(|| "footer-cancel".into())
                 .on_click(move |e, window, cx| {
@@ -149,7 +152,7 @@ fn footer(
 }
 
 /// Cancel is the default: Enter (Confirm), Escape and "Cancel" all run `cancel`; `on_danger`
-/// runs only on a click, or Tab then Space, on its own button.
+/// runs only on a click, or Tab then Space, on its own button. Cancel is the primary button.
 fn cautious(
     alert: AlertDialog,
     danger: SharedString,
@@ -163,6 +166,7 @@ fn cautious(
         .on_ok(move |e, window, cx| on_ok(e, window, cx))
         .on_cancel(move |e, window, cx| on_cancel(e, window, cx))
         .footer(footer(
+            Button::new("cancel").primary(),
             move |e, window, cx| cancel(e, window, cx),
             Button::new("danger")
                 .danger()
@@ -187,6 +191,7 @@ fn open_prompt(state: &Entity<AppState>, p: PendingPrompt, window: &mut Window, 
             window.open_alert_dialog(cx, move |a, _, cx| {
                 let on_trust = reply(&state, &p, accept);
                 a.entrance(DialogEntrance::None)
+                    .icon(alert_icon(IconName::ShieldAlert, cx.theme().primary, cx))
                     .title(SharedString::from(t!(
                         "prompt.host_unknown_title",
                         host = host
@@ -196,6 +201,7 @@ fn open_prompt(state: &Entity<AppState>, p: PendingPrompt, window: &mut Window, 
                     .on_ok(reply(&state, &p, accept))
                     .on_cancel(reply(&state, &p, reject))
                     .footer(footer(
+                        Button::new("cancel"),
                         reply(&state, &p, reject),
                         Button::new("trust")
                             .primary()
@@ -213,8 +219,16 @@ fn open_prompt(state: &Entity<AppState>, p: PendingPrompt, window: &mut Window, 
             fingerprint,
             previous: Some(previous),
         } => window.open_alert_dialog(cx, move |a, _, cx| {
+            let theme = cx.theme();
+            let block = |text: &String, id, border| {
+                mono(text.clone().into(), id, cx)
+                    .p_2()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(border)
+            };
             let a = a
-                .icon(Icon::new(IconName::TriangleAlert).text_color(cx.theme().warning))
+                .icon(alert_icon(IconName::TriangleAlert, theme.danger, cx))
                 .title(SharedString::from(t!(
                     "prompt.host_changed_title",
                     host = host
@@ -223,9 +237,12 @@ fn open_prompt(state: &Entity<AppState>, p: PendingPrompt, window: &mut Window, 
                 .child(
                     body()
                         .child(SharedString::from(t!("prompt.previous_key")))
-                        .child(mono(previous.clone().into(), "previous", cx))
+                        .child(block(&previous, "previous", theme.border))
                         .child(SharedString::from(t!("prompt.new_key")))
-                        .child(mono(fingerprint.clone().into(), "fingerprint", cx)),
+                        .child(
+                            block(&fingerprint, "fingerprint", theme.danger)
+                                .bg(theme.danger.opacity(0.06)),
+                        ),
                 );
             cautious(
                 a,
@@ -254,9 +271,10 @@ fn open_secret(state: Entity<AppState>, p: PendingPrompt, window: &mut Window, c
         can_remember,
         key_path,
     });
-    window.open_alert_dialog(cx, move |a, _, _| {
+    window.open_alert_dialog(cx, move |a, _, cx| {
         let (submit, clear) = (view.clone(), view.clone());
         a.entrance(DialogEntrance::None)
+            .icon(alert_icon(IconName::KeyRound, cx.theme().primary, cx))
             .title(title.clone())
             .child(body().child(view.clone()))
             .ok_text(t!("prompt.connect"))
@@ -299,14 +317,21 @@ impl Render for SecretPrompt {
             })
             .child(Input::new(&self.input).mask_toggle())
             .when(self.can_remember, |this| {
+                let key = if cfg!(windows) {
+                    "prompt.remember_credential_manager"
+                } else {
+                    "prompt.remember_keychain"
+                };
                 this.child(
-                    Checkbox::new("remember")
-                        .label(SharedString::from(t!("prompt.remember")))
-                        .checked(self.remember)
-                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                            this.remember = *checked;
-                            cx.notify();
-                        })),
+                    div().debug_selector(move || key.into()).child(
+                        Checkbox::new("remember")
+                            .label(SharedString::from(t!(key)))
+                            .checked(self.remember)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.remember = *checked;
+                                cx.notify();
+                            })),
+                    ),
                 )
             })
     }
@@ -324,7 +349,7 @@ fn open_force(state: &Entity<AppState>, name: String, window: &mut Window, cx: &
             }
         };
         let a = a
-            .icon(Icon::new(IconName::TriangleAlert).text_color(cx.theme().warning))
+            .icon(alert_icon(IconName::TriangleAlert, cx.theme().danger, cx))
             .title(SharedString::from(t!("prompt.force_title", name = name)))
             .description(SharedString::from(t!("prompt.force_body", name = name)));
         cautious(a, t!("prompt.force").into(), resolve(false), resolve(true))
@@ -340,9 +365,10 @@ pub fn open_discard(
     cx: &mut App,
 ) {
     let discard = Rc::new(discard);
-    window.open_alert_dialog(cx, move |a, _, _| {
+    window.open_alert_dialog(cx, move |a, _, cx| {
         let discard = discard.clone();
         let a = a
+            .icon(alert_icon(IconName::TriangleAlert, cx.theme().danger, cx))
             .title(SharedString::from(t!("prompt.discard_title")))
             .description(SharedString::from(t!("prompt.discard_body", name = name)));
         cautious(
@@ -363,7 +389,7 @@ pub fn open_discard(
 /// the offer.
 pub fn open_update(state: &Entity<AppState>, version: String, window: &mut Window, cx: &mut App) {
     let state = state.clone();
-    window.open_alert_dialog(cx, move |a, _, _| {
+    window.open_alert_dialog(cx, move |a, _, cx| {
         let install = {
             let state = state.clone();
             let version = version.clone();
@@ -374,6 +400,7 @@ pub fn open_update(state: &Entity<AppState>, version: String, window: &mut Windo
         };
         let on_click = install.clone();
         a.entrance(DialogEntrance::None)
+            .icon(alert_icon(IconName::Download, cx.theme().primary, cx))
             .title(SharedString::from(t!(
                 "prompt.update_title",
                 version = version
@@ -381,6 +408,7 @@ pub fn open_update(state: &Entity<AppState>, version: String, window: &mut Windo
             .description(SharedString::from(t!("prompt.update_body")))
             .on_ok(move |e, window, cx| install(e, window, cx))
             .footer(footer(
+                Button::new("cancel"),
                 |_, _, _| true,
                 Button::new("install")
                     .primary()
@@ -396,8 +424,9 @@ pub fn open_update(state: &Entity<AppState>, version: String, window: &mut Windo
 
 /// "Check for Updates…" found nothing newer: the default footer's OK closes it.
 pub fn open_up_to_date(window: &mut Window, cx: &mut App) {
-    window.open_alert_dialog(cx, |a, _, _| {
+    window.open_alert_dialog(cx, |a, _, cx| {
         a.entrance(DialogEntrance::None)
+            .icon(alert_icon(IconName::Info, cx.theme().primary, cx))
             .title(SharedString::from(t!("prompt.up_to_date_title")))
             .description(SharedString::from(t!(
                 "prompt.up_to_date_body",
@@ -542,6 +571,13 @@ mod tests {
             let mut vcx = self.vcx(cx);
             vcx.update(|window, cx| window.draw(cx).clear(cx));
             vcx.debug_bounds("prompt-dialog").is_some()
+        }
+
+        /// The dialog's severity icon is painted.
+        fn icon(&self, cx: &mut TestAppContext) -> bool {
+            let mut vcx = self.vcx(cx);
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.debug_bounds("alert-icon").is_some()
         }
 
         /// Any dialog is open: the force confirmation has no prompt body.
@@ -698,6 +734,67 @@ mod tests {
         f.keys(cx, "tab");
         f.press(cx, "space");
         assert_eq!(f.last_reply(cx), Some((PromptAnswer::Accept, false)));
+    }
+
+    /// Every prompt dialog shows its severity icon.
+    #[gpui_kit::test]
+    fn prompt_has_icon(cx: &mut TestAppContext) {
+        let kinds = [
+            host_key(None),
+            host_key(Some("SHA256:old")),
+            PromptKind::Password,
+        ];
+        for kind in kinds {
+            let f = Fixture::new(cx);
+            f.prompt(cx, kind);
+            assert!(f.icon(cx));
+        }
+        let f = Fixture::new(cx);
+        f.force(cx);
+        assert!(f.icon(cx));
+    }
+
+    /// "Remember" starts unchecked and names the OS vault.
+    #[gpui_kit::test]
+    fn secret_prompt_remember_is_off_and_named(cx: &mut TestAppContext) {
+        let f = Fixture::new(cx);
+        f.prompt(cx, PromptKind::Password);
+        let key = if cfg!(windows) {
+            "prompt.remember_credential_manager"
+        } else {
+            "prompt.remember_keychain"
+        };
+        assert!(f.dialog(cx));
+        assert!(f.vcx(cx).debug_bounds(key).is_some());
+        f.keys(cx, "p w enter");
+        assert_eq!(f.last_reply(cx), Some((secret("pw"), false)));
+    }
+
+    /// No vault to write to: no "Remember" box.
+    #[gpui_kit::test]
+    fn secret_prompt_hides_remember_without_vault(cx: &mut TestAppContext) {
+        let f = Fixture::new(cx);
+        let mut draft = f.profile.clone();
+        draft.host = "b.example".into();
+        f.state.update(cx, |s, _| {
+            s.supervisor().fake_start(Run::Test, &draft, false)
+        });
+        let test = Key {
+            id: draft.id,
+            run: Run::Test,
+        };
+        f.prompt_to(cx, test, 2, PromptKind::Password);
+        assert!(
+            !f.state
+                .read_with(cx, |s, _| s.prompt().unwrap().can_remember)
+        );
+        assert!(f.dialog(cx));
+        for key in [
+            "prompt.remember_keychain",
+            "prompt.remember_credential_manager",
+        ] {
+            assert!(f.vcx(cx).debug_bounds(key).is_none());
+        }
     }
 
     /// Enter from the field answers and empties it.

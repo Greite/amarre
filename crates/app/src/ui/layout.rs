@@ -1,6 +1,7 @@
 //! Shared layout blocks: titled sections, rounded groups of rows, labelled rows.
 
-use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ActiveTheme, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -36,6 +37,20 @@ pub fn group(rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
         );
     }
     group
+}
+
+/// Dialog severity icon: a 40 px rounded tile tinted by `color`.
+pub fn alert_icon(icon: IconName, color: Hsla, cx: &App) -> Div {
+    div()
+        .flex_none()
+        .size(px(40.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(cx.theme().radius_lg)
+        .bg(color.opacity(0.12))
+        .debug_selector(|| "alert-icon".into())
+        .child(Icon::new(icon).size_5().text_color(color))
 }
 
 /// Label in a fixed column, control on the right, each error stacked under the control.

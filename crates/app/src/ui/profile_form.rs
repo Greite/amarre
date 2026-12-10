@@ -382,15 +382,20 @@ impl ProfileForm {
         let (state, id) = (self.state.clone(), self.id);
         // Custom footer: Enter (Confirm) and Escape only close the dialog; deleting takes a
         // click or Tab then Space on "Delete".
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        window.open_alert_dialog(cx, move |alert, _, cx| {
             let state = state.clone();
             alert
+                .icon(layout::alert_icon(
+                    IconName::TriangleAlert,
+                    cx.theme().danger,
+                    cx,
+                ))
                 .title(SharedString::from(t!("form.delete_title", name = name)))
                 .description(SharedString::from(t!("form.delete_body")))
                 .entrance(DialogEntrance::None)
                 .footer(
                     DialogFooter::new()
-                        .child(DialogClose::new().trigger(|b| b.label(t!("form.cancel"))))
+                        .child(DialogClose::new().trigger(|b| b.primary().label(t!("form.cancel"))))
                         .child(
                             Button::new("delete")
                                 .danger()

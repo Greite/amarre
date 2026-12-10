@@ -11,6 +11,7 @@ use rust_i18n::t;
 
 use crate::form::current_user;
 use crate::import::{self, ImportedHost};
+use crate::ui::layout;
 use crate::ui::notifications;
 use crate::ui::state::AppState;
 
@@ -86,6 +87,8 @@ impl Render for ImportList {
             let user = h.user.as_deref().unwrap_or(&me);
             h_flex()
                 .gap_2()
+                .px_3()
+                .py_2()
                 .child(
                     div()
                         .debug_selector(move || format!("import-host-{ix}"))
@@ -106,6 +109,7 @@ impl Render for ImportList {
                         .text_color(theme.muted_foreground)
                         .child(format!("{user}@{}:{}", h.host, h.port)),
                 )
+                .into_any_element()
         });
         let empty = self.hosts.is_empty();
         v_flex()
@@ -117,10 +121,10 @@ impl Render for ImportList {
                 this.child(
                     v_flex()
                         .id("import-hosts")
-                        .gap_2()
+                        .min_h_0()
                         .max_h(px(320.))
                         .overflow_y_scroll()
-                        .children(rows),
+                        .child(layout::group(rows, cx)),
                 )
             })
             .child(
