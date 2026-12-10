@@ -111,6 +111,17 @@ The reference `scp` goes through the same tunnel, so the read ratio stays compar
 - A test that needs the environment (local sshd, disk image) is `#[ignore]` and panics with a clear message when its variables are missing; it never skips silently.
 - A claim about writes or durability is checked by comparing bytes on the server, not by a return code.
 
+## Icons
+
+The sources are the SVG files in `crates/app/icons/` (`icon.svg` for the app icon, `mark.svg` for the in-app mark, `tray.svg` for the tray silhouette) and in `crates/app/packaging/`. After changing one, regenerate the PNGs, `icon.ico` and `tray.rgba` from the repository root, then commit the outputs:
+
+```bash
+cargo install resvg --locked
+scripts/icons.sh
+```
+
+The script needs `python3`; CI does not run it. Only the five app-icon PNGs belong in `crates/app/icons/`: `cargo packager` ships every `icons/*.png` as an app icon.
+
 ## Pull requests
 
 1. Fork, then branch off `main`: `feature/<topic>` or `fix/<topic>`.

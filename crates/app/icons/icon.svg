@@ -1,14 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <clipPath id="post"><rect x="305" y="300" width="120" height="220"/></clipPath>
+    <clipPath id="sq"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="rgb(59,130,246)"/>
-  <g transform="translate(0 18)" fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M250 400 A115 48 0 0 1 480 400" stroke="#fff" stroke-width="52"/>
-    <path d="M200 576 Q200 520 256 520 H265 Q305 520 305 480 V280 H425 V480 Q425 520 465 520 H768 Q824 520 824 576 V744 Q824 800 768 800 H256 Q200 800 200 744 Z" fill="#fff"/>
-    <rect x="255" y="216" width="220" height="80" rx="40" fill="#fff"/>
-    <path d="M200 590 H824" stroke="rgb(59,130,246)" stroke-width="24" stroke-linecap="butt"/>
-    <path d="M250 400 A115 48 0 0 0 480 400" stroke="rgb(59,130,246)" stroke-width="92" clip-path="url(#post)"/>
-    <path d="M250 400 A115 48 0 0 0 465 424 C565 352 660 260 792 212" stroke="#fff" stroke-width="52"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#3B82F6"/>
+  <g clip-path="url(#sq)" fill="none" stroke="#E8B66B" stroke-width="42" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M196 430 Q196 400 226 400 H410 Q436 400 451 420 L482 470 H798 Q828 470 828 500 V776 Q828 806 798 806 H226 Q196 806 196 776 Z" fill="#BFD5FD" stroke="none"/>
+    <rect x="196" y="522" width="632" height="284" rx="32" fill="#FFFFFF" stroke="none"/>
+    <path d="M564 400 A108 42 0 0 1 780 400"/>
+    <g fill="#FFFFFF" stroke="none">
+      <rect x="624" y="290" width="96" height="180"/>
+      <rect x="588" y="238" width="168" height="80" rx="40"/>
+    </g>
+    <path d="M564 400 A108 42 0 0 0 780 400 C830 394 888 342 960 284"/>
   </g>
 </svg>

@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Regenerates the committed icon assets from the SVG sources in crates/app/icons.
+# Run from the repository root. Requires resvg (`cargo install resvg --locked`) and python3.
+set -euo pipefail
+
+command -v resvg >/dev/null || { echo "error: resvg not found; install it with: cargo install resvg --locked" >&2; exit 1; }
+command -v python3 >/dev/null || { echo "error: python3 not found" >&2; exit 1; }
+
+icons=crates/app/icons
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+for size in 32 128 256 512; do
+  resvg -w "$size" -h "$size" "$icons/icon.svg" "$icons/${size}x${size}.png"
+done
+resvg -w 1024 -h 1024 "$icons/icon.svg" "$icons/512x512@2x.png"
+
+for size in 16 24 32 48 64 128 256; do
+  resvg -w "$size" -h "$size" "$icons/icon.svg" "$tmp/ico-$size.png"
+done
+resvg -w 32 -h 32 "$icons/tray.svg" "$tmp/tray.png"
+
+python3 - "$tmp" "$icons" <<'EOF'
+import struct, sys, zlib
+
+tmp, icons = sys.argv[1], sys.argv[2]
+
+def decode_rgba(path):
+    """Decode an 8-bit RGBA non-interlaced PNG into (width, height, bytes)."""
+    data = open(path, "rb").read()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        sys.exit(f"{path}: not a PNG")
+    pos, idat, header = 8, b"", None
+    while pos < len(data):
+        length, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + length]
+        pos += 12 + length
+        if kind == b"IHDR":
+            header = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            idat += body
+        elif kind == b"IEND":
+            break
+    width, height, depth, color, _, _, interlace = header
+    if (depth, color, interlace) != (8, 6, 0):
+        sys.exit(f"{path}: expected 8-bit RGBA non-interlaced PNG, got depth={depth} color={color} interlace={interlace}")
+    raw, stride, bpp = zlib.decompress(idat), width * 4, 4
+    out, prev = bytearray(), bytearray(stride)
+    for y in range(height):
+        start = y * (stride + 1)
+        kind, line = raw[start], bytearray(raw[start + 1:start + 1 + stride])
+        for i in range(stride):
+            a = line[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
+            if kind == 0:
+                pred = 0
+            elif kind == 1:
+                pred = a
+            elif kind == 2:
+                pred = b
+            elif kind == 3:
+                pred = (a + b) // 2
+            elif kind == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pred = a if pa <= pb and pa <= pc else b if pb <= pc else c
+            else:
+                sys.exit(f"{path}: unknown filter {kind}")
+            line[i] = (line[i] + pred) & 0xFF
+        out += line
+        prev = line
+    return width, height, bytes(out)
+
+sizes = [16, 24, 32, 48, 64, 128, 256]
+images = [open(f"{tmp}/ico-{s}.png", "rb").read() for s in sizes]
+ico = struct.pack("<HHH", 0, 1, len(sizes))
+offset = 6 + 16 * len(sizes)
+for size, png in zip(sizes, images):
+    dim = 0 if size == 256 else size
+    ico += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(png), offset)
+    offset += len(png)
+open(f"{icons}/icon.ico", "wb").write(ico + b"".join(images))
+
+width, height, rgba = decode_rgba(f"{tmp}/tray.png")
+if (width, height) != (32, 32):
+    sys.exit(f"tray.png: expected 32x32, got {width}x{height}")
+open(f"{icons}/tray.rgba", "wb").write(rgba)
+EOF
