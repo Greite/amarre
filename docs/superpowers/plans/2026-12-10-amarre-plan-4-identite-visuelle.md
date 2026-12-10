@@ -29,7 +29,7 @@
 1. **Bascule de mode en cours d'exécution** (Réglages : Système → Sombre → Clair, ou apparence de l'OS qui change) : le thème Amarre doit rester actif à chaque étape, jamais celui de `gpui-component`. Test dans la Task 2 (`brand_theme_stays_active_across_modes`, mode Système compris).
 2. **Ligne sélectionnée de la barre latérale** au-dessus du flou macOS ou de Mica : nom, ligne d'état et forme doivent rester lisibles sur l'aplat bleu, quel que soit le fond derrière la fenêtre. Test dans la Task 5 (`selected_row_contrast`).
 3. **Carte d'état en échec** : le message d'erreur en `danger` sur la carte teintée `danger` doit garder 4,5:1. Test dans la Task 5 (`card_tint_keeps_contrast`).
-4. **Police absente** : si Inter n'est pas chargée, GPUI retombe sans bruit sur une autre police. Test dans la Task 3 (`inter_is_registered`).
+4. **Police absente** : si Inter n'est pas chargée, GPUI retombe sans bruit sur une autre police. Le `TestPlatform` de GPUI ne peut pas le prouver : son `NoopTextSystem` ignore `add_fonts`, et `all_font_names()` y renvoie `[]`. La Task 3 teste donc la famille déclarée par les fichiers et la famille du thème actif (`fonts_declare_inter`, `theme_uses_inter`). L'enregistrement réel est contrôlé au démarrage, sur le backend natif (`tracing::error!` si Inter manque), puis vérifié dans le journal pendant le gate (Task 8).
 5. **Badge du tray sur la nouvelle silhouette** : le point de badge ne doit pas fusionner avec le dessin, et sans badge le coin doit rester vide. Test dans la Task 4 (`icon_badge_pixels`, réécrit).
 
 ---
@@ -172,7 +172,9 @@ Expected: PASS (3 tests).
 
 **Interfaces:**
 - Consumes: `install(cx)` (Task 2).
-- Produces: `install` charge aussi les polices. `font_family: "Inter"` dans les deux thèmes.
+- Produces : `install` charge aussi les polices ; `pub(crate) const FONTS: [&[u8]; 4]` (les quatre TTF embarqués) ; `font_family: "Inter"` dans les deux thèmes.
+
+Limite des tests : `#[gpui_kit::test]` tourne sur `TestPlatform`, dont le `NoopTextSystem` ignore `add_fonts` et renvoie `[]` pour `all_font_names()` (`gpui-pre` 0.3.15, `platform.rs:1686-1693`). Les backends natifs (`DirectWriteTextSystem`, texte macOS) ne sont pas publics. Les tests vérifient donc les fichiers et le thème. L'enregistrement effectif est contrôlé par l'app elle-même au démarrage.
 
 - [ ] **Step 1: Récupérer Inter** depuis la release officielle `rsms/inter` v4.1 (`Inter-4.1.zip`) : les quatre statiques de `extras/ttf/` et `LICENSE.txt` (renommé `OFL.txt`). Noter la taille totale dans le message de commit.
 
@@ -180,13 +182,22 @@ Expected: PASS (3 tests).
 
 ```rust
 // theme.rs
+#[test]
+fn fonts_declare_inter() {
+    // Each embedded TTF is a TrueType/OpenType file whose `name` table gives "Inter" as the
+    // typographic family (nameID 16), or as the family (nameID 1) when nameID 16 is absent.
+    for bytes in FONTS {
+        assert_eq!(family_name(bytes).as_deref(), Some("Inter"));
+    }
+}
+
 #[gpui_kit::test]
-fn inter_is_registered(cx: &mut TestAppContext) {
+fn theme_uses_inter(cx: &mut TestAppContext) {
     cx.update(|cx| { gpui_kit::init(cx); install(cx) });
-    cx.update(|cx| {
-        assert!(cx.text_system().all_font_names().iter().any(|n| n == "Inter"));
-        assert_eq!(cx.theme().font_family.as_ref(), "Inter");
-    });
+    for choice in [ThemeChoice::Light, ThemeChoice::Dark] {
+        cx.update(|cx| apply_theme(choice, None, cx));
+        cx.update(|cx| assert_eq!(cx.theme().font_family.as_ref(), "Inter"));
+    }
 }
 
 // about.rs
@@ -200,9 +211,14 @@ fn third_party_list_covers_inter() {
 - [ ] **Step 3: Lancer les tests et constater l'échec**
 
 Run: `cargo test -p amarre --lib -- inter`
-Expected: FAIL sur les deux tests.
+Expected: FAIL sur les trois tests (`FONTS` absent, famille du thème par défaut, licence absente de la liste).
 
-- [ ] **Step 4: Charger les polices** : dans `install`, `cx.text_system().add_fonts(vec![...])` avec les quatre `include_bytes!` en `Cow::Borrowed`. Une erreur est journalisée (`tracing::error!`) sans faire échouer l'app : l'interface reste utilisable avec la police par défaut. Ajouter `"font_family": "Inter"` aux deux thèmes de `theme.json`.
+- [ ] **Step 4: Charger les polices** dans `install` :
+  - `cx.text_system().add_fonts(FONTS.iter().map(|b| Cow::Borrowed(*b)).collect())`, où `FONTS` contient les quatre `include_bytes!` ;
+  - si l'appel échoue, ou si `cx.text_system().all_font_names()` ne contient pas `"Inter"` ensuite, journaliser `tracing::error!("Inter is not registered; the UI falls back to the default font")` sans faire échouer l'app. Sur `TestPlatform` ce message sort toujours (liste vide) : il est sans effet, car les tests n'initialisent pas `tracing` ;
+  - ajouter `"font_family": "Inter"` aux deux thèmes de `theme.json`.
+
+  `family_name(bytes: &[u8]) -> Option<String>` vit dans le module de tests : il lit la table `name` (en-tête sfnt, enregistrements `platformID` 3, `encodingID` 1, UTF-16BE) avec la bibliothèque standard uniquement.
 
 - [ ] **Step 5: Licence** : ajouter à la fin de `about.hbs` un bloc statique au format des autres entrées (`==== Inter (OFL-1.1) ====`, `- Inter 4.1 (font, crates/app/assets/fonts)`, puis le texte intégral d'`OFL.txt`). Régénérer avec la commande `cargo about generate …` de CONTRIBUTING.md.
 
@@ -442,7 +458,7 @@ Expected: `PC bitmap, Windows 3.x format, 150 x 57 x 24` et `164 x 314 x 24`, `d
 
 - [ ] **Step 2: `docs/ui-checklist.md`** :
   - le contrôle de la ligne 40 (« ring icon ») devient la silhouette de la bitte ;
-  - nouvelle section « Visual identity », avec des cases non cochées pour : la marque dans la barre de titre (macOS après les feux, Windows à gauche) ; l'écran vide ; la carte teintée selon chaque état ; la ligne sélectionnée lisible au-dessus d'un fond d'écran sombre et clair ; About ; les glyphes `⌘`, `…` et les accents français en Inter (infobulles, menus de l'app) ; la fenêtre du DMG ; les pages d'accueil et d'en-tête de l'installeur ; Windows 10 (fond opaque) et Windows 11 (Mica).
+  - nouvelle section « Visual identity », avec des cases non cochées pour : la marque dans la barre de titre (macOS après les feux, Windows à gauche) ; l'écran vide ; la carte teintée selon chaque état ; la ligne sélectionnée lisible au-dessus d'un fond d'écran sombre et clair ; About ; Inter effectivement chargée, c'est-à-dire que le journal de l'app (`logs_dir()`) ne contient pas `Inter is not registered`, sur macOS comme sur Windows ; les glyphes `⌘`, `…` et les accents français en Inter (infobulles, menus de l'app) ; la fenêtre du DMG ; les pages d'accueil et d'en-tête de l'installeur ; Windows 10 (fond opaque) et Windows 11 (Mica).
 
 - [ ] **Step 3: README** : les captures sont remplacées à l'identique (mêmes chemins). La ligne 159 dit que l'app embarque aussi Inter (SIL OFL 1.1).
 
