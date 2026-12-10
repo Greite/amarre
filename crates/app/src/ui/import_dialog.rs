@@ -2,7 +2,7 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::dialog::{DialogClose, DialogEntrance, DialogFooter};
+use gpui_kit::component::dialog::{DialogEntrance, DialogFooter};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme, Disableable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -129,7 +129,12 @@ impl Render for ImportList {
             })
             .child(
                 DialogFooter::new()
-                    .child(DialogClose::new().trigger(|b| b.label(t!("form.cancel"))))
+                    // A plain button: `DialogClose` stretches over the footer's width.
+                    .child(
+                        Button::new("cancel")
+                            .label(t!("form.cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
                     .when(!empty, |this| {
                         this.child(
                             div().debug_selector(|| "import-confirm".into()).child(
