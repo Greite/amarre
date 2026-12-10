@@ -170,6 +170,7 @@ fn cautious(
             move |e, window, cx| cancel(e, window, cx),
             Button::new("danger")
                 .danger()
+                .outline()
                 .label(danger)
                 .on_click(move |e, window, cx| {
                     on_danger(e, window, cx);

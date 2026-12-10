@@ -331,7 +331,7 @@ L'anneau qui tourne est la **seule animation** de l'app ; il est statique quand 
   - forcer un démontage avec des fichiers ouverts ;
   - remplacer une clé d'hôte changée ;
   - quitter un profil modifié sans l'enregistrer (barre latérale, ⌘N, notification) : Annuler par défaut garde le brouillon.
-- **Prompts du worker** (clé d'hôte, passphrase, mot de passe) : dialogues modaux. Une case « Mémoriser » est proposée pour les secrets.
+- **Prompts du worker** (clé d'hôte, passphrase, mot de passe) : dialogues modaux. Pour les secrets, une case « Mémoriser dans le trousseau » (macOS) ou « Mémoriser dans le Gestionnaire d'identification » (Windows), décochée par défaut, est proposée seulement quand le coffre peut stocker le secret.
 - **À propos** : dernière rubrique des Réglages, ouverte par l'action « À propos d'Amarre » du menu de l'app ; version, licence de l'app, lien vers le dépôt, mention WinFsp obligatoire (§10) et liste complète des licences tierces, en défilement. La vérification des mises à jour est dans la rubrique Assistance.
 
 ### Accessibilité
