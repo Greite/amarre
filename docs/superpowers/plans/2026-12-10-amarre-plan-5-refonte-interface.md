@@ -167,11 +167,11 @@ fn row_stacks_errors_under_the_control(cx: &mut TestAppContext) {
 
 - [ ] **Step 1: Écrire les tests** :
   - dans `window.rs`, `title_bar_shows_the_brand` reste tel quel (`empty-icon` existe sans profil) et on ajoute `empty_screen_sits_in_the_detail` : `empty-icon.left()` est à droite de `sidebar-settings.right()` ;
-  - dans `detail.rs`, `empty_screen_actions` : sans profil, `empty-new` existe ; clic dessus → un brouillon est affiché (`shown` est `Some`).
+  - dans `detail.rs`, `empty_screen_actions` : sans profil, `empty-new` existe ; clic dessus → `empty-new` et `empty-icon` absents, `form-host` présent (un brouillon a `pane = Some` mais `shown = None` et la liste reste vide : c'est le formulaire qui doit s'afficher, sinon le premier profil est impossible à créer).
 
 - [ ] **Step 2: Lancer** `cargo test -p amarre --lib ui::window ui::detail` : échec.
 
-- [ ] **Step 3: Déplacer l'écran vide** (spec §8) dans le render de `Detail` quand `config.profiles` est vide : `brand::app_icon(px(96.)).debug_selector("empty-icon")`, titre `sidebar.empty`, phrase `empty.subtitle_mac` ou `empty.subtitle_pc` (`cfg!(windows)`), `Button::new("empty-new").primary()` (`sidebar.new`) → `request_show(None)`, et si `importable > 0` `Button::new("empty-import")` (`sidebar.import_one` / `import_many`) → `import_dialog::open`. La barre latérale garde toujours sa `List` et son pied complet (« Nouvelle connexion » à gauche, roue à droite) ; supprimer `importable`, `sync` s'il ne sert plus qu'à ça, et `SidebarEvent::Import`.
+- [ ] **Step 3: Déplacer l'écran vide** (spec §8) dans le render de `Detail` quand `config.profiles` est vide **et** `self.pane` est `None` : `brand::app_icon(px(96.)).debug_selector("empty-icon")`, titre `sidebar.empty`, phrase `empty.subtitle_mac` ou `empty.subtitle_pc` (`cfg!(windows)`), `Button::new("empty-new").primary()` (`sidebar.new`) → `request_show(None)`, et si `importable > 0` `Button::new("empty-import")` (`sidebar.import_one` / `import_many`) → `import_dialog::open`. La barre latérale garde toujours sa `List` et son pied complet (« Nouvelle connexion » à gauche, roue à droite) ; supprimer `importable`, `sync` s'il ne sert plus qu'à ça, et `SidebarEvent::Import`.
 
 - [ ] **Step 4: Textes.** Nouvelle section `[empty]` : `subtitle_mac = "Un dossier d'un serveur SSH apparaît comme un disque sur ce Mac."` / `"A folder on an SSH server shows up as a disk on this Mac."`, `subtitle_pc` (« sur ce PC » / « on this PC »).
 
