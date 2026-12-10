@@ -45,7 +45,6 @@ Lisible à 32 px : le dossier et la bitte restent identifiables. Le croquis resp
 |---|---|
 | `crates/app/icons/icon.svg` | Icône d'app, source unique du logo |
 | `crates/app/icons/tray.svg` | Silhouette monochrome : bitte et œil de corde, sans le carré ni le dossier, lisible à 16 pt |
-| `crates/app/icons/mark.svg` | Dossier amarré sans le carré, pour la barre de titre, l'écran vide et About |
 | `docs/assets/logo-light.svg`, `logo-dark.svg` | Nouvelle icône et wordmark Inter actuel (chemins existants réutilisés) |
 
 ## 3. Palette
@@ -84,8 +83,8 @@ Licence SIL OFL 1.1 : un bloc statique dans `about.hbs`, pour que `THIRD-PARTY-L
 
 ## 5. Moments de marque
 
-- **Barre de titre** : `mark.svg` en petit et « Amarre » en Inter SemiBold, à droite des boutons de fenêtre sur macOS et à gauche sur Windows. Le bas de la barre latérale ne change pas.
-- **Écran vide** (aucun profil) : `mark.svg` en grand, un titre d'accroche, puis les actions « Nouvelle connexion » et « Importer depuis ~/.ssh/config ». Les textes passent par i18n (fr, en).
+- **Barre de titre** : `icon.svg` (l'icône complète) en petit et « Amarre » en Inter SemiBold, à droite des boutons de fenêtre sur macOS et à gauche sur Windows. Le bas de la barre latérale ne change pas.
+- **Écran vide** (aucun profil) : `icon.svg` en grand, un titre d'accroche, puis les actions « Nouvelle connexion » et « Importer depuis ~/.ssh/config ». Les textes passent par i18n (fr, en).
 - **Carte d'état** : fond et bord dérivés du jeton d'état à faible opacité. `success` quand le volume est monté, `warning` pendant une connexion, une reconnexion ou un démontage, `danger` en cas d'échec. Neutre (`group_box`) quand le volume est démonté. La forme et le texte d'état sont inchangés : l'état n'est jamais porté par la seule couleur.
 - **About** : grande icône, « Amarre » en Inter Bold, version, une phrase d'accroche (i18n), liens existants.
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Regenerates the committed icon assets from the SVG sources in crates/app/icons.
-# Run from the repository root. Requires resvg (`cargo install resvg --locked`) and python3.
+# Requires resvg 0.51.0 (`cargo install resvg --version 0.51.0 --locked`) and python3.
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
-command -v resvg >/dev/null || { echo "error: resvg not found; install it with: cargo install resvg --locked" >&2; exit 1; }
+command -v resvg >/dev/null || { echo "error: resvg not found; install it with: cargo install resvg --version 0.51.0 --locked" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "error: python3 not found" >&2; exit 1; }
+[[ "$(resvg --version)" == *0.51.0* ]] || echo "warning: resvg $(resvg --version) is not 0.51.0; the rendered outputs may differ from the committed ones" >&2
 
 icons=crates/app/icons
 tmp=$(mktemp -d)
@@ -41,6 +43,8 @@ def decode_rgba(path):
             idat += body
         elif kind == b"IEND":
             break
+    if header is None:
+        sys.exit(f"{path}: missing IHDR chunk")
     width, height, depth, color, _, _, interlace = header
     if (depth, color, interlace) != (8, 6, 0):
         sys.exit(f"{path}: expected 8-bit RGBA non-interlaced PNG, got depth={depth} color={color} interlace={interlace}")

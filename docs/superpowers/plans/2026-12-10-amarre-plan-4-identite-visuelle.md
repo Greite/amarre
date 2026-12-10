@@ -7,7 +7,7 @@
 **Architecture:**
 - **Assets.** Les sources sont en SVG. `scripts/icons.sh` (resvg, sips, python3) en tire les PNG, l'ICO, le masque du tray et les images de packaging, qui sont tous commités. La CI n'en dépend pas.
 - **Thème.** `crates/app/assets/theme.json` (format `ThemeSet`) est embarqué. `ui::theme::install` affecte une fois ses deux `ThemeConfig` à `Theme::light_theme` et `Theme::dark_theme`, puis `apply_theme` (inchangé) choisit le mode. Inter est chargée au même endroit.
-- **Vues.** `ui/brand.rs` fournit le logo sans carré (`mark.svg`) en élément GPUI. `status.rs` fournit la teinte d'état de la carte et la couleur forcée des formes sur une ligne sélectionnée.
+- **Vues.** `ui/brand.rs` fournit l'icône complète (`icon.svg`) en élément GPUI. `status.rs` fournit la teinte d'état de la carte et la couleur forcée des formes sur une ligne sélectionnée.
 
 **Tech Stack:** Rust 1.100, `gpui-kit =0.12.0` (`gpui-component` 0.12, `gpui-pre` 0.3.15), `cargo-packager` 0.11.8. Outils hors projet : `resvg` (`cargo install resvg --locked`), `sips`, `python3`. Aucune nouvelle dépendance Cargo.
 
@@ -38,19 +38,19 @@
 
 **Files:**
 - Modify: `crates/app/icons/icon.svg`
-- Create: `crates/app/icons/mark.svg`, `crates/app/icons/tray.svg`, `scripts/icons.sh`
+- Create: `crates/app/icons/tray.svg`, `scripts/icons.sh`
 - Regenerate: `crates/app/icons/{32x32,128x128,256x256,512x512,512x512@2x}.png`, `crates/app/icons/icon.ico`
 - Create (generated): `crates/app/icons/tray.rgba`
 - Modify: `docs/assets/logo-light.svg`, `docs/assets/logo-dark.svg`, `CONTRIBUTING.md`
 
 **Interfaces:**
-- Produces: `crates/app/icons/mark.svg` (Task 6), `crates/app/icons/tray.rgba` (32 × 32 × 4 octets, RGBA non prémultiplié, ligne par ligne, seul l'alpha compte ; Task 4), `scripts/icons.sh` (étendu par la Task 7).
+- Produces: `crates/app/icons/tray.rgba` (32 × 32 × 4 octets, RGBA non prémultiplié, ligne par ligne, seul l'alpha compte ; Task 4), `scripts/icons.sh` (étendu par la Task 7).
 
 - [ ] **Step 1: Créer la branche** : `git switch -c feature/visual-identity`.
 
 - [ ] **Step 2: Dessiner `icon.svg`** d'après le croquis de la spec (§2), viewBox `0 0 1024 1024`, carré `x=100 y=100 824×824 rx=185` en `#3B82F6`. Dossier arrière `#BFD5FD` avec l'onglet en haut à gauche, dossier avant `#FFFFFF`, bitte `#FFFFFF` posée sur le bord haut à droite, corde `#E8B66B` en trait rond uni. L'ordre de peinture est : moitié arrière de l'œil, bitte, moitié avant de l'œil et courant. Les proportions peuvent bouger, pas la composition.
 
-- [ ] **Step 3: Dériver `mark.svg`** : le même dessin sans le carré, viewBox recadré sur le dossier, la bitte et la corde. La corde est coupée au bord du cadre, à l'endroit où le carré la coupait. Les couleurs sont identiques. Le fichier doit se lire sur fond clair comme sombre : le dossier avant blanc reçoit un contour intérieur `#BFD5FD` de 2 % de la largeur. C'est la seule exception à « sans contour », sinon le dossier disparaît sur fond blanc.
+- [ ] **Step 3: ~~Dériver `mark.svg`~~** (supprimé : l'app utilise l'icône complète, décision utilisateur du 2026-12-10).
 
 - [ ] **Step 4: Dessiner `tray.svg`** : viewBox `0 0 32 32`, une seule couleur `#000000` opaque. Il contient la bitte (tête arrondie plus large que le fût, fût posé sur un trait de base) et l'œil de corde autour du fût, avec un départ de corde vers le haut à droite. Deux contraintes :
   - la moitié avant de l'œil est séparée du fût par une découpe transparente d'environ 1 px (masque SVG), sinon les deux se confondent en monochrome ;
@@ -68,7 +68,7 @@
 Run: `scripts/icons.sh && file crates/app/icons/*.png crates/app/icons/icon.ico && stat -f %z crates/app/icons/tray.rgba`
 Expected: les PNG ont les tailles attendues, `icon.ico` est reconnu comme `MS Windows icon resource - 7 icons`, et `tray.rgba` fait `4096`.
 
-- [ ] **Step 7: Validation visuelle.** Montrer au contrôleur (et à l'utilisateur) `256x256.png`, `32x32.png`, `tray.svg` rendu à 32 px, et `mark.svg` sur fond blanc et sur fond `#1C1C1E`. Il faut une approbation explicite avant de continuer : la spec laisse les proportions ouvertes.
+- [ ] **Step 7: Validation visuelle.** Montrer au contrôleur (et à l'utilisateur) `256x256.png`, `32x32.png` et `tray.svg` rendu à 32 px. Il faut une approbation explicite avant de continuer : la spec laisse les proportions ouvertes.
 
 - [ ] **Step 8: Refaire `docs/assets/logo-light.svg` et `logo-dark.svg`** : remplacer le groupe de l'icône (lignes du `<g transform="translate(-100 -100)">`) par le contenu de `icon.svg`. Le wordmark `<path>` reste tel quel (`#1F2328` en clair ; l'équivalent existant en sombre).
 
@@ -347,12 +347,10 @@ Expected: PASS. Les tests existants de `detail` et de `sidebar` restent verts.
 - Test: `crates/app/src/ui/window.rs`, `crates/app/src/ui/about.rs`
 
 **Interfaces:**
-- Consumes: `crates/app/icons/mark.svg`, `crates/app/icons/icon.svg` (Task 1). Inter SemiBold et Bold (Task 3).
-- Produces :
-  - `pub fn mark(size: Pixels) -> Img` : logo sans carré, à la taille donnée (côté le plus long) ;
-  - `pub fn app_icon(size: Pixels) -> Img` : icône complète.
+- Consumes: `crates/app/icons/icon.svg` (Task 1). Inter SemiBold et Bold (Task 3).
+- Produces : `pub fn app_icon(size: Pixels) -> Img` : icône complète, seul helper.
 
-  Les deux lisent un `static LazyLock<Arc<Image>>` construit par `Image::from_bytes(ImageFormat::Svg, include_bytes!(…).to_vec())` : les octets du SVG ne sont copiés qu'une fois par processus.
+  Il lit un `static LazyLock<Arc<Image>>` construit par `Image::from_bytes(ImageFormat::Svg, include_bytes!(…).to_vec())` : les octets du SVG ne sont copiés qu'une fois par processus.
 
 - [ ] **Step 1: Écrire les tests**
 
@@ -365,7 +363,7 @@ fn title_bar_shows_the_brand(cx: &mut TestAppContext) {
 }
 
 // sidebar.rs : dans le test existant de l'écran vide (ou un nouveau, sans profil) :
-// vcx.debug_bounds("empty-mark").is_some().
+// vcx.debug_bounds("empty-icon").is_some().
 
 // about.rs : dans wheel_over_list_scrolls_the_list ou un test voisin :
 // vcx.debug_bounds("about-icon").is_some().
@@ -376,11 +374,11 @@ fn title_bar_shows_the_brand(cx: &mut TestAppContext) {
 Run: `cargo test -p amarre --lib -- title_bar_shows empty about`
 Expected: FAIL (sélecteurs absents).
 
-- [ ] **Step 3: `brand.rs`** : `mark` et `app_icon`, tels que décrits dans Interfaces.
+- [ ] **Step 3: `brand.rs`** : `app_icon`, tel que décrit dans Interfaces.
 
-- [ ] **Step 4: Barre de titre** : `TitleBar::new().child(h_flex().debug_selector(|| "title-brand".into()).gap_1p5().items_center().child(brand::mark(px(16.))).child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(APP_NAME)))`. `TitleBar` place déjà ses enfants après les feux sur macOS (80 px) et à gauche sur Windows (12 px). Aucun code par plateforme.
+- [ ] **Step 4: Barre de titre** : `TitleBar::new().child(h_flex().debug_selector(|| "title-brand".into()).gap_1p5().items_center().child(brand::app_icon(px(16.))).child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(APP_NAME)))`. `TitleBar` place déjà ses enfants après les feux sur macOS (80 px) et à gauche sur Windows (12 px). Aucun code par plateforme.
 
-- [ ] **Step 5: Écran vide** : au-dessus du texte, `brand::mark(px(96.))` avec `debug_selector("empty-mark")`. Le texte `sidebar.empty` passe en `text_lg` SemiBold et change de valeur :
+- [ ] **Step 5: Écran vide** : au-dessus du texte, `brand::app_icon(px(96.))` avec `debug_selector("empty-icon")`. Le texte `sidebar.empty` passe en `text_lg` SemiBold et change de valeur :
   - en : `"Moor your first remote folder"` ;
   - fr : `"Amarrez votre premier dossier distant"`.
 
@@ -413,8 +411,8 @@ Expected: PASS (`locales_have_same_keys` compris).
 
 - [ ] **Step 1: Dessiner les sources** (aplats uniquement, sans texte : aucune police à rendre) :
   - `dmg-background.svg`, 660 × 400 : fond `#EEF3FC`, flèche `#2563EB` du centre gauche (x 180) vers le centre droit (x 480) à y 200, filet de corde `#E8B66B` discret en bas ;
-  - `nsis-sidebar.svg`, 164 × 314 : fond `#3B82F6`, `mark` en blanc et chanvre centré au tiers haut ;
-  - `nsis-header.svg`, 150 × 57 : fond blanc, `mark` de 40 px à droite.
+  - `nsis-sidebar.svg`, 164 × 314 : fond `#3B82F6`, l'icône complète (`icon.svg`) centrée au tiers haut ;
+  - `nsis-header.svg`, 150 × 57 : fond blanc, l'icône complète de 40 px à droite.
 
 - [ ] **Step 2: Étendre `icons.sh`** :
   - le fond du DMG est rendu en 1320 × 800, puis `sips -s dpiWidth 144 -s dpiHeight 144` : Finder l'affiche en 660 × 400, net sur Retina ;
