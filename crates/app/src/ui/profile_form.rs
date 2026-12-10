@@ -6,11 +6,12 @@ use engine::profile::{MountTarget, Profile};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonGroup;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::dialog::{DialogClose, DialogEntrance, DialogFooter};
+use gpui_kit::component::dialog::{DialogEntrance, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme, Disableable, IndexPath, Selectable, Sizable, WindowExt, h_flex, v_flex,
 };
@@ -395,7 +396,14 @@ impl ProfileForm {
                 .entrance(DialogEntrance::None)
                 .footer(
                     DialogFooter::new()
-                        .child(DialogClose::new().trigger(|b| b.primary().label(t!("form.cancel"))))
+                        // A plain button: `DialogClose` stretches over the footer's width.
+                        .child(
+                            Button::new("cancel")
+                                .primary()
+                                .label(t!("form.cancel"))
+                                .debug_selector(|| "delete-cancel".into())
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
                         .child(
                             Button::new("delete")
                                 .danger()
@@ -645,23 +653,31 @@ impl Render for ProfileForm {
         // The Finder's files only: elsewhere the option is inert (`run.rs`).
         if cfg!(target_os = "macos") {
             let help = tr("form.hide_macos_description");
+            // A `Button` tooltip is a single line: this one wraps at the popover's width.
+            let tip = help.clone();
             let label = h_flex().gap_1().child(tr("form.hide_macos")).child(
-                Popover::new("hide-macos-help-popover")
-                    .trigger(
-                        Button::new("hide-macos-help")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::CircleQuestionMark)
-                            .accessibility_label(tr("form.hide_macos_help_label"))
-                            .tooltip(help.clone()),
-                    )
-                    .content(move |_, _, _| {
-                        div()
-                            .debug_selector(|| "hide-macos-help-text".into())
-                            .max_w(px(320.))
-                            .text_sm()
-                            .child(help.clone())
-                    }),
+                div()
+                    .id("hide-macos-help-tip")
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(tip.clone()).max_w(px(320.)).build(window, cx)
+                    })
+                    .child(
+                        Popover::new("hide-macos-help-popover")
+                            .trigger(
+                                Button::new("hide-macos-help")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::CircleQuestionMark)
+                                    .accessibility_label(tr("form.hide_macos_help_label")),
+                            )
+                            .content(move |_, _, _| {
+                                div()
+                                    .debug_selector(|| "hide-macos-help-text".into())
+                                    .max_w(px(320.))
+                                    .text_sm()
+                                    .child(help.clone())
+                            }),
+                    ),
             );
             mounting.push(
                 v_flex()
@@ -916,6 +932,12 @@ mod tests {
             }
         };
         confirm(cx);
+        {
+            let mut vcx = VisualTestContext::from_window(window, cx);
+            let dialog = vcx.debug_bounds("dialog-0").expect("dialog");
+            let cancel = vcx.debug_bounds("delete-cancel").expect("cancel");
+            assert!(cancel.size.width < dialog.size.width / 2.);
+        }
         cx.simulate_keystrokes(window, "enter");
         cx.run_until_parked();
         assert_eq!(count(cx), 1);
