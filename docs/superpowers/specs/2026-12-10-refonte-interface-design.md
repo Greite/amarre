@@ -86,7 +86,7 @@ Un dialogue de 640 × 400 dans la fenêtre principale, comme aujourd'hui. Colonn
 | À propos | `info` | Logo 64 px, « Amarre », version, licence, accroche, lien vers le dépôt, mention WinFsp (Windows), licences tierces en défilement |
 
 - Les vignettes de thème lisent leurs couleurs dans `theme.json` (thèmes clair et sombre), jamais de hex en dur.
-- `settings::open` prend la rubrique à afficher. L'action `About` (menu de l'app, tray) ouvre la fenêtre principale et ce dialogue sur « À propos ». Le dialogue About séparé (`ui/about.rs`) disparaît ; son contenu et ses tests passent dans le panneau.
+- `settings::open` prend la rubrique à afficher. L'action `About` (menu de l'app ; le tray n'a pas d'entrée À propos) ouvre la fenêtre principale et ce dialogue sur « À propos ». Le dialogue About séparé disparaît : `ui/about.rs` ne garde que le contenu du panneau et ses tests.
 - Navigation au clavier : `↑` / `↓` dans la colonne, Tab vers le panneau.
 
 ## 7. Dialogues
@@ -104,7 +104,7 @@ Cas particuliers :
 
 ## 8. Écran vide
 
-Sans profil : logo 96 px, « Amarrez votre premier dossier distant », une phrase (« Un dossier d'un serveur SSH apparaît comme un disque sur ce Mac. », « sur ce PC » sous Windows), puis « Nouvelle connexion » (principal) et « Importer N hôtes de ~/.ssh/config », masqué quand N = 0.
+Sans profil, dans la zone de détail (la barre latérale garde son filtre et son pied) : logo 96 px, « Amarrez votre premier dossier distant », une phrase (« Un dossier d'un serveur SSH apparaît comme un disque sur ce Mac. », « sur ce PC » sous Windows), puis « Nouvelle connexion » (principal) et « Importer N hôtes de ~/.ssh/config », masqué quand N = 0.
 
 ## 9. Textes
 
