@@ -67,7 +67,7 @@ io = "input/output error"
 filter = "Filter"
 new = "New Connection"
 settings = "Settings"
-empty = "No connections"
+empty = "Moor your first remote folder"
 import_one = "Import 1 host"
 import_many = "Import %{count} hosts"
 
@@ -190,6 +190,7 @@ open_logs = "Open Logs Folder"
 logs_failed = "The logs folder could not be created"
 
 [about]
+tagline = "Mount remote SSH folders as local volumes."
 version = "Version %{version}"
 license = "License: %{license}"
 winfsp = "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos"

@@ -67,7 +67,7 @@ io = "erreur d'entrée/sortie"
 filter = "Filtrer"
 new = "Nouvelle connexion"
 settings = "Réglages"
-empty = "Aucune connexion"
+empty = "Amarrez votre premier dossier distant"
 import_one = "Importer 1 hôte"
 import_many = "Importer %{count} hôtes"
 
@@ -190,6 +190,7 @@ open_logs = "Ouvrir le dossier des logs"
 logs_failed = "Impossible de créer le dossier des logs"
 
 [about]
+tagline = "Montez vos dossiers SSH distants comme des volumes locaux."
 version = "Version %{version}"
 license = "Licence : %{license}"
 winfsp = "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos"

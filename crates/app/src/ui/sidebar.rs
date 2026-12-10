@@ -10,6 +10,7 @@ use rust_i18n::t;
 use uuid::Uuid;
 
 use crate::import;
+use crate::ui::brand;
 use crate::ui::state::AppState;
 use crate::ui::status::{shape_element, status_view};
 use crate::ui::window::{CONTEXT, LIST_CONTEXT, NewProfile, ToggleMount};
@@ -120,7 +121,13 @@ impl Render for Sidebar {
                 .items_center()
                 .justify_center()
                 .gap_3()
-                .child(t!("sidebar.empty"))
+                .child(brand::app_icon(px(96.)).debug_selector(|| "empty-icon".into()))
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t!("sidebar.empty")),
+                )
                 .child(new("sidebar-new-empty").primary())
                 .when(self.importable > 0, |this| {
                     let label = match self.importable {

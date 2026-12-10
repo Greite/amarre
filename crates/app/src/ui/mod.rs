@@ -2,6 +2,7 @@
 
 pub mod about;
 pub mod app;
+pub mod brand;
 pub mod detail;
 pub mod import_dialog;
 pub mod login;

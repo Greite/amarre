@@ -1,10 +1,12 @@
 //! The main window: title bar, sidebar and detail panes, window actions.
 
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
-use gpui_kit::component::{ActiveTheme, Theme, ThemeMode, TitleBar, WindowExt, v_flex};
+use gpui_kit::component::{ActiveTheme, Theme, ThemeMode, TitleBar, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::config::ThemeChoice;
+use crate::ui::app::APP_NAME;
+use crate::ui::brand;
 use crate::ui::detail::Detail;
 use crate::ui::import_dialog;
 use crate::ui::notifications;
@@ -246,7 +248,21 @@ impl Render for MainWindow {
             }))
             .size_full()
             .text_color(theme.foreground)
-            .child(TitleBar::new())
+            .child(
+                TitleBar::new().child(
+                    h_flex()
+                        .debug_selector(|| "title-brand".into())
+                        .gap_1p5()
+                        .items_center()
+                        .child(brand::app_icon(px(16.)))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(APP_NAME),
+                        ),
+                ),
+            )
             // Below the title bar, not 100 % of the window: the panes' bottom stays visible.
             .child(
                 div().flex_1().min_h_0().child(
@@ -277,7 +293,7 @@ impl Render for MainWindow {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{AppContext, TestAppContext};
+    use gpui_kit::{AppContext, TestAppContext, VisualTestContext};
 
     use super::{bind_keys, open_main_window, shortcut};
     use crate::config::Config;
@@ -302,6 +318,31 @@ mod tests {
         let window = cx.update(|cx| cx.windows()[0]);
         cx.simulate_keystrokes(window, &shortcut("w"));
         assert!(cx.update(|cx| cx.windows().is_empty()));
+    }
+
+    /// Brand in the title bar and, without profiles, on the empty screen.
+    #[gpui_kit::test]
+    fn title_bar_shows_the_brand(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let state = cx.new(|cx| {
+            AppState::new(
+                Config::default(),
+                dir.path().join("config.toml"),
+                "/nonexistent/amarre".into(),
+                cx,
+            )
+        });
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+            open_main_window(&state, cx);
+        });
+        let window = cx.update(|cx| cx.windows()[0]);
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(vcx.debug_bounds("title-brand").is_some());
+        assert!(vcx.debug_bounds("empty-icon").is_some());
     }
 
     /// The filter field has focus; removing the last profile drops it from the tree.
