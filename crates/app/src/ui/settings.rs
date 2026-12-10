@@ -7,7 +7,7 @@ use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::searchable_list::SearchableListItem;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, IndexPath, ThemeMode, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, IndexPath, ThemeMode, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
@@ -248,9 +248,16 @@ impl SettingsView {
             .children(PAGES.map(|page| {
                 let button = Button::new(SharedString::from(format!("settings-nav-{}", page.id())))
                     .debug_selector(move || format!("settings-nav-{}", page.id()))
-                    .icon(page.icon())
-                    .label(page.title())
-                    .justify_start()
+                    // Icon and title as a full-width child: a button centres its content, and
+                    // `justify_start` on the button does not reach it.
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .child(Icon::new(page.icon()))
+                            .child(page.title()),
+                    )
+                    .accessibility_label(page.title())
                     .w_full()
                     // The column is the tab stop; `↑` / `↓` move between pages.
                     .tab_stop(false)
