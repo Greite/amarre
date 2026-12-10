@@ -99,11 +99,12 @@ Licence SIL OFL 1.1 : un bloc statique dans `about.hbs`, pour que `THIRD-PARTY-L
 
 `scripts/icons.sh` (macOS) prend les SVG sources et produit :
 
-- les PNG de `crates/app/icons/` (32, 128, 256, 512, 512@2x) et `icon.ico` (16 à 256, PNG embarqués) ;
+- les PNG de l'icône dans l'app (32 et 256) et `icon.ico` (16 à 256, PNG embarqués) ;
+- `icon.icns`, l'icône de l'app sur macOS : `icon.svg` recadré sur sa tuile de 824, angles droits. macOS 26 pose sur une plaque grise toute icône dont le contour n'est pas son propre masque ; une icône pleine page, il la masque lui-même. Avant macOS 26, elle s'affiche carrée ;
 - `tray.rgba` ;
 - le fond du DMG et les images NSIS (§8).
 
-Outils requis : `resvg` (installé avec `cargo install`, c'est un outil, pas une dépendance du projet), ainsi que `sips` et `python3`, présents sur macOS. Python ne sert qu'à assembler l'ICO et le RGBA. Le script est idempotent, ses sorties sont commitées, et la CI n'en dépend pas. CONTRIBUTING.md documente son usage.
+Outils requis : `resvg` (installé avec `cargo install`, c'est un outil, pas une dépendance du projet), ainsi que `sips`, `iconutil` et `python3`, présents sur macOS. Python ne sert qu'à assembler l'ICO et le RGBA. Le script est idempotent, ses sorties sont commitées, et la CI n'en dépend pas. CONTRIBUTING.md documente son usage.
 
 ## 8. Packaging
 

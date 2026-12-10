@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regenerates the committed icon and packaging assets from the SVG sources in crates/app/icons
-# and crates/app/packaging. macOS only (`sips`).
+# and crates/app/packaging. macOS only (`sips`, `iconutil`).
 # Requires resvg 0.51.0 (`cargo install resvg --version 0.51.0 --locked`) and python3.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 command -v resvg >/dev/null || { echo "error: resvg not found; install it with: cargo install resvg --version 0.51.0 --locked" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "error: python3 not found" >&2; exit 1; }
 command -v sips >/dev/null || { echo "error: sips not found (macOS only)" >&2; exit 1; }
+command -v iconutil >/dev/null || { echo "error: iconutil not found (macOS only)" >&2; exit 1; }
 [[ "$(resvg --version)" == *0.51.0* ]] || echo "warning: resvg $(resvg --version) is not 0.51.0; the rendered outputs may differ from the committed ones" >&2
 
 icons=crates/app/icons
@@ -15,10 +16,25 @@ packaging=crates/app/packaging
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-for size in 32 128 256 512; do
+# The in-app brand icon (`ui::brand`).
+for size in 32 256; do
   resvg -w "$size" -h "$size" "$icons/icon.svg" "$icons/${size}x${size}.png"
 done
-resvg -w 1024 -h 1024 "$icons/icon.svg" "$icons/512x512@2x.png"
+
+# macOS 26 puts an icon whose outline is not its own mask on a grey plate. The .icns is icon.svg
+# cropped to its 824 tile with square corners: full bleed, so macOS masks it itself.
+# ponytail: square corners before macOS 26; an Icon Composer .icon compiled by actool rounds them everywhere.
+sed -e 's/viewBox="0 0 1024 1024"/viewBox="100 100 824 824"/' -e 's/ rx="185"//g' "$icons/icon.svg" >"$tmp/icon-macos.svg"
+if ! grep -q 'viewBox="100 100 824 824"' "$tmp/icon-macos.svg" || grep -q 'rx="185"' "$tmp/icon-macos.svg"; then
+  echo "error: icon.svg no longer draws an 824 tile with rx=185 on a 1024 canvas; update the .icns crop" >&2
+  exit 1
+fi
+mkdir "$tmp/icon.iconset"
+for size in 16 32 128 256 512; do
+  resvg -w "$size" -h "$size" "$tmp/icon-macos.svg" "$tmp/icon.iconset/icon_${size}x${size}.png"
+  resvg -w $((size * 2)) -h $((size * 2)) "$tmp/icon-macos.svg" "$tmp/icon.iconset/icon_${size}x${size}@2x.png"
+done
+iconutil -c icns "$tmp/icon.iconset" -o "$icons/icon.icns"
 
 for size in 16 24 32 48 64 128 256; do
   resvg -w "$size" -h "$size" "$icons/icon.svg" "$tmp/ico-$size.png"

@@ -63,7 +63,8 @@ publisher = "Amarre"
 description = "Mount a remote SSH/SFTP folder as a local volume on macOS and Windows."
 out-dir = "../../dist"
 binaries = [{ path = "amarre", main = true }]
-icons = ["icons/*.png"]
+# macOS only (`cargo packager` copies an .icns as is); Windows takes icons/icon.ico through build.rs.
+icons = ["icons/icon.icns"]
 resources = ["../../LICENSE-MIT", "../../LICENSE-APACHE", "assets/THIRD-PARTY-LICENSES.txt"]
 
 [package.metadata.packager.macos]

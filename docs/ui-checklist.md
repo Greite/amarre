@@ -245,6 +245,7 @@ Run the DMG and the installer of a release dry run, on macOS and on Windows. Che
 - [x] Windows: Inter Medium and SemiBold render as real weights, not synthesized bold (DirectWrite groups them by nameID 16).
 - [x] Windows: the notification-area bollard silhouette is readable on light and dark taskbars, and its badge appears during a reconnection.
 - [x] macOS: the DMG window shows its background and icon positions, including the dry-run DMG downloaded from CI (proves the Finder layout ran on the runner).
+- [ ] macOS 26 or later: the Dock shows the app icon in the system's rounded shape, without a grey plate around it.
 - [x] Windows: the installer's welcome page shows the sidebar image and its pages show the header bitmap at the left.
 - [ ] Windows 10: the window background is opaque; Windows 11 22H2 (build 22621) or later: Mica shows through; Windows 11 21H2 stays opaque.
 
