@@ -217,6 +217,8 @@ impl Detail {
         };
         h_flex()
             .debug_selector(|| "detail-pill".into())
+            .min_w_0()
+            .max_w_full()
             .gap_1p5()
             .px_2()
             .py_0p5()
@@ -225,7 +227,7 @@ impl Detail {
             .border_1()
             .border_color(border)
             .child(shape_element(shape, None, cx))
-            .child(text)
+            .child(div().min_w_0().child(text))
     }
 
     /// Name, status pill and actions, wrapping on a narrow window; the route below; the
@@ -756,7 +758,8 @@ mod tests {
             cx.notify();
         });
         let mut vcx = VisualTestContext::from_window(window, cx);
-        vcx.simulate_resize(size(px(720.), px(480.)));
+        // 720 px window minus the 240 px default sidebar.
+        vcx.simulate_resize(size(px(480.), px(480.)));
         let _lock = locale_lock(Language::Fr);
         for language in [Language::Fr, Language::En] {
             apply(language);
@@ -765,7 +768,7 @@ mod tests {
             let width = vcx.update(|window, _| window.viewport_size().width);
             let mut bounds = |s| vcx.debug_bounds(s).expect(s);
             let (pill, name) = (bounds("detail-pill"), bounds("detail-name"));
-            for b in [pill, name, bounds("detail-toggle")] {
+            for b in [pill, name, bounds("detail-toggle"), bounds("detail-open")] {
                 assert!(b.right() <= width, "{language:?} {b:?} {width:?}");
             }
             assert!(pill.top() >= name.bottom(), "{language:?}");
