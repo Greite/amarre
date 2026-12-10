@@ -1,7 +1,7 @@
 # Amarre — refonte de l'interface
 
 Date : 2026-12-10
-Statut : implémenté, gate manuel en attente
+Statut : implémenté, gate manuel passé le 2026-12-10 (`docs/ui-checklist.md`, section « UI redesign »)
 
 ## 1. Objectif
 

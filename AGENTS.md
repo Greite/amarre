@@ -2,7 +2,7 @@
 
 Rust desktop app that mounts remote SSH/SFTP folders as local volumes: embedded NFSv3 and `mount_nfs` on macOS, WinFsp on Windows. User-facing docs are in README.md; this file only covers what a contributor needs beyond it. Review priorities are in WATCHDOG.md.
 
-Status: engine and headless worker shipped (plan 1). The GPUI app (plan 2) is implemented, pending manual gate 2 on macOS and Windows. Plan 3 covers performance and packaging: `.github/workflows/release.yml` builds, signs, notarizes and drafts releases from `v*` tags (procedure in CONTRIBUTING.md); its dry run is green (run 48172810030), the first release and gate 3 are pending. Windows test builds are the installer in the `windows-x86_64` artifact of a release dry run (`workflow_dispatch`); CI no longer uploads an `amarre-windows` binary. Plan 5 (UI redesign, spec `docs/superpowers/specs/2026-12-10-refonte-interface-design.md`) is implemented on `feature/ui-redesign`, pending its manual gate.
+Status: shipped. Engine and headless worker (plan 1), GPUI app (plan 2), performance and packaging (plan 3), visual identity (plan 4) and UI redesign (plan 5, spec `docs/superpowers/specs/2026-12-10-refonte-interface-design.md`) are released; the manual checks not yet run (Mica on real hardware, launch at login, among others) stay unchecked in `docs/ui-checklist.md`. `.github/workflows/release.yml` builds, signs, notarizes and drafts releases from `v*` tags (procedure in CONTRIBUTING.md). Windows test builds are the installer in the `windows-x86_64` artifact of a release dry run (`workflow_dispatch`).
 
 ## Commands
 
