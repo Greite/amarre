@@ -6,6 +6,7 @@
       "mode": "light",
       "radius": 8,
       "radius.lg": 12,
+      "font.family": "Inter",
       "colors": {
         "background": "#FFFFFF",
         "foreground": "#0F1B33",
@@ -44,6 +45,7 @@
       "mode": "dark",
       "radius": 8,
       "radius.lg": 12,
+      "font.family": "Inter",
       "colors": {
         "background": "#1C1C1E",
         "foreground": "#F2F2F4",

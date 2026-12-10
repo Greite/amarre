@@ -172,6 +172,12 @@ mod tests {
     }
 
     #[test]
+    fn third_party_list_covers_inter() {
+        assert!(THIRD_PARTY.contains("Inter"));
+        assert!(THIRD_PARTY.contains("SIL OPEN FONT LICENSE Version 1.1"));
+    }
+
+    #[test]
     fn third_party_list_covers_bsd_notices() {
         for name in [
             "curve25519-dalek",

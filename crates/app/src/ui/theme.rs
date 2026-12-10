@@ -1,11 +1,20 @@
 //! The Marine (light) and Graphite (dark) themes, embedded from `assets/theme.json`.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use gpui_kit::App;
 use gpui_kit::component::{Theme, ThemeSet};
 
 const THEME: &str = include_str!("../../assets/theme.json");
+
+/// The Inter faces the themes name in `font.family`.
+pub(crate) const FONTS: [&[u8]; 4] = [
+    include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Inter-Medium.ttf"),
+    include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../../assets/fonts/Inter-Bold.ttf"),
+];
 
 /// Makes the Amarre themes the light and dark themes of the app. Call it right after
 /// `gpui_kit::init`, which creates the global `Theme`, and before any `apply_theme`.
@@ -14,6 +23,11 @@ const THEME: &str = include_str!("../../assets/theme.json");
 /// `Theme::change` reads the registry defaults only when it creates the global. Setting
 /// `light_theme` and `dark_theme` once therefore holds across mode changes (spec §3).
 pub fn install(cx: &mut App) {
+    let text = cx.text_system();
+    let loaded = text.add_fonts(FONTS.iter().map(|b| Cow::Borrowed(*b)).collect());
+    if loaded.is_err() || !text.all_font_names().iter().any(|n| n == "Inter") {
+        tracing::error!("Inter is not registered; the UI falls back to the default font");
+    }
     let set: ThemeSet = serde_json::from_str(THEME).expect("embedded theme.json is valid");
     let theme = Theme::global_mut(cx);
     for config in set.themes {
@@ -60,6 +74,58 @@ mod tests {
             .find(|t| t["name"] == theme)
             .unwrap();
         try_parse_color(theme["colors"][key].as_str().unwrap()).unwrap()
+    }
+
+    /// Typographic family (nameID 16), else family (nameID 1), from the sfnt `name` table
+    /// (Windows platform, Unicode BMP, UTF-16BE).
+    fn family_name(font: &[u8]) -> Option<String> {
+        let u16_at = |o: usize| Some(u16::from_be_bytes(font.get(o..o + 2)?.try_into().ok()?));
+        let u32_at = |o: usize| Some(u32::from_be_bytes(font.get(o..o + 4)?.try_into().ok()?));
+        let name = (0..u16_at(4)? as usize)
+            .map(|i| 12 + 16 * i)
+            .find(|&r| font.get(r..r + 4) == Some(b"name"))
+            .and_then(|r| u32_at(r + 8))? as usize;
+        let strings = name + u16_at(name + 4)? as usize;
+        let lookup = |id: u16| {
+            (0..u16_at(name + 2)? as usize)
+                .map(|i| name + 6 + 12 * i)
+                .find(|&r| {
+                    u16_at(r) == Some(3) && u16_at(r + 2) == Some(1) && u16_at(r + 6) == Some(id)
+                })
+                .and_then(|r| {
+                    let start = strings + u16_at(r + 10)? as usize;
+                    let bytes = font.get(start..start + u16_at(r + 8)? as usize)?;
+                    let units: Vec<u16> = bytes
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| u16::from_be_bytes(*c))
+                        .collect();
+                    String::from_utf16(&units).ok()
+                })
+        };
+        lookup(16).or_else(|| lookup(1))
+    }
+
+    #[test]
+    fn fonts_declare_inter() {
+        // Each embedded TTF is a TrueType/OpenType file whose `name` table gives "Inter" as the
+        // typographic family (nameID 16), or as the family (nameID 1) when nameID 16 is absent.
+        for bytes in FONTS {
+            assert_eq!(family_name(bytes).as_deref(), Some("Inter"));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn theme_uses_inter(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx)
+        });
+        for choice in [ThemeChoice::Light, ThemeChoice::Dark] {
+            cx.update(|cx| apply_theme(choice, None, cx));
+            cx.update(|cx| assert_eq!(cx.theme().font_family.as_ref(), "Inter"));
+        }
     }
 
     #[test]
