@@ -124,6 +124,8 @@ impl Render for Sidebar {
                 .child(brand::app_icon(px(96.)).debug_selector(|| "empty-icon".into()))
                 .child(
                     div()
+                        .px_3()
+                        .text_center()
                         .text_lg()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(t!("sidebar.empty")),

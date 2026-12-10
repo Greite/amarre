@@ -64,7 +64,7 @@ fn content(scroll: &UniformListScrollHandle, updates: bool, cx: &App) -> impl In
     })
     .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
     .with_width_from_item(*widest)
-    .h(px(320.))
+    .h(px(284.))
     .track_scroll(scroll)
     .debug_selector(|| "about-third-party".into());
     let winfsp = {
@@ -83,17 +83,25 @@ fn content(scroll: &UniformListScrollHandle, updates: bool, cx: &App) -> impl In
     };
     v_flex()
         .gap_3()
-        .child(brand::app_icon(px(96.)).debug_selector(|| "about-icon".into()))
         .child(
-            div()
-                .text_2xl()
-                .font_weight(FontWeight::BOLD)
-                .child(APP_NAME),
-        )
-        .child(
-            div()
-                .text_color(muted)
-                .child(SharedString::from(t!("about.tagline"))),
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(brand::app_icon(px(64.)).debug_selector(|| "about-icon".into()))
+                .child(
+                    v_flex()
+                        .child(
+                            div()
+                                .text_2xl()
+                                .font_weight(FontWeight::BOLD)
+                                .child(APP_NAME),
+                        )
+                        .child(
+                            div()
+                                .text_color(muted)
+                                .child(SharedString::from(t!("about.tagline"))),
+                        ),
+                ),
         )
         .child(
             h_flex()
@@ -154,7 +162,7 @@ mod tests {
         cx.update(|cx| open_main_window(&state, cx));
         let window = cx.update(|cx| cx.windows()[0]);
         let mut vcx = VisualTestContext::from_window(window, cx);
-        vcx.simulate_resize(size(px(900.), px(700.)));
+        vcx.simulate_resize(size(px(900.), px(600.)));
         vcx.update(|window, cx| super::open(false, window, cx));
         vcx.run_until_parked();
         vcx.update(|window, cx| window.draw(cx).clear(cx));

@@ -350,7 +350,7 @@ Expected: PASS. Les tests existants de `detail` et de `sidebar` restent verts.
 - Consumes: `crates/app/icons/icon.svg` (Task 1). Inter SemiBold et Bold (Task 3).
 - Produces : `pub fn app_icon(size: Pixels) -> Img` : icône complète, seul helper.
 
-  Il lit un `static LazyLock<Arc<Image>>` construit par `Image::from_bytes(ImageFormat::Svg, include_bytes!(…).to_vec())` : les octets du SVG ne sont copiés qu'une fois par processus.
+  Il lit un `static LazyLock<Arc<Image>>` par taille : `icons/32x32.png` jusqu'à 32 px, `icons/256x256.png` au-delà, chacun construit par `Image::from_bytes(ImageFormat::Png, include_bytes!(…).to_vec())`. Pas le SVG : gpui le rastérise à deux fois sa taille intrinsèque (1024 px), et la réduction à 16 px le rend illisible.
 
 - [ ] **Step 1: Écrire les tests**
 
