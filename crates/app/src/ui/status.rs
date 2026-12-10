@@ -57,14 +57,14 @@ pub fn status_view(status: &Status) -> (Shape, String) {
     (shape, text.into_owned())
 }
 
-/// Background opacity of a tinted status card, over `background`.
-pub const CARD_TINT: f32 = 0.06;
-/// Border opacity of a tinted status card.
-pub const CARD_TINT_BORDER: f32 = 0.4;
+/// Background opacity of the status pill, over `background`.
+pub const TINT: f32 = 0.06;
+/// Border opacity of the status pill.
+pub const TINT_BORDER: f32 = 0.4;
 
-/// Tone of the status card: `success` mounted, `warning` in transition, `danger` failed, none
+/// Tone of the status pill: `success` mounted, `warning` in transition, `danger` failed, none
 /// unmounted. The shape and the text carry the state; the tint only reinforces them.
-pub fn card_tone(shape: Shape, cx: &App) -> Option<Hsla> {
+pub fn tone(shape: Shape, cx: &App) -> Option<Hsla> {
     let theme = cx.theme();
     match shape {
         Shape::Filled => Some(theme.success),
@@ -119,20 +119,20 @@ mod tests {
     use crate::ui::window::apply_theme;
 
     #[gpui_kit::test]
-    fn card_tone_follows_shape(cx: &mut TestAppContext) {
+    fn tone_follows_shape(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             install(cx);
             let t = cx.theme();
-            assert_eq!(card_tone(Shape::Ring, cx), None);
-            assert_eq!(card_tone(Shape::Filled, cx), Some(t.success));
-            assert_eq!(card_tone(Shape::Spinner, cx), Some(t.warning));
-            assert_eq!(card_tone(Shape::Triangle, cx), Some(t.danger));
+            assert_eq!(tone(Shape::Ring, cx), None);
+            assert_eq!(tone(Shape::Filled, cx), Some(t.success));
+            assert_eq!(tone(Shape::Spinner, cx), Some(t.warning));
+            assert_eq!(tone(Shape::Triangle, cx), Some(t.danger));
         });
     }
 
     #[gpui_kit::test]
-    fn card_tint_keeps_contrast(cx: &mut TestAppContext) {
+    fn pill_tint_keeps_contrast(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             install(cx)
@@ -146,14 +146,14 @@ mod tests {
                     ("warning", t.warning),
                     ("danger", t.danger),
                 ] {
-                    let card = t.background.blend(tone.opacity(CARD_TINT));
+                    let card = t.background.blend(tone.opacity(TINT));
                     for (text, fg) in [("foreground", t.foreground), ("muted", t.muted_foreground)]
                     {
                         let ratio = contrast(fg, card);
                         assert!(ratio >= 4.5, "{choice:?} {text} on {label}: {ratio:.2}");
                     }
                 }
-                let ratio = contrast(t.danger, t.background.blend(t.danger.opacity(CARD_TINT)));
+                let ratio = contrast(t.danger, t.background.blend(t.danger.opacity(TINT)));
                 assert!(ratio >= 4.5, "{choice:?} danger on danger card: {ratio:.2}");
             });
         }

@@ -1,9 +1,10 @@
-//! The detail pane: header, state card, the profile form with its Test button.
+//! The detail pane: header with the status pill, the profile form with its Test button.
 
 use std::path::Path;
 use std::time::Duration;
 
 use engine::profile::{MountTarget, Profile};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Disableable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -16,9 +17,7 @@ use crate::supervisor::Status;
 use crate::ui::profile_form::ProfileForm;
 use crate::ui::prompts;
 use crate::ui::state::{AppState, TestState};
-use crate::ui::status::{
-    CARD_TINT, CARD_TINT_BORDER, Shape, card_tone, shape_element, status_view,
-};
+use crate::ui::status::{Shape, TINT, TINT_BORDER, shape_element, status_view, tone};
 use crate::ui::window::{CONTEXT, OpenInFiles, Save};
 
 /// The mount time is checked this often and redrawn when its text changes.
@@ -198,32 +197,41 @@ impl Detail {
         }
     }
 
-    fn header(&self, p: &Profile, cx: &App) -> impl IntoElement {
-        v_flex()
-            .gap_1()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(p.name.clone()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!("{}@{}:{}", p.user, p.host, p.remote_path)),
-            )
+    /// The status pill: shape, text and, while mounted, the mount time; tinted by its tone.
+    fn pill(&self, status: &Status, cx: &App) -> Div {
+        let (shape, text) = status_view(status);
+        let theme = cx.theme();
+        let text = match status {
+            Status::Mounted { since, .. } => {
+                format!("{text} · {}", format_duration(since.elapsed()))
+            }
+            Status::Failed { .. } => t!("status.failed_short").into_owned(),
+            _ => text,
+        };
+        let (bg, border) = match tone(shape, cx) {
+            Some(tone) => (
+                theme.background.blend(tone.opacity(TINT)),
+                tone.opacity(TINT_BORDER),
+            ),
+            None => (theme.group_box, theme.border),
+        };
+        h_flex()
+            .debug_selector(|| "detail-pill".into())
+            .gap_1p5()
+            .px_2()
+            .py_0p5()
+            .rounded_full()
+            .bg(bg)
+            .border_1()
+            .border_color(border)
+            .child(shape_element(shape, None, cx))
+            .child(text)
     }
 
-    fn card(&self, p: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Name, status pill and actions, wrapping on a narrow window; the route below; the
+    /// failure cause under it.
+    fn header(&self, p: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.state.read(cx).status(p.id);
-        let (shape, text) = status_view(&status);
-        let theme = cx.theme();
-        let since = match &status {
-            Status::Mounted { since, .. } => Some(since.elapsed()),
-            _ => None,
-        };
         let mount_point = match (&p.mount_point, &status) {
             // "Z:" mounted or not: the worker reports "Z:\".
             (MountTarget::Drive(c), _) => format!("{c}:"),
@@ -235,63 +243,75 @@ impl Detail {
             Status::Failed { error } => ("detail.retry", Some(error_message(*error))),
             _ => ("detail.unmount", None),
         };
+        let mounted = matches!(status, Status::Mounted { .. });
         let unmounting = status == Status::Unmounting;
         let id = p.id;
-        let (bg, border) = match card_tone(shape, cx) {
-            Some(tone) => (
-                theme.background.blend(tone.opacity(CARD_TINT)),
-                tone.opacity(CARD_TINT_BORDER),
-            ),
-            None => (theme.group_box, theme.border),
-        };
+        let theme = cx.theme();
+        let open = t!(if cfg!(windows) {
+            "detail.open_explorer"
+        } else {
+            "detail.open_finder"
+        })
+        .into_owned();
         v_flex()
-            .gap_2()
-            .p_3()
-            .bg(bg)
-            .border_1()
-            .border_color(border)
-            .rounded(theme.radius)
+            .gap_1()
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap_2()
                     .items_center()
-                    .child(shape_element(shape, None, cx))
-                    .child(text)
-                    .when_some(since, |this, since| {
-                        this.child(div().text_color(theme.muted_foreground).child(
-                            t!("detail.since", duration = format_duration(since)).into_owned(),
-                        ))
-                    }),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .font_family(theme.mono_font_family.clone())
-                    .child(mount_point),
-            )
-            .when_some(error, |this, error| {
-                this.child(div().text_sm().text_color(theme.danger).child(error))
-            })
-            .child(
-                h_flex()
-                    .gap_2()
+                    .child(
+                        div()
+                            .debug_selector(|| "detail-name".into())
+                            .min_w_0()
+                            .max_w_full()
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(p.name.clone()),
+                    )
+                    .child(self.pill(&status, cx))
+                    .child(div().flex_1())
+                    .when(mounted, |this| {
+                        this.child(
+                            Button::new("open")
+                                .debug_selector(|| "detail-open".into())
+                                .ghost()
+                                .icon(IconName::FolderOpen)
+                                .accessibility_label(open.clone())
+                                .tooltip_with_action(open, &OpenInFiles, Some(CONTEXT))
+                                .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
+                        )
+                    })
                     .child(
                         Button::new("toggle")
+                            .debug_selector(|| "detail-toggle".into())
                             .primary()
                             .label(t!(label))
                             .disabled(unmounting)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.state.update(cx, |s, cx| s.toggle(id, cx))
                             })),
-                    )
-                    .child(
-                        Button::new("open")
-                            .label(t!("detail.open"))
-                            .tooltip_with_action(t!("detail.open"), &OpenInFiles, Some(CONTEXT))
-                            .disabled(since.is_none())
-                            .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
                     ),
             )
+            .child(
+                div()
+                    .text_sm()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_color(theme.muted_foreground)
+                    .child(format!(
+                        "{}@{}:{} → {}",
+                        p.user, p.host, p.remote_path, mount_point
+                    )),
+            )
+            .when_some(error, |this, error| {
+                this.child(
+                    div()
+                        .debug_selector(|| "detail-cause".into())
+                        .text_sm()
+                        .text_color(theme.danger)
+                        .child(error),
+                )
+            })
     }
 
     /// Under the form: the spinner while the test runs, then its result, shown only while the
@@ -335,14 +355,7 @@ impl Render for Detail {
         v_flex()
             .size_full()
             .when_some(saved, |this, p| {
-                this.child(
-                    v_flex()
-                        .gap_3()
-                        .p_4()
-                        .pb_0()
-                        .child(self.header(&p, cx))
-                        .child(self.card(&p, cx)),
-                )
+                this.child(v_flex().gap_3().p_4().pb_0().child(self.header(&p, cx)))
             })
             .when_some(self.pane.as_ref(), |this, pane| {
                 this.child(div().flex_1().min_h_0().child(pane.form.clone()))
@@ -395,17 +408,18 @@ mod tests {
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
+    use engine::error::ErrorKind;
     use engine::profile::{Auth, MountTarget, Profile};
     use gpui_kit::component::WindowExt;
     use gpui_kit::{
         AnyWindowHandle, AppContext, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
-        VisualTestContext, WindowOptions,
+        VisualTestContext, WindowOptions, px, size,
     };
     use uuid::Uuid;
 
     use super::{Detail, MOUNT_TIME_TICK, format_duration};
     use crate::config::{Config, Language};
-    use crate::i18n::locale_lock;
+    use crate::i18n::{apply, locale_lock};
     use crate::supervisor::Status;
     use crate::ui::profile_form::ProfileForm;
     use crate::ui::state::AppState;
@@ -721,5 +735,74 @@ mod tests {
         f.pick_other(cx);
         assert!(!f.dialog(cx));
         assert_eq!(f.shown(cx), f.other);
+    }
+
+    /// At 720 × 480 a long name and status wrap instead of overflowing: the pill drops under
+    /// the name, whole.
+    #[gpui_kit::test]
+    fn header_fits_minimum_window(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (profile, state, window, _) = open(cx, dir.path());
+        state.update(cx, |s, cx| {
+            s.config.profiles[0].name = "n".repeat(60);
+            s.supervisor().set_status(
+                profile.id,
+                Status::Mounted {
+                    path: "/tmp/x".into(),
+                    read_only: true,
+                    since: Instant::now() - Duration::from_secs(59 * 60),
+                },
+            );
+            cx.notify();
+        });
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        vcx.simulate_resize(size(px(720.), px(480.)));
+        let _lock = locale_lock(Language::Fr);
+        for language in [Language::Fr, Language::En] {
+            apply(language);
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            let width = vcx.update(|window, _| window.viewport_size().width);
+            let mut bounds = |s| vcx.debug_bounds(s).expect(s);
+            let (pill, name) = (bounds("detail-pill"), bounds("detail-name"));
+            for b in [pill, name, bounds("detail-toggle")] {
+                assert!(b.right() <= width, "{language:?} {b:?} {width:?}");
+            }
+            assert!(pill.top() >= name.bottom(), "{language:?}");
+        }
+    }
+
+    /// A failure shows its cause under the route and no Open button; mounted, the reverse.
+    #[gpui_kit::test]
+    fn failed_header_shows_cause_without_open(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (profile, state, window, _) = open(cx, dir.path());
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        let mut show = |status| {
+            state.update(&mut vcx, |s, cx| {
+                s.supervisor().set_status(profile.id, status);
+                cx.notify();
+            });
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            (
+                vcx.debug_bounds("detail-open").is_some(),
+                vcx.debug_bounds("detail-cause").is_some(),
+            )
+        };
+        assert_eq!(
+            show(Status::Failed {
+                error: ErrorKind::HostKeyChanged
+            }),
+            (false, true)
+        );
+        assert_eq!(
+            show(Status::Mounted {
+                path: "/tmp/x".into(),
+                read_only: false,
+                since: Instant::now(),
+            }),
+            (true, false)
+        );
     }
 }

@@ -286,8 +286,7 @@ Utilitaire natif et sobre, construit sur les conventions de la plateforme, avec 
   - « Nouvelle connexion » en bas ;
   - réglages accessibles depuis la barre latérale.
 - **Détail** :
-  - nom, puis `user@host:path` en monospace ;
-  - **carte d'état** : point de montage, durée, actions Ouvrir et Démonter (ou Monter) ;
+  - en-tête : nom, pastille d'état (forme, texte, durée), action Ouvrir et Démonter (ou Monter) ; dessous `user@host:path → point de montage` en monospace, et la cause d'un échec ;
   - formulaire du profil ;
   - « Tester » et « Enregistrer » en bas.
 
