@@ -61,7 +61,7 @@ Remplace la carte d'état teintée.
   - Actions : bouton icône `folder-open` quand le volume est monté, avec l'info-bulle « Ouvrir dans le Finder » (« Ouvrir dans l'Explorateur » sous Windows), puis le bouton principal Monter, Démonter ou Réessayer. Pas d'icône d'ouverture en échec.
 - **Ligne 2** : `user@host:chemin → point de montage`, en monospace, `muted_foreground`.
 - **Échec** : la pastille dit « Échec » seul ; la cause longue (`[error]`) s'affiche en entier sous la route, en `danger`.
-- **Petite fenêtre** : la ligne 1 passe à la ligne au lieu de tronquer : la pastille descend sous le nom, entière. La route passe aussi à la ligne. Rien n'est coupé par une ellipse.
+- **Petite fenêtre** : la ligne 1 passe à la ligne au lieu de tronquer : la pastille descend sous le nom, entière. Les deux actions forment un groupe qui reste à droite et passe à la ligne d'un bloc. La route passe aussi à la ligne. Rien n'est coupé par une ellipse.
 
 Mesuré sur maquette : en 900 × 600, en-tête d'une ligne avec « Monté · lecture seule (serveur sans fsync) · 3 min » ; en 720 × 480, pastille sous le nom, entière, sans débordement horizontal.
 

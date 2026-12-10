@@ -278,27 +278,32 @@ impl Detail {
                             .child(p.name.clone()),
                     )
                     .child(self.pill(&status, cx))
-                    .child(div().flex_1())
-                    .when(mounted, |this| {
-                        this.child(
-                            Button::new("open")
-                                .debug_selector(|| "detail-open".into())
-                                .ghost()
-                                .icon(IconName::FolderOpen)
-                                .accessibility_label(open.clone())
-                                .tooltip_with_action(open, &OpenInFiles, Some(CONTEXT))
-                                .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
-                        )
-                    })
+                    // One group, pushed right: on a narrow window both actions wrap together.
                     .child(
-                        Button::new("toggle")
-                            .debug_selector(|| "detail-toggle".into())
-                            .primary()
-                            .label(t!(label))
-                            .disabled(unmounting)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.state.update(cx, |s, cx| s.toggle(id, cx))
-                            })),
+                        h_flex()
+                            .ml_auto()
+                            .gap_2()
+                            .when(mounted, |this| {
+                                this.child(
+                                    Button::new("open")
+                                        .debug_selector(|| "detail-open".into())
+                                        .ghost()
+                                        .icon(IconName::FolderOpen)
+                                        .accessibility_label(open.clone())
+                                        .tooltip_with_action(open, &OpenInFiles, Some(CONTEXT))
+                                        .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
+                                )
+                            })
+                            .child(
+                                Button::new("toggle")
+                                    .debug_selector(|| "detail-toggle".into())
+                                    .primary()
+                                    .label(t!(label))
+                                    .disabled(unmounting)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.state.update(cx, |s, cx| s.toggle(id, cx))
+                                    })),
+                            ),
                     ),
             )
             .child(
@@ -880,6 +885,9 @@ mod tests {
                 assert!(b.right() <= width, "{language:?} {b:?} {width:?}");
             }
             assert!(pill.top() >= name.bottom(), "{language:?}");
+            let (open, toggle) = (bounds("detail-open"), bounds("detail-toggle"));
+            assert_eq!(open.center().y, toggle.center().y, "{language:?}");
+            assert!(toggle.right() >= width - px(40.), "{language:?} {toggle:?}");
         }
     }
 
