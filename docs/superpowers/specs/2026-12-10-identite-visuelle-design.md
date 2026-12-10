@@ -52,6 +52,8 @@ Lisible à 32 px : le dossier et la bitte restent identifiables. Le croquis resp
 
 Toutes les couleurs de l'interface viennent de `theme.json`. Aucune valeur hexadécimale dans les vues (règle inchangée de la spec principale). Le chanvre n'apparaît que dans les SVG ; il n'a pas de jeton de thème.
 
+Chargement : au démarrage, avant le premier `apply_theme`, `theme.json` (embarqué par `include_str!`) est désérialisé en `ThemeSet`, et ses deux `ThemeConfig` sont affectés une fois pour toutes à `Theme::light_theme` et `Theme::dark_theme`. Le registre n'est pas utilisé : dans `gpui-component` 0.12, `ThemeRegistry::load_themes_from_str` ajoute les noms mais ignore `is_default` et ne change pas les défauts. `Theme::change` ne lit ces défauts que s'il crée le global `Theme` ; sinon il réapplique `light_theme` et `dark_theme`. L'affectation unique tient donc à travers les changements de mode et le suivi du système. `apply_theme` reste inchangé.
+
 Le bleu des actions est `#2563EB` dans les deux modes : un texte blanc sur `#3B82F6` ne donne que 3,68:1, contre 5,17:1 sur `#2563EB`. `#3B82F6` reste la couleur du logo et de l'anneau de focus.
 
 | Rôle (clés `ThemeConfig`) | Amarre Light (Marine) | Amarre Dark (Graphite) |
@@ -116,6 +118,7 @@ Outils requis : `resvg` (installé avec `cargo install`, c'est un outil, pas une
 ## 10. Tests
 
 - Test unitaire : `theme.json` se désérialise en `ThemeSet`, il contient un thème clair et un thème sombre, et les paires de §3 atteignent 4,5:1. Le test lit les couleurs du JSON, pas des constantes dupliquées.
+- Test GPUI (`#[gpui_kit::test]`) : après l'initialisation de l'app, on enchaîne `apply_theme` clair → sombre → clair, et on vérifie à chaque étape le thème **actif** : nom `Amarre Light` ou `Amarre Dark`, et `cx.theme().primary` égal à la valeur du JSON. Le test du JSON seul passerait même si l'UI restait sur le thème par défaut.
 - Test unitaire : `tray.rgba` fait 32 × 32 × 4 octets, son alpha n'est pas vide, et le badge se compose toujours dans le coin attendu.
 - Vérification visuelle : l'app en clair et en sombre sur macOS, les contrôles de `docs/ui-checklist.md` sur macOS et Windows, le DMG et l'installeur d'un dry run de release.
 
