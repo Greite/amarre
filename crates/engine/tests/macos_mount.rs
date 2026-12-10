@@ -3,21 +3,24 @@
 use std::path::{Path, PathBuf};
 
 use engine::error::ErrorKind;
-use engine::mount::{cleanup_orphan, mount, preflight, read_mount_table, unmount};
+use engine::mount::{
+    FsEvents, cleanup_orphan, detached, lists, mount, mount_source, preflight, read_mount_table,
+    unmount,
+};
 use nfs3_server::memfs::{MemFs, MemFsConfig};
 use nfs3_server::tcp::{NFSTcp, NFSTcpListener};
 
 /// Named like a profile: the mount table must still parse with ` on ` in the source.
 const EXPORT: &str = "Back on track";
 
-/// Serves a `MemFs` holding `/a.txt` on `127.0.0.1:0` under `/<EXPORT>`; returns the port.
-async fn serve() -> u16 {
+/// Serves a `MemFs` holding `/a.txt` on `127.0.0.1:0` under `/<export>`; returns the port.
+async fn serve(export: &str) -> u16 {
     let mut config = MemFsConfig::default();
     config.add_file("/a.txt", "hello\n".as_bytes());
     let mut listener = NFSTcpListener::bind("127.0.0.1:0", MemFs::new(config).unwrap())
         .await
         .unwrap();
-    listener.with_export_name(EXPORT);
+    listener.with_export_name(export);
     let port = listener.get_listen_port();
     tokio::spawn(async move { listener.handle_forever().await });
     port
@@ -49,7 +52,7 @@ async fn mount_table_holds_canonical_target() {
     let tmp = tempfile::tempdir().unwrap();
     // TMPDIR sits under /var, a link to /private/var: the path is not canonical.
     let target = tmp.path().join("Mounts/My Server");
-    let port = serve().await;
+    let port = serve(EXPORT).await;
 
     preflight(&target, &read_mount_table().unwrap()).unwrap();
     let canonical = target.canonicalize().unwrap();
@@ -71,7 +74,7 @@ async fn mount_table_holds_canonical_target() {
 async fn open_file_makes_unmount_busy() {
     let tmp = tempfile::tempdir().unwrap();
     let target = tmp.path().join("web");
-    let port = serve().await;
+    let port = serve(EXPORT).await;
 
     preflight(&target, &read_mount_table().unwrap()).unwrap();
     let _guard = MountGuard(target.canonicalize().unwrap());
@@ -84,4 +87,68 @@ async fn open_file_makes_unmount_busy() {
     drop(file);
     unmount(&target, false).await.unwrap();
     assert!(!is_mounted(&target.canonicalize().unwrap()));
+}
+
+/// Unmounted outside Amarre (a Finder eject, `umount` in a shell): the watch wakes up, and
+/// Amarre's own unmount, clean or forced, then succeeds instead of failing.
+#[tokio::test(flavor = "multi_thread")]
+async fn external_unmount_is_seen() {
+    let wake = std::time::Duration::from_secs(5);
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("web");
+    let port = serve(EXPORT).await;
+
+    preflight(&target, &read_mount_table().unwrap()).unwrap();
+    let canonical = target.canonicalize().unwrap();
+    let _guard = MountGuard(canonical.clone());
+    let mut events = FsEvents::new().unwrap();
+    mount(port, EXPORT, &target, false).await.unwrap();
+    tokio::time::timeout(wake, events.changed())
+        .await
+        .expect("mount seen")
+        .unwrap();
+    assert!(!detached(&canonical));
+
+    let status = std::process::Command::new("/sbin/umount")
+        .arg(&canonical)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    tokio::time::timeout(wake, events.changed())
+        .await
+        .expect("unmount seen")
+        .unwrap();
+    assert!(detached(&canonical));
+
+    unmount(&canonical, false).await.unwrap();
+    unmount(&canonical, true).await.unwrap();
+}
+
+/// A volume ejected, then another mounted on the same path: the table tells them apart, so a
+/// worker never takes the new one for its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_volume_on_the_same_path_is_not_ours() {
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("web");
+    preflight(&target, &read_mount_table().unwrap()).unwrap();
+    let canonical = target.canonicalize().unwrap();
+    let _guard = MountGuard(canonical.clone());
+    let (a, b) = (mount_source(EXPORT), mount_source("Other"));
+
+    mount(serve(EXPORT).await, EXPORT, &target, false)
+        .await
+        .unwrap();
+    assert!(lists(&read_mount_table().unwrap(), &canonical, &a));
+    let status = std::process::Command::new("/sbin/umount")
+        .arg(&canonical)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    mount(serve("Other").await, "Other", &target, false)
+        .await
+        .unwrap();
+    let table = read_mount_table().unwrap();
+    assert!(!lists(&table, &canonical, &a));
+    assert!(lists(&table, &canonical, &b));
 }

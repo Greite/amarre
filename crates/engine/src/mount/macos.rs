@@ -19,7 +19,7 @@ pub struct MountEntry {
 /// whatever server the source names.
 const SERVER: &str = "Amarre";
 
-/// Arguments of `mount_nfs` for `Amarre:/<export>` on `target`.
+/// Arguments of `mount_nfs` for [`mount_source`] on `target`.
 pub fn mount_nfs_args(port: u16, export: &str, target: &Path, read_only: bool) -> Vec<OsString> {
     let mut opts = format!("vers=3,tcp,localhost,port={port},mountport={port},{MOUNT_NFS_OPTIONS}");
     if read_only {
@@ -28,9 +28,22 @@ pub fn mount_nfs_args(port: u16, export: &str, target: &Path, read_only: bool) -
     vec![
         "-o".into(),
         opts.into(),
-        format!("{SERVER}:/{export}").into(),
+        mount_source(export).into(),
         target.into(),
     ]
+}
+
+/// `Amarre:/<export>`: the source `mount_nfs` gets and the mount table shows.
+pub fn mount_source(export: &str) -> String {
+    format!("{SERVER}:/{export}")
+}
+
+/// Whether `table` lists the mount of `source` on `target`: another volume mounted on the same
+/// path since does not count.
+pub fn lists(table: &[MountEntry], target: &Path, source: &str) -> bool {
+    table
+        .iter()
+        .any(|e| e.target == target && e.source == source)
 }
 
 /// Longest export, in bytes: a file name (`NAME_MAX`).
@@ -117,6 +130,92 @@ pub fn read_mount_table() -> Result<Vec<MountEntry>> {
     Ok(parse_mount_table(&String::from_utf8_lossy(&out.stdout)))
 }
 
+/// Whether the mount table no longer lists `target`, canonical as the table lists it; `false`
+/// when the table cannot be read.
+#[cfg(target_os = "macos")]
+pub fn detached(target: &Path) -> bool {
+    read_mount_table().is_ok_and(|table| !table.iter().any(|e| e.target == target))
+}
+
+/// Wakes on every file system event (kqueue `EVFILT_FS`): a volume mounted or unmounted
+/// anywhere, an NFS server not responding.
+#[cfg(target_os = "macos")]
+pub struct FsEvents(tokio::io::unix::AsyncFd<std::os::fd::OwnedFd>);
+
+#[cfg(target_os = "macos")]
+impl FsEvents {
+    pub fn new() -> Result<Self> {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        // SAFETY: no arguments; a negative result is checked.
+        let kq = unsafe { libc::kqueue() };
+        if kq < 0 {
+            return Err(io(std::io::Error::last_os_error()));
+        }
+        // SAFETY: a fresh descriptor, owned from here on.
+        let kq = unsafe { OwnedFd::from_raw_fd(kq) };
+        let change = libc::kevent {
+            ident: 0,
+            filter: libc::EVFILT_FS,
+            flags: libc::EV_ADD | libc::EV_CLEAR,
+            fflags: 0,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        // SAFETY: one valid change and no event buffer.
+        let added = unsafe {
+            libc::kevent(
+                kq.as_raw_fd(),
+                &change,
+                1,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+            )
+        };
+        if added < 0 {
+            return Err(io(std::io::Error::last_os_error()));
+        }
+        // SAFETY: `kq` is owned by the AsyncFd and stays open as long as it. A kqueue can only
+        // be read: write interest would fail with EINVAL.
+        let fd = unsafe {
+            tokio::io::unix::AsyncFd::register_with_interest(kq, tokio::io::Interest::READABLE)
+        };
+        Ok(Self(fd.map_err(|e| io(e.into()))?))
+    }
+
+    /// Waits for the next events.
+    pub async fn changed(&mut self) -> Result<()> {
+        use std::os::fd::AsRawFd;
+        loop {
+            let mut ready = self.0.readable().await.map_err(io)?;
+            // SAFETY: kevent is plain data; zeroed is a valid value.
+            let mut events: [libc::kevent; 8] = unsafe { std::mem::zeroed() };
+            let now = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            };
+            // SAFETY: no changes; the buffer holds `events.len()` entries; no wait.
+            let n = unsafe {
+                libc::kevent(
+                    self.0.get_ref().as_raw_fd(),
+                    std::ptr::null(),
+                    0,
+                    events.as_mut_ptr(),
+                    events.len() as libc::c_int,
+                    &now,
+                )
+            };
+            if n < 0 {
+                return Err(io(std::io::Error::last_os_error()));
+            }
+            if n > 0 {
+                return Ok(());
+            }
+            ready.clear_ready();
+        }
+    }
+}
+
 /// Mounts `Amarre:/<export>` served on `port` at `target` (see [`preflight`]).
 #[cfg(target_os = "macos")]
 pub async fn mount(port: u16, export: &str, target: &Path, read_only: bool) -> Result<()> {
@@ -171,6 +270,10 @@ async fn unmount_inner(
     };
     if !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("Resource busy") {
         return Err(Error::MountPointBusy(target.display().to_string()));
+    }
+    if !out.status.success() && detached(target) {
+        // Already gone: ejected in the Finder, or unmounted from a shell.
+        return Ok(true);
     }
     check(&out)?;
     Ok(true)

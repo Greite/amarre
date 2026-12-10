@@ -83,6 +83,7 @@ Against a reachable local sshd (e.g. the engine's test image `amarre-test-sshd`,
 - [x] "Open" and ⌘O open the mounted folder in the Finder; ⌘O does nothing while unmounted.
 - [x] Left alone, the mount time advances by itself ("for 1 min", "for 2 min"…) without moving the mouse.
 - [x] "Unmount" unmounts: back to ○ "Unmounted" with "Mount".
+- [ ] macOS: ejecting the volume in the Finder sidebar (or `diskutil unmount`) brings the card back to ○ "Unmounted" with "Mount", without an error.
 - [x] Mounting the port-1 profile shows ▲ "Failed · server unreachable", the full error in red and "Retry", which mounts again.
 - [x] ⌘N with one profile selected: the sidebar highlights nothing; clicking that profile (or any other) leaves the draft and shows its detail. Draft edits are dropped without asking.
 

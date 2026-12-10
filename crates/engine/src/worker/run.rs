@@ -388,7 +388,10 @@ mod mounted {
     #[cfg(target_os = "macos")]
     struct Volume {
         target: std::path::PathBuf,
+        /// Tells this mount from another volume mounted on `target` after it.
+        source: String,
         server: tokio::task::JoinHandle<std::io::Result<()>>,
+        events: mount::macos::FsEvents,
     }
 
     #[cfg(target_os = "macos")]
@@ -406,6 +409,8 @@ mod mounted {
                 .unwrap_or_default()
                 .as_nanos() as u64;
             let read_only = !fs.can_fsync();
+            // Watched from before the mount: no unmount goes unseen.
+            let events = mount::macos::FsEvents::new()?;
             // Authentication can take arbitrarily long (host key / credential prompts).
             // Recheck with the same mount-table and .DS_Store rules immediately before mount.
             mount::preflight(&target, &mount::read_mount_table()?)?;
@@ -414,16 +419,27 @@ mod mounted {
                 server.abort();
                 return Err(e);
             }
-            Ok(Self { target, server })
+            Ok(Self {
+                target,
+                source: mount::macos::mount_source(&export),
+                server,
+                events,
+            })
         }
 
         fn begin_unmount(&mut self, force: bool) -> Unmount {
+            // Gone already: never unmount another volume now on the same path.
+            // ponytail: umount takes a path, so a volume mounted there between this check and
+            // the command is still hit; unmount(2) with MNT_BYFSID would close that.
+            let gone = self.detached();
             let target = self.target.clone();
             let (cancel, rx) = oneshot::channel();
-            let task =
-                tokio::spawn(
-                    async move { mount::macos::unmount_cancelable(&target, force, rx).await },
-                );
+            let task = tokio::spawn(async move {
+                if gone {
+                    return Ok(true);
+                }
+                mount::macos::unmount_cancelable(&target, force, rx).await
+            });
             Unmount {
                 force,
                 task,
@@ -443,9 +459,25 @@ mod mounted {
             }
         }
 
+        /// This mount left the table, even if another volume now sits on the same path; `false`
+        /// when the table cannot be read.
         fn detached(&self) -> bool {
             mount::read_mount_table()
-                .is_ok_and(|table| !table.iter().any(|e| e.target == self.target))
+                .is_ok_and(|table| !mount::macos::lists(&table, &self.target, &self.source))
+        }
+
+        /// Resolves once the mount is gone without Amarre: ejected in the Finder, unmounted from
+        /// a shell. Never resolves if the events cannot be read.
+        async fn ejected(&mut self) {
+            loop {
+                if let Err(e) = self.events.changed().await {
+                    tracing::warn!(error = %e, "cannot watch the mount table");
+                    std::future::pending::<()>().await;
+                }
+                if self.detached() {
+                    return;
+                }
+            }
         }
 
         fn did_unmount(&self) {
@@ -479,6 +511,11 @@ mod mounted {
         }
 
         fn did_unmount(&self) {}
+
+        /// WinFsp volumes go away only through Amarre.
+        async fn ejected(&mut self) {
+            std::future::pending().await
+        }
     }
 
     #[derive(Clone, Copy)]
@@ -667,6 +704,11 @@ mod mounted {
                             }
                         }
                     }
+                },
+                () = volume.ejected(), if terminal.is_none() && attempt.is_none() => {
+                    tracing::info!("volume unmounted outside Amarre");
+                    volume.did_unmount();
+                    return finish(output, &mut writes, None, Ok(()));
                 },
                 _ = wait_until(deadline) => {
                     #[cfg(target_os = "macos")]
