@@ -770,8 +770,8 @@ mod tests {
     use engine::worker::protocol::{Event, MountState};
     use gpui_kit::{
         AnyWindowHandle, AppContext, Context, Entity, InteractiveElement, IntoElement,
-        KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ParentElement, Render, Styled,
-        TestAppContext, VisualTestContext, Window, WindowOptions, div, px,
+        KeyDownEvent, KeyUpEvent, Keystroke, ParentElement, Render, Styled, TestAppContext,
+        VisualTestContext, Window, WindowOptions, div, px,
     };
     use tempfile::TempDir;
     use uuid::Uuid;
@@ -1023,7 +1023,7 @@ mod tests {
         for shown in [false, true, false] {
             assert_eq!(vcx.debug_bounds("hide-macos-warning").is_some(), shown);
             let switch = vcx.debug_bounds("hide-macos").unwrap();
-            vcx.simulate_click(switch.center(), Modifiers::none());
+            vcx.simulate_click(switch.center(), gpui_kit::Modifiers::none());
             redraw(&mut vcx);
         }
     }
@@ -1035,7 +1035,7 @@ mod tests {
     fn hide_macos_help_opens_from_keyboard(cx: &mut TestAppContext) {
         let (mut vcx, _form, _dir) = drawn(cx);
         let switch = vcx.debug_bounds("hide-macos").unwrap();
-        vcx.simulate_click(switch.center(), Modifiers::none());
+        vcx.simulate_click(switch.center(), gpui_kit::Modifiers::none());
         redraw(&mut vcx);
         assert!(vcx.debug_bounds("hide-macos-help-text").is_none());
         vcx.simulate_keystrokes("shift-tab");
