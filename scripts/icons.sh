@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 
 command -v resvg >/dev/null || { echo "error: resvg not found; install it with: cargo install resvg --version 0.51.0 --locked" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "error: python3 not found" >&2; exit 1; }
+command -v sips >/dev/null || { echo "error: sips not found (macOS only)" >&2; exit 1; }
 [[ "$(resvg --version)" == *0.51.0* ]] || echo "warning: resvg $(resvg --version) is not 0.51.0; the rendered outputs may differ from the committed ones" >&2
 
 icons=crates/app/icons

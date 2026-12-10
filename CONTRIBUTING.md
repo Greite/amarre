@@ -44,6 +44,8 @@ open dist/Amarre.app
 
 The packager config lives in `[package.metadata.packager]` of `crates/app/Cargo.toml`, extra Info.plist keys in `crates/app/macos/Info.plist`. It carries no signing identity, so the local bundle is unsigned until the ad hoc `codesign`; the release workflow adds `signing-identity = "Developer ID Application"` before packaging. Output goes to `dist/` (ignored by git).
 
+To build the DMG locally (`-f dmg`), unset `CI` (`env -u CI cargo packager ...`): with `CI=true`, cargo-packager makes create-dmg skip the Finder layout and the DMG has no background or icon positions.
+
 ### Windows installer
 
 The NSIS installer embeds the WinFsp 2.2 MSI, which is not committed. Download it into `crates/app/windows/` and check its hash first; the build must stop on a mismatch:

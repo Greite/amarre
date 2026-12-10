@@ -412,7 +412,7 @@ Expected: PASS (`locales_have_same_keys` compris).
 - [ ] **Step 1: Dessiner les sources** (aplats uniquement, sans texte : aucune police à rendre) :
   - `dmg-background.svg`, 660 × 400 : fond `#EEF3FC`, flèche `#2563EB` du centre gauche (x 180) vers le centre droit (x 480) à y 200, filet de corde `#E8B66B` discret en bas ;
   - `nsis-sidebar.svg`, 164 × 314 : fond `#3B82F6`, l'icône complète (`icon.svg`) centrée au tiers haut ;
-  - `nsis-header.svg`, 150 × 57 : fond blanc, l'icône complète de 40 px à droite.
+  - `nsis-header.svg`, 150 × 57 : fond blanc, l'icône complète de 40 px à gauche (marge de 8 px, centrée verticalement) : le modèle NSIS de cargo-packager définit `MUI_HEADERIMAGE` sans `MUI_HEADERIMAGE_RIGHT`, donc l'image d'en-tête est posée au bord gauche.
 
 - [ ] **Step 2: Étendre `icons.sh`** :
   - le fond du DMG est rendu en 1320 × 800, puis `sips -s dpiWidth 144 -s dpiHeight 144` : Finder l'affiche en 660 × 400, net sur Retina ;
