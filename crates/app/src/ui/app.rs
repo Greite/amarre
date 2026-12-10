@@ -17,10 +17,8 @@ use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::config::{self, Loaded};
 use crate::ui::state::{AppEvent, AppState, Notice};
-use crate::ui::window::{
-    self, About, CheckForUpdates, OpenSettings, Quit, open_in_main_window, open_main_window,
-};
-use crate::ui::{about, login, notifications, settings, tray};
+use crate::ui::window::{self, About, CheckForUpdates, OpenSettings, Quit, open_main_window};
+use crate::ui::{login, notifications, settings, tray};
 use crate::{i18n, instance, vault};
 
 pub const APP_ID: &str = "io.github.greite.amarre";
@@ -151,14 +149,7 @@ pub fn run(background: bool) -> ! {
 
         let quit = state.clone();
         cx.on_action(move |_: &Quit, cx| quit.update(cx, |s, cx| s.quit(cx)));
-        let open = state.clone();
-        cx.on_action(move |_: &OpenSettings, cx| open_in_main_window(&open, cx, settings::open));
-        let open = state.clone();
-        cx.on_action(move |_: &About, cx| {
-            open_in_main_window(&open, cx, |state, window, cx| {
-                about::open(state.read(cx).updates, window, cx)
-            })
-        });
+        settings::bind_actions(&state, cx);
         #[cfg(feature = "updater")]
         {
             let check = state.clone();

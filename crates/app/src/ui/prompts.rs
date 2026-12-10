@@ -628,7 +628,11 @@ mod tests {
         let f = Fixture::new(cx);
         f.prompt(cx, host_key(None));
         let state = f.state.clone();
-        cx.update(|cx| open_in_main_window(&state, cx, settings::open));
+        cx.update(|cx| {
+            open_in_main_window(&state, cx, |state, window, cx| {
+                settings::open(state, settings::Page::General, window, cx)
+            })
+        });
         cx.run_until_parked();
         assert!(f.dialog(cx));
         f.send(cx, WorkerMsg::Exited);

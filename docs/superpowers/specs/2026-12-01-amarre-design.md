@@ -275,7 +275,7 @@ Utilitaire natif et sobre, construit sur les conventions de la plateforme, avec 
 - **Inter** embarquée pour toute l'interface ; monospace système réservée aux valeurs techniques : hôte, chemins, port.
 - **Thèmes Marine (clair) et Graphite (sombre)**, suivant l'OS (réglable). **Bleu d'action** (`primary`, `#2563EB`) pour les actions principales et la sélection ; le focus prend `ring`, le bleu du logo (`#3B82F6`) en clair, sa variante plus claire `#60A5FA` en sombre ; le chanvre de la corde est réservé au logo. `crates/app/assets/theme.json` porte les surcharges de la marque, les autres clés gardent les valeurs par défaut de `gpui-component` (par exemple `info`), sauf `warning` en clair, surchargé à `#A16207` pour tenir 4,5:1 sur `group_box` ; la teinte du tray Windows est dans `tray.rs`. Jamais de hex en dur dans les vues.
 - **Fenêtre** : barre de titre transparente, barre latérale sous les boutons de fenêtre et translucide (`WindowBackgroundAppearance::Blurred` sur macOS ; Mica sur Windows 11 si GPUI le permet, opaque sinon).
-- **Logo** toujours avec son carré : icône complète dans la barre de titre (16 px), sur l'écran vide (96 px) et dans About (64 px, à côté du nom). Le tray montre la silhouette de la bitte avec l'œil de la corde.
+- **Logo** toujours avec son carré : icône complète dans la barre de titre (16 px), sur l'écran vide (96 px) et dans le panneau « À propos » des Réglages (64 px, à côté du nom). Le tray montre la silhouette de la bitte avec l'œil de la corde.
 - **Icônes Lucide** fournies par `gpui-component`, jamais d'emoji.
 
 ### Fenêtre principale
@@ -284,7 +284,7 @@ Utilitaire natif et sobre, construit sur les conventions de la plateforme, avec 
   - champ de filtre (`⌘F`) en haut ;
   - liste des profils : tuile serveur avec la forme d'état en badge dans son coin, nom, sous-titre « hôte », ou « hôte · état » quand le profil n'est pas démonté ;
   - « Nouvelle connexion » en bas ;
-  - réglages accessibles depuis la barre latérale.
+  - réglages accessibles depuis la barre latérale : dialogue à rubriques (Général, Apparence, Connexions, Assistance, À propos), `↑` / `↓` dans la colonne des rubriques.
 - **Détail** :
   - en-tête : nom, pastille d'état (forme, texte, durée), action Ouvrir et Démonter (ou Monter) ; dessous `user@host:path → point de montage` en monospace, et la cause d'un échec ;
   - formulaire du profil ;
@@ -332,7 +332,7 @@ L'anneau qui tourne est la **seule animation** de l'app ; il est statique quand 
   - remplacer une clé d'hôte changée ;
   - quitter un profil modifié sans l'enregistrer (barre latérale, ⌘N, notification) : Annuler par défaut garde le brouillon.
 - **Prompts du worker** (clé d'hôte, passphrase, mot de passe) : dialogues modaux. Une case « Mémoriser » est proposée pour les secrets.
-- **À propos** : version, licence de l'app, lien vers le dépôt, mention WinFsp obligatoire (§10) et liste complète des licences tierces, en défilement.
+- **À propos** : dernière rubrique des Réglages, ouverte par l'action « À propos d'Amarre » du menu de l'app ; version, licence de l'app, lien vers le dépôt, mention WinFsp obligatoire (§10) et liste complète des licences tierces, en défilement. La vérification des mises à jour est dans la rubrique Assistance.
 
 ### Accessibilité
 

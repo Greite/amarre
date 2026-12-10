@@ -2,11 +2,49 @@
 
 use std::borrow::Cow;
 use std::rc::Rc;
+use std::sync::LazyLock;
 
-use gpui_kit::App;
-use gpui_kit::component::{Theme, ThemeSet};
+use gpui_kit::component::{Theme, ThemeMode, ThemeSet, try_parse_color};
+use gpui_kit::{App, Hsla};
 
 const THEME: &str = include_str!("../../assets/theme.json");
+
+/// The colors a theme thumbnail draws, read from `theme.json`.
+#[derive(Clone, Copy)]
+pub(crate) struct Preview {
+    pub sidebar: Hsla,
+    pub background: Hsla,
+    pub primary: Hsla,
+    pub border: Hsla,
+}
+
+/// Light, then dark.
+static PREVIEWS: LazyLock<[Preview; 2]> = LazyLock::new(|| {
+    let set: serde_json::Value = serde_json::from_str(THEME).expect("embedded theme.json is valid");
+    let read = |mode: &str| {
+        let colors = &set["themes"]
+            .as_array()
+            .and_then(|themes| themes.iter().find(|t| t["mode"] == mode))
+            .expect("theme.json has a light and a dark theme")["colors"];
+        let color = |key: &str| {
+            colors[key]
+                .as_str()
+                .and_then(|c| try_parse_color(c).ok())
+                .unwrap_or_else(|| panic!("theme.json: {mode} {key}"))
+        };
+        Preview {
+            sidebar: color("sidebar.background"),
+            background: color("background"),
+            primary: color("primary.background"),
+            border: color("border"),
+        }
+    };
+    [read("light"), read("dark")]
+});
+
+pub(crate) fn preview(mode: ThemeMode) -> Preview {
+    PREVIEWS[usize::from(mode.is_dark())]
+}
 
 /// The Inter faces the themes name in `font.family`.
 pub(crate) const FONTS: [&[u8]; 4] = [
@@ -62,8 +100,8 @@ mod tests {
     use super::*;
     use crate::config::ThemeChoice;
     use crate::ui::window::apply_theme;
-    use gpui_kit::component::{ActiveTheme, ThemeMode, try_parse_color};
-    use gpui_kit::{Hsla, TestAppContext, WindowAppearance};
+    use gpui_kit::component::ActiveTheme;
+    use gpui_kit::{TestAppContext, WindowAppearance};
 
     fn json_color(theme: &str, key: &str) -> Hsla {
         let set: serde_json::Value = serde_json::from_str(THEME).unwrap();
@@ -125,6 +163,20 @@ mod tests {
         for choice in [ThemeChoice::Light, ThemeChoice::Dark] {
             cx.update(|cx| apply_theme(choice, None, cx));
             cx.update(|cx| assert_eq!(cx.theme().font_family.as_ref(), "Inter"));
+        }
+    }
+
+    #[test]
+    fn theme_preview_reads_json() {
+        for (mode, name) in [
+            (ThemeMode::Light, "Amarre Light"),
+            (ThemeMode::Dark, "Amarre Dark"),
+        ] {
+            let p = preview(mode);
+            assert_eq!(p.primary, json_color(name, "primary.background"));
+            assert_eq!(p.sidebar, json_color(name, "sidebar.background"));
+            assert_eq!(p.background, json_color(name, "background"));
+            assert_eq!(p.border, json_color(name, "border"));
         }
     }
 

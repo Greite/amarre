@@ -206,7 +206,9 @@ impl MainWindow {
                 SidebarEvent::New => this
                     .detail
                     .update(cx, |d, cx| d.request_show(None, window, cx)),
-                SidebarEvent::Settings => settings::open(&this.state, window, cx),
+                SidebarEvent::Settings => {
+                    settings::open(&this.state, settings::Page::General, window, cx)
+                }
             },
         );
         let prompts = prompts::watch(&state, window, cx);
