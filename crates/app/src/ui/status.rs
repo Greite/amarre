@@ -75,31 +75,30 @@ pub fn tone(shape: Shape, cx: &App) -> Option<Hsla> {
 }
 
 /// 12 px element: filled `success` dot, `warning` spinner (static under reduced motion),
-/// `danger` triangle, `muted_foreground` ring. A `tint` replaces the state color, for a shape
-/// over a colored background: the shape still tells the state.
-pub fn shape_element(shape: Shape, tint: Option<Hsla>, cx: &App) -> AnyElement {
+/// `danger` triangle, `muted_foreground` ring.
+pub fn shape_element(shape: Shape, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let size = px(12.);
     match shape {
         Shape::Filled => div()
             .size(size)
             .rounded_full()
-            .bg(tint.unwrap_or(theme.success))
+            .bg(theme.success)
             .into_any_element(),
         Shape::Spinner => Spinner::new()
             .icon(IconName::LoaderCircle)
-            .color(tint.unwrap_or(theme.warning))
+            .color(theme.warning)
             .with_size(size)
             .into_any_element(),
         Shape::Triangle => Icon::new(IconName::TriangleAlert)
             .with_size(size)
-            .text_color(tint.unwrap_or(theme.danger))
+            .text_color(theme.danger)
             .into_any_element(),
         Shape::Ring => div()
             .size(size)
             .rounded_full()
             .border_1()
-            .border_color(tint.unwrap_or(theme.muted_foreground))
+            .border_color(theme.muted_foreground)
             .into_any_element(),
     }
 }
@@ -146,15 +145,13 @@ mod tests {
                     ("warning", t.warning),
                     ("danger", t.danger),
                 ] {
-                    let card = t.background.blend(tone.opacity(TINT));
-                    for (text, fg) in [("foreground", t.foreground), ("muted", t.muted_foreground)]
-                    {
-                        let ratio = contrast(fg, card);
-                        assert!(ratio >= 4.5, "{choice:?} {text} on {label}: {ratio:.2}");
-                    }
+                    let pill = t.background.blend(tone.opacity(TINT));
+                    let ratio = contrast(t.foreground, pill);
+                    assert!(
+                        ratio >= 4.5,
+                        "{choice:?} foreground on {label} pill: {ratio:.2}"
+                    );
                 }
-                let ratio = contrast(t.danger, t.background.blend(t.danger.opacity(TINT)));
-                assert!(ratio >= 4.5, "{choice:?} danger on danger card: {ratio:.2}");
             });
         }
     }

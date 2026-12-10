@@ -232,7 +232,7 @@ impl Detail {
             .bg(bg)
             .border_1()
             .border_color(border)
-            .child(shape_element(shape, None, cx))
+            .child(shape_element(shape, cx))
             .child(div().min_w_0().child(text))
     }
 
@@ -334,7 +334,7 @@ impl Detail {
             None => h_flex()
                 .gap_2()
                 .items_center()
-                .child(shape_element(Shape::Spinner, None, cx))
+                .child(shape_element(Shape::Spinner, cx))
                 .child(t!("detail.testing").into_owned()),
             Some(_) if pane.test.read(cx).tested != pane.form.read(cx).validated(cx) => {
                 return None;

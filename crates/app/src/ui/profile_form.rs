@@ -28,7 +28,7 @@ use crate::ui::window::Save;
 /// Drive letters offered on Windows, as "Z:".
 type Letters = Vec<SharedString>;
 
-/// Authentication radio order.
+/// Authentication segment indices.
 const AUTH_AGENT: usize = 0;
 const AUTH_KEY: usize = 1;
 const AUTH_PASSWORD: usize = 2;
@@ -514,7 +514,10 @@ impl Render for ProfileForm {
                         this.child(
                             Select::new(&self.letters)
                                 .placeholder(t!("form.drive_placeholder"))
-                                .search_placeholder(t!("form.search")),
+                                .search_placeholder(t!("form.search"))
+                                .when(!errs(&[Field::MountPoint]).is_empty(), |s| {
+                                    s.border_color(danger)
+                                }),
                         )
                     } else {
                         this.child(folder)

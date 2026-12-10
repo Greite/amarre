@@ -125,8 +125,8 @@ mod tests {
     use crate::ui::window::open_main_window;
     use crate::vault;
 
-    /// Gate 3, Windows: in a 900x600 window the dialog body overflows and scrolls itself;
-    /// the wheel over the list must still scroll the list, not the dialog.
+    /// Gate 3, Windows: in a 900x600 window (where the dialog body no longer overflows, so
+    /// the dialog-scroll case is not covered) the wheel over the list must still scroll the list, not the dialog.
     #[gpui_kit::test]
     fn wheel_over_list_scrolls_the_list(cx: &mut TestAppContext) {
         vault::use_mock();

@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::supervisor::Status;
 use crate::ui::state::AppState;
-use crate::ui::status::{Shape, shape_element, status_view};
+use crate::ui::status::{shape_element, status_view};
 use crate::ui::window::{CONTEXT, LIST_CONTEXT, NewProfile, ToggleMount};
 
 /// Profiles whose name, host or user contains `query`, ignoring case, in config order.
@@ -129,6 +129,7 @@ impl Render for Sidebar {
                             .ghost()
                             .icon(IconName::Settings)
                             .debug_selector(|| "sidebar-settings".into())
+                            .accessibility_label(t!("sidebar.settings"))
                             .tooltip(t!("sidebar.settings"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Settings))),
                     ),
@@ -212,13 +213,22 @@ impl ListDelegate for ProfileList {
         })
     }
 
-    /// No profile: the detail shows the empty screen, the list stays blank.
+    /// No profile: the detail shows the empty screen, the list stays blank. A filter that
+    /// matches nothing shows the library placeholder (the trait default, not callable from here).
     fn render_empty(
         &mut self,
         _: &mut Window,
-        _: &mut Context<ListState<Self>>,
+        cx: &mut Context<ListState<Self>>,
     ) -> impl IntoElement {
-        div()
+        if self.state.read(cx).config.profiles.is_empty() {
+            return div().into_any_element();
+        }
+        h_flex()
+            .size_full()
+            .justify_center()
+            .text_color(cx.theme().muted_foreground.opacity(0.6))
+            .child(Icon::new(IconName::Inbox).size_12())
+            .into_any_element()
     }
 
     fn items_count(&self, _: usize, _: &App) -> usize {
@@ -237,7 +247,7 @@ impl ListDelegate for ProfileList {
         let status = state.status(id);
         let name = profile.name.clone();
         let sub = subtitle(profile, &status);
-        let shape: Shape = status_view(&status).0;
+        let shape = status_view(&status).0;
         let selected = self.selected_ix(cx) == Some(ix);
         let theme = cx.theme();
         let (name_color, state_color) = if selected {
@@ -269,7 +279,7 @@ impl ListDelegate for ProfileList {
             .flex()
             .items_center()
             .justify_center()
-            .child(shape_element(shape, None, cx));
+            .child(shape_element(shape, cx));
         let tile = div()
             .debug_selector(move || format!("sidebar-tile-{}", ix.row))
             .relative()
