@@ -88,8 +88,8 @@ Licence SIL OFL 1.1 : un bloc statique dans `about.hbs`, pour que `THIRD-PARTY-L
 
 - **Barre de titre** : `icon.svg` (l'icône complète) en petit et « Amarre » en Inter SemiBold, à droite des boutons de fenêtre sur macOS et à gauche sur Windows. Le bas de la barre latérale ne change pas.
 - **Écran vide** (aucun profil) : `icon.svg` en grand, un titre d'accroche, puis les actions « Nouvelle connexion » et « Importer depuis ~/.ssh/config ». Les textes passent par i18n (fr, en).
-- **Carte d'état** : fond et bord dérivés du jeton d'état à faible opacité. `success` quand le volume est monté, `warning` pendant une connexion, une reconnexion ou un démontage, `danger` en cas d'échec. Neutre (`group_box`) quand le volume est démonté. La forme et le texte d'état sont inchangés : l'état n'est jamais porté par la seule couleur.
-- **About** : grande icône, « Amarre » en Inter Bold, version, une phrase d'accroche (i18n), liens existants.
+- **Haut du détail** (ex-carte d'état) : remplacé par l'en-tête à pastille d'état décrit dans `2026-12-10-refonte-interface-design.md` §4.
+- **About** : devenu la dernière rubrique des Réglages, décrite dans `2026-12-10-refonte-interface-design.md` §6.
 
 ## 6. Tray
 

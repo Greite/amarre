@@ -236,9 +236,7 @@ Run the DMG and the installer of a release dry run, on macOS and on Windows. Che
 
 - [x] Title bar: the brand (icon and name) sits after the traffic lights on macOS and at the left on Windows.
 - [x] The empty screen shows the 96 px icon.
-- [x] The detail view's status card is tinted `success` when mounted, `warning` while connecting, reconnecting or unmounting, `danger` when failed, and stays neutral when unmounted.
 - [x] A selected row's text stays readable over a dark and a light wallpaper.
-- [x] About shows the 64 px icon beside the name.
 - [x] Inter is loaded: the app log (Settings → "Open Logs Folder", file `app.<date>.log`) does not contain `Inter is not registered`, on macOS and on Windows.
 - [x] `⌘`, `…` and French accents render in Inter on GPUI-drawn surfaces (shortcut tooltips, buttons, Settings selects); native menus (app menu, tray menu) are drawn by the OS and excluded.
 - [x] macOS: the tray bollard silhouette follows the light and dark menu bar, and the badge appears during a reconnection.
@@ -320,3 +318,23 @@ Checks without a platform prefix run on both platforms: check them only once bot
 - [x] Updater, Install with a mounted profile: the volume unmounts, then macOS replaces `/Applications/Amarre.app` and reopens it on the new version; Windows runs the passive installer (progress bar, no UAC) and restarts Amarre.
 - [x] Updater, macOS: Amarre opened straight from the mounted DMG shows no update entry, even with a newer release published.
 - [x] Check for Updates…, macOS (debug build with `--features updater` in a `.app` on a writable volume): the Amarre menu lists it under About, and About shows it next to the version. On the latest version it shows "Amarre is up to date" with that version; on an older one, About's button opens the Cancel/Install update dialog. Not yet checked on Windows (About only).
+
+## UI redesign
+
+Spec: `docs/superpowers/specs/2026-12-10-refonte-interface-design.md`. It replaces the tinted status card and the separate About dialog checked above. Checks without a platform prefix run on both platforms, in light and dark themes, in French and in English.
+
+- [ ] At 720 × 480, the detail header shows the name, the status pill and the actions without truncation or horizontal overflow: the pill wraps under the name, whole; the route `user@host:path → mount point` wraps too, in monospace. Same in French and in English, with "Mounted · read-only (server without fsync) · 3 min".
+- [ ] The status pill and the sidebar tile badge show each state's shape (● mounted, spinning ring while connecting, reconnecting and unmounting, ▲ failed, ○ unmounted), in light and dark themes; the pill is neutral when unmounted; a failure shows "Failed" in the pill and the full cause under the route.
+- [ ] When mounted, the `folder-open` button opens the mount point and its tooltip reads "Open in Finder" (macOS) or "Open in Explorer" (Windows); no open button when failed.
+- [ ] A long host name in the sidebar subtitle: record how the text is truncated (ellipsis, clipping) and that the badge and name stay readable.
+- [ ] The form shows the Server, Authentication and Mount sections; the port field takes digits only; the password method shows its help text.
+- [ ] macOS: the "?" help beside "Hide macOS files" opens on hover and from the keyboard (Tab to it, then Enter or Space); with the option on, the warning about Finder tags and comments stays visible under the row.
+- [ ] Windows: the Mount section's Drive letter / Folder segment switches between the letter list and the folder field with "Choose…".
+- [ ] Settings shows five sections (General, Appearance, Connections, Support, About); `↑` / `↓` move in the section column, Tab reaches the panel; without the updater (or from a read-only DMG) Support shows the version without "Check".
+- [ ] Appearance: the three theme thumbnails (System, Light, Dark) can be selected with the keyboard alone, with a visible focus.
+- [ ] "About Amarre" from the app menu opens Settings on About (64 px logo, name, version, licence, links, WinFsp notice on Windows, scrolling third-party licences). Also open it while Settings is already open: record what happens.
+- [ ] Each dialog shows its icon tile: `key-round` for a password or passphrase, `shield-alert` for an unknown host key, `download` for an update, `triangle-alert` in `danger` for a changed host key, force unmount, unsaved changes and delete. The import dialog has no tile.
+- [ ] In risky dialogs (changed host key, force unmount, unsaved changes, delete), "Cancel" is the primary button.
+- [ ] Password and passphrase prompts: the "Remember in Keychain" (macOS) or "Remember in Credential Manager" (Windows) box is unchecked by default and absent when the vault cannot store the secret.
+- [ ] Import dialog with many hosts in `~/.ssh/config`: the list scrolls and stays inside the dialog frame; "Import N hosts" counts the checked hosts.
+- [ ] Empty screen, with and without importable hosts: logo, title, the per-OS sentence, "New Connection", and "Import N hosts" only when N > 0.

@@ -1,7 +1,7 @@
 # Amarre — refonte de l'interface
 
 Date : 2026-12-10
-Statut : validé en brainstorming, en attente de relecture de la spec écrite
+Statut : implémenté, gate manuel en attente
 
 ## 1. Objectif
 
@@ -75,7 +75,7 @@ Mesuré sur maquette : en 900 × 600, en-tête d'une ligne avec « Monté · lec
 
 ## 6. Réglages et À propos
 
-Un dialogue de 640 × 400 dans la fenêtre principale, comme aujourd'hui. Colonne de rubriques de 180 px à gauche, panneau à droite.
+Un dialogue dans la fenêtre principale, comme aujourd'hui, dont le contenu mesure 640 × 400 (le cadre du dialogue ajoute ses marges). Colonne de rubriques de 180 px à gauche, panneau à droite.
 
 | Rubrique | Icône | Contenu |
 |---|---|---|
@@ -91,7 +91,7 @@ Un dialogue de 640 × 400 dans la fenêtre principale, comme aujourd'hui. Colonn
 
 ## 7. Dialogues
 
-Tous les dialogues (clé d'hôte inconnue ou changée, mot de passe, phrase de passe, forcer le démontage, modifications non enregistrées, supprimer, mise à jour, import) suivent `layout::alert` :
+Tous les dialogues (clé d'hôte inconnue ou changée, mot de passe, phrase de passe, forcer le démontage, modifications non enregistrées, supprimer, mise à jour) suivent `layout::alert` ; le dialogue d'import est un dialogue de liste, sans tuile de gravité :
 
 - tuile d'icône de 40 px à gauche, teintée selon la gravité : `primary` pour une demande (`key-round` pour un secret, `shield-alert` pour une clé inconnue, `download` pour une mise à jour), `danger` pour une action risquée (`triangle-alert`) ;
 - titre, puis le texte, alignés à gauche ; boutons à droite.
