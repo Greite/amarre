@@ -37,7 +37,7 @@ Start with no profiles. Use `cargo run -p amarre` for the development binary and
 
 Needs at least two profiles in `config.toml` (create them with the profile form), with working remote folders and distinct mount points; one should need a secret or host-key prompt.
 
-- [x] The menu bar shows a ring icon that follows the menu bar's light or dark appearance.
+- [x] The menu bar shows the bollard silhouette that follows the menu bar's light or dark appearance.
 - [x] Its menu lists the profiles in config order, each as "○ <name>", then a separator, "Unmount All", "Open Amarre…", a separator and "Quit" (French: « Tout démonter », « Ouvrir Amarre… », « Quitter »). A name with `&` shows it literally.
 - [x] Clicking a profile mounts it: its glyph goes ◌ then ●; clicking it again unmounts it (◌ then ○). A profile that needs a password or a host key opens the window.
 - [x] With the menu open, ⌘1 toggles the first profile; ⌘1…⌘9 are shown next to the first nine entries.
@@ -170,7 +170,7 @@ Start with no profiles and no running Amarre process.
 
 Create at least ten disposable profiles with distinct mount points; use two working profiles for mounting and a prompt-requiring profile as on macOS.
 
-- [x] The notification area shows a blue ring icon, readable on light and dark taskbars.
+- [x] The notification area shows the bollard silhouette, readable on light and dark taskbars.
 - [x] Its menu lists the profiles as "1 ○ <name>"… with the digit underlined; pressing "1" with the menu open toggles the first profile; the 10th entry has no digit.
 - [x] Clicking a profile mounts it, clicking it again unmounts it; the glyph follows (◌, ●, ○).
 - [x] While a mount is reconnecting or failed, the icon shows a dot in its bottom-right corner.
@@ -229,6 +229,23 @@ Use a mounted profile exporting a disposable 64 MiB VHD through local sshd, prov
 
 - [x] The plan-1 full-disk failure (64 MiB VHD as `S:`, `WriteFile` then `CloseHandle` without flush on the mounted drive) shows the red toast in the window and a Windows notification from "Amarre" with the same text (no bundle or installer needed).
 - [x] Repeated failures on the same profile replace its notification instead of stacking; clicking the notification opens the window on that profile, also when the window was closed. Clicking it later from the Action Center (after the banner timed out) may do nothing: record it.
+
+## Visual identity
+
+Run the DMG and the installer of a release dry run, on macOS and on Windows. Checks without a platform prefix run on both platforms.
+
+- [ ] Title bar: the brand (icon and name) sits after the traffic lights on macOS and at the left on Windows.
+- [ ] The empty screen shows the 96 px icon.
+- [ ] The detail view's status card is tinted for each state: mounted, connecting, reconnecting, failed, unmounted.
+- [ ] A selected row's text stays readable over a dark and a light wallpaper.
+- [ ] About shows the 64 px icon beside the name.
+- [ ] Inter is loaded: the app log (`logs_dir()`) does not contain `Inter is not registered`, on macOS and on Windows.
+- [ ] `⌘`, `…` and French accents render in Inter (tooltips, app menus).
+- [ ] macOS: the tray bollard silhouette follows the light and dark menu bar, and the badge appears during a reconnection.
+- [ ] Windows: Inter Medium and SemiBold render as real weights, not synthesized bold (DirectWrite groups them by nameID 16).
+- [ ] macOS: the DMG window shows its background and icon positions, including the dry-run DMG downloaded from CI (proves the Finder layout ran on the runner).
+- [ ] Windows: the installer's welcome page shows the sidebar image and its pages show the header bitmap at the left.
+- [ ] Windows 10: the window background is opaque; Windows 11: Mica shows through.
 
 ## Gate 3
 
