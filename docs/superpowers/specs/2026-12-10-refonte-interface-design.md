@@ -1,7 +1,7 @@
 # Amarre — refonte de l'interface
 
 Date : 2026-12-10
-Statut : implémenté et publié (2026.12.5) ; gate manuel du 2026-12-10 passé, sauf quatre vérifications partielles laissées non cochées (`docs/ui-checklist.md`, section « UI redesign »)
+Statut : implémenté et publié (2026.12.5) ; gate manuel du 2026-12-10 passé, sauf deux vérifications partielles laissées non cochées (`docs/ui-checklist.md`, section « UI redesign »)
 
 ## 1. Objectif
 
