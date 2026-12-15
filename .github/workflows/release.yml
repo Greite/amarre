@@ -20,7 +20,7 @@ jobs:
     outputs:
       version: ${{ steps.read.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - id: read
         run: |
           version=$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[] | select(.name == "amarre") | .version')
@@ -50,7 +50,7 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # cargo-packager only warns when notarization credentials are missing.
       - name: Check secrets
         env:
@@ -139,7 +139,7 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Check secrets
         shell: pwsh
         env:
@@ -180,7 +180,7 @@ jobs:
       TAG: ${{ github.ref_name }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # checkout does not keep the annotated tag object; fetch it for its message.
       - run: |
           git fetch --force --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
