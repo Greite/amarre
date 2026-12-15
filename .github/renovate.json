@@ -2,5 +2,12 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
   "github-actions": { "enabled": false },
-  "vulnerabilityAlerts": { "enabled": false }
+  "vulnerabilityAlerts": { "enabled": false },
+  "packageRules": [
+    {
+      "description": "gpui-kit pins an exact gpui-pre: they only update together.",
+      "groupName": "gpui",
+      "matchPackageNames": ["gpui-pre", "gpui-kit"]
+    }
+  ]
 }
