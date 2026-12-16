@@ -183,7 +183,10 @@ async fn read_and_past_eof() {
     server.exec("printf hello > f && ln -s f l");
     let a = adapter(&server).await;
     let f = a.lookup(&ROOT.into(), &b"f"[..].into()).await.unwrap();
-    assert_eq!(a.read(&f, 1, 100).await.unwrap(), (b"ello".to_vec(), true));
+    assert_eq!(
+        a.read(&f, 1, 100).await.unwrap(),
+        (b"ello"[..].into(), true)
+    );
     let (data, eof) = a.read(&f, 10, 4).await.unwrap();
     assert!(data.is_empty() && eof);
     let l = a.lookup(&ROOT.into(), &b"l"[..].into()).await.unwrap();

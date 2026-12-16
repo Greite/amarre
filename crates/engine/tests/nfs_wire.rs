@@ -14,10 +14,10 @@ use nfs3_client::tokio::{TokioConnector, TokioIo};
 use nfs3_client::{Nfs3Connection, Nfs3ConnectionBuilder};
 use nfs3_server::nfs3_types::nfs3::{
     ACCESS3_DELETE, ACCESS3_EXECUTE, ACCESS3_EXTEND, ACCESS3_LOOKUP, ACCESS3_MODIFY, ACCESS3_READ,
-    ACCESS3args, COMMIT3args, CREATE3args, FSINFO3args, GETATTR3args, LOOKUP3args, Nfs3Option,
-    Nfs3Result, READ3args, READDIRPLUS3args, REMOVE3args, RMDIR3args, SETATTR3args, WRITE3args,
-    WRITE3resok, cookieverf3, createhow3, createverf3, diropargs3, filename3, nfs_fh3, nfsstat3,
-    sattr3, stable_how, writeverf3,
+    ACCESS3args, COMMIT3args, CREATE3args, FSINFO3args, GETATTR3args, LOOKUP3args, MKDIR3args,
+    Nfs3Option, Nfs3Result, READ3args, READDIRPLUS3args, REMOVE3args, RMDIR3args, SETATTR3args,
+    WRITE3args, WRITE3resok, cookieverf3, createhow3, createverf3, diropargs3, filename3, nfs_fh3,
+    nfsstat3, sattr3, stable_how, writeverf3,
 };
 use nfs3_server::nfs3_types::rpc::{auth_unix, opaque_auth};
 use nfs3_server::nfs3_types::xdr_codec::Opaque;
@@ -51,7 +51,8 @@ async fn serve_session(session: Arc<Session>) -> Conn {
         uid,
         gid,
         ..auth_unix::default()
-    });
+    })
+    .unwrap();
     Nfs3ConnectionBuilder::new(TokioConnector, "127.0.0.1", format!("/{EXPORT}"))
         .mount_port(port)
         .nfs3_port(port)
@@ -402,4 +403,19 @@ async fn create_truncates_and_remove_handles_directories() {
     ok(c.remove(&REMOVE3args { object }).await.unwrap()).unwrap();
     let gone = server.exec("test ! -e d && test ! -e f && echo gone");
     assert_eq!(gone.trim(), "gone");
+}
+
+/// MKDIR creates with the requested mode: a private folder is never readable by others.
+#[tokio::test]
+async fn mkdir_keeps_the_requested_mode() {
+    let server = TestServer::start();
+    let mut c = wire(&server).await;
+    let args = MKDIR3args {
+        where_: at(&c, b"private"),
+        attributes: mode(0o700),
+    };
+    ok(c.mkdir(&args).await.unwrap()).unwrap();
+    // The home's setgid bit is inherited on top: only the permission bits are compared.
+    let mode = server.exec("stat -c %a private");
+    assert!(mode.trim().ends_with("700"), "{mode}");
 }

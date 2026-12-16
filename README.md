@@ -94,7 +94,6 @@ Released builds check for a new version one minute after launch, then after each
 
 - **Buffered writes on macOS.** The macOS NFS client can accept a write before sending it. If the remote disk is full, the error reaches a later call, and part of the data already accepted can be missing. `O_SYNC` writes and successful `fsync`s do guarantee the content on the server. On Windows, the error reaches `WriteFile` immediately.
 - **Shared Mac.** The NFS server listens on loopback only and serves only your UID, but NFSv3 does not strongly authenticate local processes. Do not use Amarre on a Mac shared with untrusted local accounts.
-- **Permissions of new folders (macOS).** The mode requested when creating a folder is ignored: it is created as 0755 minus the remote umask. Run `chmod` afterwards if needed.
 - **Non-atomic rename** on a server without `posix-rename@openssh.com`: the target is deleted before the rename.
 - **After a reconnection**, the first `fsync` of a file that had unsynced writes fails once: the server may have restarted in between.
 - macOS writes `._*` and `.DS_Store` files to the server, as with `sshfs`, unless "Hide macOS files" is enabled for the connection. With that option on, tools whose temporary files start with `._` cannot rename them into place: `rsync` of a file whose name starts with `_` (`.__init__.py.XXXXXX`) or an atomic save of `_name` fails.

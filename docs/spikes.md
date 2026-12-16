@@ -102,7 +102,7 @@ Pour exécuter ces tests localement, `AMARRE_TEST_SSH=<user>@127.0.0.1:22` et `A
 ## Limites du moteur
 
 - macOS : le serveur NFS est limité à loopback et vérifie l'UID AUTH_SYS. Cette identité n'est pas authentifiée de manière forte ; le nom d'export est visible dans la table des montages, pas secret. Ce montage ne convient pas aux machines avec des comptes locaux non fiables.
-- `nfs3_server` 0.11.1 : `nfs_handlers.rs` traite `MKDIR` en appelant `vfs.mkdir(&dirid, &name)` sans transmettre `args.attributes`. Le mode demandé (y compris 0700) n'est donc pas honoré : création en 0755 moins l'umask distant. Faire un `chmod` ensuite si nécessaire ; il reste une fenêtre pendant laquelle le dossier peut être accessible. Signalé en amont : https://github.com/Vaiz/nfs3/issues/214.
+- `nfs3_server` 0.11.1 : `nfs_handlers.rs` traite `MKDIR` en appelant `vfs.mkdir(&dirid, &name)` sans transmettre `args.attributes`. Le mode demandé (y compris 0700) n'est donc pas honoré : création en 0755 moins l'umask distant. Faire un `chmod` ensuite si nécessaire ; il reste une fenêtre pendant laquelle le dossier peut être accessible. Signalé en amont : https://github.com/Vaiz/nfs3/issues/214. Corrigé dans `nfs3_server` 0.12 (`mkdir` reçoit les `sattr3` demandés), adopté le 2026-12-16 : test `nfs_wire::mkdir_keeps_the_requested_mode`.
 - Sans `posix-rename@openssh.com`, l'écrasement par renommage est non atomique : la suppression de la cible précède le renommage, qui peut échouer.
 - Après une reconnexion, l'erreur de continuité des écritures non stabilisées est signalée une seule fois par fichier lors de la première synchronisation concernée.
 

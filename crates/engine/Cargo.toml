@@ -22,7 +22,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 dirs = "7"
 
 [target.'cfg(unix)'.dependencies]
-nfs3_server = "0.11.1"
+bytes = "1"
+nfs3_server = "0.12.1"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
@@ -34,5 +35,5 @@ tempfile = "3"
 sha2 = "0.11"
 
 [target.'cfg(unix)'.dev-dependencies]
-nfs3_client = { version = "0.9", features = ["tokio"] }
-nfs3_server = { version = "0.11.1", features = ["memfs"] }
+nfs3_client = { version = "0.10", features = ["tokio"] }
+nfs3_server = { version = "0.12.1", features = ["memfs"] }

@@ -1,14 +1,16 @@
 //! NFSv3 server over `RemoteFs`: handles and file ids are inos.
 use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use bytes::Bytes;
 use nfs3_server::nfs3_types::nfs3::{
     Nfs3Option, createverf3, fattr3, filename3, ftype3, nfspath3, nfsstat3, nfstime3, sattr3,
     set_atime, set_mtime, specdata3, stable_how,
 };
 use nfs3_server::nfs3_types::rpc::auth_unix;
-use nfs3_server::tcp::{NFSTcp, NFSTcpListener};
+use nfs3_server::tcp::{Builder, NFSTcp};
 use nfs3_server::vfs::{
     DirEntryPlus, FileHandleU64, NextResult, NfsFileSystem, NfsReadFileSystem, ReadDirPlusIterator,
     VFSCapabilities,
@@ -146,10 +148,13 @@ pub async fn serve(
     export: &str,
     generation: u64,
 ) -> crate::error::Result<(u16, JoinHandle<io::Result<()>>)> {
-    let mut listener = NFSTcpListener::bind_with_generation("127.0.0.1:0", adapter, generation)
+    let listener = Builder::new()
+        .filesystem(adapter)
+        .export_name(export)
+        .generation_number(generation)
+        .bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .await
         .map_err(|e| Error::Io(format!("NFS listener: {e}")))?;
-    listener.with_export_name(export);
     let port = listener.get_listen_port();
     Ok((
         port,
@@ -216,12 +221,14 @@ impl NfsReadFileSystem for NfsAdapter {
         id: &FileHandleU64,
         offset: u64,
         count: u32,
-    ) -> Result<(Vec<u8>, bool), nfsstat3> {
+    ) -> Result<(Bytes, bool), nfsstat3> {
         // A count past the advertised rtmax would fan out to as many SFTP reads.
-        self.fs
+        let (data, eof) = self
+            .fs
             .read(id.as_u64(), offset, count.min(NFS_IO_MAX))
             .await
-            .map_err(nfs_err)
+            .map_err(nfs_err)?;
+        Ok((data.into(), eof))
     }
 
     /// Cookie = the ino of the last entry returned, 0 = start. Entries are sorted by ino, so
@@ -292,12 +299,12 @@ impl NfsFileSystem for NfsAdapter {
         &self,
         id: &FileHandleU64,
         offset: u64,
-        data: &[u8],
+        data: Bytes,
         stable: stable_how,
     ) -> Result<(fattr3, stable_how), nfsstat3> {
         self.ensure_writable()?;
         let ino = id.as_u64();
-        let a = self.fs.write(ino, offset, data).await.map_err(write_err)?;
+        let a = self.fs.write(ino, offset, &data).await.map_err(write_err)?;
         if stable == stable_how::UNSTABLE {
             return Ok((self.owner().fattr(&a), stable_how::UNSTABLE));
         }
@@ -347,12 +354,11 @@ impl NfsFileSystem for NfsAdapter {
         &self,
         dirid: &FileHandleU64,
         dirname: &filename3<'_>,
+        attrs: sattr3,
     ) -> Result<(FileHandleU64, fattr3), nfsstat3> {
         self.ensure_writable()?;
-        let a = self
-            .fs
-            .mkdir(dirid.as_u64(), dirname.as_ref(), DEFAULT_DIR_PERM)
-            .await;
+        let perm = perm(&attrs, DEFAULT_DIR_PERM);
+        let a = self.fs.mkdir(dirid.as_u64(), dirname.as_ref(), perm).await;
         self.created(a)
     }
 

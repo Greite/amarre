@@ -8,7 +8,7 @@ use engine::mount::{
     unmount,
 };
 use nfs3_server::memfs::{MemFs, MemFsConfig};
-use nfs3_server::tcp::{NFSTcp, NFSTcpListener};
+use nfs3_server::tcp::{Builder, NFSTcp};
 
 /// Named like a profile: the mount table must still parse with ` on ` in the source.
 const EXPORT: &str = "Back on track";
@@ -17,10 +17,12 @@ const EXPORT: &str = "Back on track";
 async fn serve(export: &str) -> u16 {
     let mut config = MemFsConfig::default();
     config.add_file("/a.txt", "hello\n".as_bytes());
-    let mut listener = NFSTcpListener::bind("127.0.0.1:0", MemFs::new(config).unwrap())
+    let listener = Builder::new()
+        .filesystem(MemFs::new(config).unwrap())
+        .export_name(export)
+        .bind(([127, 0, 0, 1], 0).into())
         .await
         .unwrap();
-    listener.with_export_name(export);
     let port = listener.get_listen_port();
     tokio::spawn(async move { listener.handle_forever().await });
     port

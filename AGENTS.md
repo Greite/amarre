@@ -63,8 +63,8 @@ cargo build -p amarre && cargo packager -p amarre -f app && codesign --force --d
 - Without Docker, the engine integration tests panic at `docker build`. Docker is not available on the macOS and Windows runners: CI runs `--lib`, the real mounts and the E2E against the local sshd there.
 - The E2E write until `AMARRE_TEST_SMALL_VOLUME` is full. It must point to a disposable disk image (`hdiutil` or VHD), never a real disk. They run with `--test-threads=1`.
 - `mount_nfs`: `locallocks` alone. Adding `nolocks`, in any order, makes every lock fail with `ENOTSUP`.
-- The `generation` given to `bind_with_generation` is both the write verifier and the file-handle prefix. It stays constant for the whole worker lifetime: changing it on reconnect would make every handle `STALE`. Lost writes are covered by the continuity rule (spec §3).
-- `nfs3_server` 0.11.1 does not pass the mode requested by `MKDIR`, and its logs go to the worker log file, not to `Log` events.
+- The `generation` given to `Builder::generation_number` is both the write verifier and the file-handle prefix. It stays constant for the whole worker lifetime: changing it on reconnect would make every handle `STALE`. Lost writes are covered by the continuity rule (spec §3).
+- `nfs3_server` logs go to the worker log file, not to `Log` events.
 - The macOS NFS client buffers writes: on a full disk the error reaches a later call and the accepted prefix can be incomplete. Only `O_SYNC` writes and successful `fsync`s guarantee the content on the server.
 - Win32-OpenSSH (banner `SSH-2.0-OpenSSH_for_Windows_`) refuses to share handles between reading and writing: `RemoteFs` serializes I/O and drains conflicting handles on that backend only. The Unix path must not pay for it.
 - WinFsp: synchronous callbacks on the 16 dispatcher threads, `Handle::block_on` into tokio. No panic may cross the FFI. `#[repr(C)]` layouts are checked at compile time: a field added without its check breaks silently.

@@ -454,6 +454,7 @@ OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ==== Apache License 2.0 (Apache-2.0) ====
 - cmov 0.5.4
 - ctutils 0.4.8
+- derive-where 1.7.0
 - encoding_rs 0.8.44
 - kurbo 0.13.1
 - multiversion-macros 0.8.1
@@ -10192,7 +10193,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ==== BSD 3-Clause "New" or "Revised" License (BSD-3-Clause) ====
-- nfs3_server 0.11.1
+- nfs3_server 0.12.1
 
 BSD 3-Clause License
 
@@ -13777,8 +13778,8 @@ ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation a
 
 
 ==== The Unlicense (Unlicense) ====
-- nfs3_macros 0.5.1
-- nfs3_types 0.5.3
+- nfs3_macros 0.6.0
+- nfs3_types 0.6.0
 
 This is free and unencumbered software released into the public domain.
 
