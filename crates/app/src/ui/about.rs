@@ -177,7 +177,6 @@ mod tests {
             "ed25519-dalek",
             "encoding_rs",
             "exr",
-            "instant",
             "lebe",
             "moxcms",
             "nfs3_server",

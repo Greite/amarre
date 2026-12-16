@@ -3,12 +3,5 @@
   "extends": ["config:recommended"],
   "github-actions": { "enabled": false },
   "vulnerabilityAlerts": { "enabled": false },
-  "gitIgnoredAuthors": ["41898299+github-actions[bot]@users.noreply.github.com"],
-  "packageRules": [
-    {
-      "description": "gpui-kit pins an exact gpui-pre: they only update together.",
-      "groupName": "gpui",
-      "matchPackageNames": ["gpui-pre", "gpui-kit"]
-    }
-  ]
+  "gitIgnoredAuthors": ["41898299+github-actions[bot]@users.noreply.github.com"]
 }
