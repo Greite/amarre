@@ -1190,12 +1190,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - windows-strings 0.5.1
 - windows-sys 0.101.0
 - windows-sys 0.48.0
+- windows-sys 0.52.0
 - windows-sys 0.61.2
 - windows-targets 0.48.5
+- windows-targets 0.52.6
 - windows-threading 0.2.1
 - windows-version 0.101.0
 - windows 0.62.2
 - windows_x86_64_msvc 0.48.5
+- windows_x86_64_msvc 0.52.6
 
                                  Apache License
                            Version 2.0, January 2004
@@ -12781,7 +12784,7 @@ SOFTWARE.
 
 ==== MIT License (MIT) ====
 - tokio-util 0.7.20
-- tokio 1.54.2
+- tokio 1.54.1
 
 MIT License
 
