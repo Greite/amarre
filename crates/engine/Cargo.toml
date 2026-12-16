@@ -11,9 +11,25 @@ serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 serde_json = "1"
 uuid = { version = "1", features = ["serde", "v4"] }
-ssh2-config = "0.9"
-# ring instead of the default aws-lc-rs: no cmake/nasm needed on the Windows runner.
-russh = { version = "0.65", default-features = false, features = ["ring", "rsa", "flate2"] }
+ssh2-config = "0.10"
+# The default features with ring instead of aws-lc-rs: no cmake/nasm needed on the Windows
+# runner. Since 0.66, `default-features = false` alone keeps only Ed25519 and ChaCha20.
+russh = { version = "0.66", default-features = false, features = [
+    "ring",
+    "flate2",
+    "cipher-aes-cbc",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "kex-mlkem-nistp",
+    "key-ecdsa",
+    "key-mldsa",
+    "key-rsa",
+    "key-encryption",
+    "hash-sha1",
+] }
 tokio = { version = "1", features = ["full"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
 tracing = "0.1"
