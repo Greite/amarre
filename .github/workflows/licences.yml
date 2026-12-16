@@ -12,12 +12,14 @@ on:
 permissions:
   contents: read
 
+# Queued, not cancelled: the push below starts this workflow again while the job finishes.
 concurrency:
   group: licences-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   regenerate:
+    # Nothing to regenerate after this workflow's own commit.
+    if: github.event.head_commit.author.email != '41898299+github-actions[bot]@users.noreply.github.com'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
