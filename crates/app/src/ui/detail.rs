@@ -548,17 +548,14 @@ mod tests {
         });
         let state = cx.new(|cx| AppState::new(config, path, "/nonexistent/amarre".into(), cx));
         state.update(cx, |s, cx| s.select(Some(profile.id), cx));
-        let (window, detail) = cx.update(|cx| {
-            let mut detail = None;
-            let (window, _) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                let d = cx.new(|cx| Detail::new(state.clone(), window, cx));
-                detail = Some(d.clone());
-                d
+        let open = cx.update(|cx| {
+            let state = state.clone();
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Detail::new(state, window, cx))
             })
-            .unwrap();
-            (window, detail.unwrap())
         });
         cx.run_until_parked();
+        let (window, detail) = futures::FutureExt::now_or_never(open).unwrap().unwrap();
         (profile, state, window, detail)
     }
 
@@ -573,12 +570,14 @@ mod tests {
         let path = dir.path().join("config.toml");
         let state =
             cx.new(|cx| AppState::new(Config::default(), path, "/nonexistent/amarre".into(), cx));
-        let (window, _) = cx.update(|cx| {
+        let open = cx.update(|cx| {
+            let state = state.clone();
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Detail::new(state.clone(), window, cx))
+                cx.new(|cx| Detail::new(state, window, cx))
             })
-            .unwrap()
         });
+        cx.run_until_parked();
+        let (window, _) = futures::FutureExt::now_or_never(open).unwrap().unwrap();
         let mut vcx = VisualTestContext::from_window(window, cx);
         vcx.run_until_parked();
         vcx.update(|window, cx| window.draw(cx).clear(cx));

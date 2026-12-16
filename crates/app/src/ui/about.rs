@@ -136,6 +136,7 @@ mod tests {
         let state =
             cx.new(|cx| AppState::new(Config::default(), path, "/nonexistent/amarre".into(), cx));
         cx.update(|cx| open_main_window(&state, cx));
+        cx.run_until_parked();
         let window = cx.update(|cx| cx.windows()[0]);
         let mut vcx = VisualTestContext::from_window(window, cx);
         vcx.simulate_resize(size(px(900.), px(600.)));

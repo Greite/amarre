@@ -439,7 +439,7 @@ mod tests {
             state.update(cx, |s, _| s.set_ready());
             let events = Rc::new(RefCell::new(Vec::new()));
             let sink = events.clone();
-            let (window, sidebar) = cx.update(|cx| {
+            let open = cx.update(|cx| {
                 cx.subscribe(&state, move |_, e: &AppEvent, _| {
                     sink.borrow_mut().push(e.clone())
                 })
@@ -450,8 +450,9 @@ mod tests {
                 gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                     cx.new(|cx| Sidebar::new(state, window, cx))
                 })
-                .unwrap()
             });
+            cx.run_until_parked();
+            let (window, sidebar) = futures::FutureExt::now_or_never(open).unwrap().unwrap();
             // No Detail here: show requests select at once, as with a clean draft.
             cx.update(|cx| {
                 cx.observe(&state, |state, cx| {
@@ -513,14 +514,14 @@ mod tests {
         let path = dir.path().join("config.toml");
         let state =
             cx.new(|cx| AppState::new(Config::default(), path, "/nonexistent/amarre".into(), cx));
-        let (window, _) = cx.update(|cx| {
+        let open = cx.update(|cx| {
             gpui_kit::init(cx);
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| Sidebar::new(state, window, cx))
             })
-            .unwrap()
         });
         cx.run_until_parked();
+        let (window, _) = futures::FutureExt::now_or_never(open).unwrap().unwrap();
         let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
         vcx.update(|window, cx| window.draw(cx).clear(cx));
         let gear = vcx.debug_bounds("sidebar-settings").expect("gear");
@@ -540,14 +541,14 @@ mod tests {
         let path = dir.path().join("config.toml");
         let state =
             cx.new(|cx| AppState::new(Config::default(), path, "/nonexistent/amarre".into(), cx));
-        let (window, _) = cx.update(|cx| {
+        let open = cx.update(|cx| {
             gpui_kit::init(cx);
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| Sidebar::new(state, window, cx))
             })
-            .unwrap()
         });
         cx.run_until_parked();
+        let (window, _) = futures::FutureExt::now_or_never(open).unwrap().unwrap();
         let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
         vcx.simulate_resize(gpui_kit::size(gpui_kit::px(180.), gpui_kit::px(400.)));
         vcx.update(|window, cx| window.draw(cx).clear(cx));
@@ -730,6 +731,7 @@ mod tests {
             bind_keys(cx);
             open_main_window(&state, cx);
         });
+        cx.run_until_parked();
         let window = cx.update(|cx| cx.windows()[0]);
         cx.simulate_keystrokes(window, "down enter");
         cx.run_until_parked();

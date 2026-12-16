@@ -536,8 +536,8 @@ mod tests {
         let path = dir.path().join("config.toml");
         let state = cx.new(|cx| AppState::new(config, path, "/nonexistent/amarre".into(), cx));
         cx.update(|cx| open_main_window(&state, cx));
-        let window = cx.update(|cx| cx.windows()[0]);
         cx.run_until_parked();
+        let window = cx.update(|cx| cx.windows()[0]);
         (state, window)
     }
 

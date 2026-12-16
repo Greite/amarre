@@ -826,17 +826,16 @@ mod tests {
         state: &Entity<AppState>,
         id: Uuid,
     ) -> (AnyWindowHandle, Entity<ProfileForm>) {
-        let (window, form) = cx.update(|cx| {
-            let mut form = None;
-            let (window, _) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                let f = cx.new(|cx| ProfileForm::new(state.clone(), Some(id), window, cx));
-                form = Some(f.clone());
+        let open = cx.update(|cx| {
+            let state = state.clone();
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                let f = cx.new(|cx| ProfileForm::new(state, Some(id), window, cx));
                 cx.new(|_| Host(f))
             })
-            .unwrap();
-            (window, form.unwrap())
         });
         cx.run_until_parked();
+        let (window, host) = futures::FutureExt::now_or_never(open).unwrap().unwrap();
+        let form = host.read_with(cx, |host, _| host.0.clone());
         (window, form)
     }
 

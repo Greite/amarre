@@ -218,39 +218,41 @@ fn open_prompt(state: &Entity<AppState>, p: PendingPrompt, window: &mut Window, 
             host,
             fingerprint,
             previous: Some(previous),
-        } => window.open_alert_dialog(cx, move |a, _, cx| {
-            let theme = cx.theme();
-            let block = |text: &String, id, border| {
-                mono(text.clone().into(), id, cx)
-                    .p_2()
-                    .rounded(theme.radius)
-                    .border_1()
-                    .border_color(border)
-            };
-            let a = a
-                .icon(alert_icon(IconName::TriangleAlert, theme.danger, cx))
-                .title(SharedString::from(t!(
-                    "prompt.host_changed_title",
-                    host = host
-                )))
-                .description(SharedString::from(t!("prompt.host_changed_body")))
-                .child(
-                    body()
-                        .child(SharedString::from(t!("prompt.previous_key")))
-                        .child(block(&previous, "previous", theme.border))
-                        .child(SharedString::from(t!("prompt.new_key")))
-                        .child(
-                            block(&fingerprint, "fingerprint", theme.danger)
-                                .bg(theme.danger.opacity(0.06)),
-                        ),
-                );
-            cautious(
-                a,
-                t!("prompt.replace").into(),
-                reply(&state, &p, reject),
-                reply(&state, &p, accept),
-            )
-        }),
+        } => {
+            window.open_alert_dialog(cx, move |a, _, cx| {
+                let theme = cx.theme();
+                let block = |text: &String, id, border| {
+                    mono(text.clone().into(), id, cx)
+                        .p_2()
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_color(border)
+                };
+                let a = a
+                    .icon(alert_icon(IconName::TriangleAlert, theme.danger, cx))
+                    .title(SharedString::from(t!(
+                        "prompt.host_changed_title",
+                        host = host
+                    )))
+                    .description(SharedString::from(t!("prompt.host_changed_body")))
+                    .child(
+                        body()
+                            .child(SharedString::from(t!("prompt.previous_key")))
+                            .child(block(&previous, "previous", theme.border))
+                            .child(SharedString::from(t!("prompt.new_key")))
+                            .child(
+                                block(&fingerprint, "fingerprint", theme.danger)
+                                    .bg(theme.danger.opacity(0.06)),
+                            ),
+                    );
+                cautious(
+                    a,
+                    t!("prompt.replace").into(),
+                    reply(&state, &p, reject),
+                    reply(&state, &p, accept),
+                )
+            });
+        }
         PromptKind::Password | PromptKind::Passphrase { .. } => open_secret(state, p, window, cx),
     }
 }
@@ -502,8 +504,8 @@ mod tests {
                 }
                 open_main_window(&state, cx)
             });
-            let window = cx.update(|cx| cx.windows()[0]);
             cx.run_until_parked();
+            let window = cx.update(|cx| cx.windows()[0]);
             let key = Key {
                 id: profile.id,
                 run: Run::Mount,

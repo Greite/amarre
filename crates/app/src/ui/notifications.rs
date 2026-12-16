@@ -189,6 +189,7 @@ mod tests {
     async fn notify_shows_in_window(cx: &mut TestAppContext) {
         let (state, _dir) = setup(cx);
         cx.update(|cx| open_main_window(&state, cx));
+        cx.run_until_parked();
         let a = Uuid::new_v4().to_string();
         let b = Uuid::new_v4().to_string();
         for (tag, title) in [(&a, "first"), (&a, "second"), (&b, "other")] {

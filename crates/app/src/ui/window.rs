@@ -87,10 +87,20 @@ fn window_background() -> WindowBackgroundAppearance {
 
 /// Opens the main window, or activates it if it exists.
 pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
+    main_window(state, cx).detach();
+}
+
+/// Opens the main window, or activates it if it exists; resolves to it once open (opening
+/// is asynchronous). Dropping the task before then cancels the opening.
+// ponytail: two calls in the same tick both see no window and open two; a pending-open
+// marker in a global if a real caller ever does that.
+fn main_window(state: &Entity<AppState>, cx: &mut App) -> Task<Option<AnyWindowHandle>> {
     #[cfg(target_os = "macos")]
     cx.set_activation_policy(ActivationPolicy::Regular);
-    if let Some(window) = cx.windows().first() {
+    if let Some(window) = cx.windows().first().copied() {
         let _ = window.update(cx, |_, window, _| window.activate_window());
+        cx.activate(true);
+        Task::ready(Some(window))
     } else {
         let background = window_background();
         let options = WindowOptions {
@@ -100,14 +110,22 @@ pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
             ..TitleBar::window_options()
         };
         let state = state.clone();
-        match gpui_kit::open_window(options, cx, |window, cx| {
+        let open = gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| MainWindow::new(state, window, cx))
-        }) {
+        });
+        cx.spawn(async move |cx| {
+            let window = match open.await {
+                Ok((window, _)) => window,
+                Err(e) => {
+                    tracing::error!("cannot open the main window: {e}");
+                    return None;
+                }
+            };
             // gpui-component's Root paints the opaque theme background over the whole window,
             // hiding the backdrop: cleared here, the panes paint their own backgrounds.
             // Activated too: on Windows a process without foreground rights (started with
             // `--background`) would open it behind the active app.
-            Ok((window, _)) => {
+            cx.update(|cx| {
                 let _ = window.update(cx, |_, window, cx| {
                     if background != WindowBackgroundAppearance::Opaque {
                         gpui_kit::base::Root::update(window, cx, |root, _, cx| {
@@ -117,14 +135,11 @@ pub fn open_main_window(state: &Entity<AppState>, cx: &mut App) {
                     }
                     window.activate_window();
                 });
-            }
-            Err(e) => {
-                tracing::error!("cannot open the main window: {e}");
-                return;
-            }
-        }
+                cx.activate(true);
+            });
+            Some(window)
+        })
     }
-    cx.activate(true);
 }
 
 /// Opens (or activates) the main window, then runs `f` in it unless a dialog is already open:
@@ -137,14 +152,19 @@ pub fn open_in_main_window(
 ) {
     let state = state.clone();
     cx.defer(move |cx| {
-        open_main_window(&state, cx);
-        if let Some(window) = cx.windows().first() {
-            let _ = window.update(cx, |_, window, cx| {
-                if !window.has_active_dialog(cx) {
-                    f(&state, window, cx)
-                }
-            });
-        }
+        let window = main_window(&state, cx);
+        cx.spawn(async move |cx| {
+            let window = window.await?;
+            cx.update(|cx| {
+                window.update(cx, |_, window, cx| {
+                    if !window.has_active_dialog(cx) {
+                        f(&state, window, cx)
+                    }
+                })
+            })
+            .ok()
+        })
+        .detach();
     });
 }
 
@@ -315,6 +335,7 @@ mod tests {
             bind_keys(cx);
             open_main_window(&state, cx);
         });
+        cx.run_until_parked();
         let window = cx.update(|cx| cx.windows()[0]);
         cx.simulate_keystrokes(window, &shortcut("w"));
         assert!(cx.update(|cx| cx.windows().is_empty()));
@@ -337,6 +358,7 @@ mod tests {
             bind_keys(cx);
             open_main_window(&state, cx);
         });
+        cx.run_until_parked();
         let window = cx.update(|cx| cx.windows()[0]);
         let mut vcx = VisualTestContext::from_window(window, cx);
         vcx.run_until_parked();
@@ -362,6 +384,7 @@ mod tests {
             bind_keys(cx);
             open_main_window(&state, cx);
         });
+        cx.run_until_parked();
         let window = cx.update(|cx| cx.windows()[0]);
         let mut vcx = VisualTestContext::from_window(window, cx);
         vcx.run_until_parked();
@@ -405,6 +428,7 @@ mod tests {
             bind_keys(cx);
             open_main_window(&state, cx);
         });
+        cx.run_until_parked();
         let window = cx.update(|cx| cx.windows()[0]);
         let mut vcx = VisualTestContext::from_window(window, cx);
         vcx.run_until_parked();
