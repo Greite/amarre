@@ -1,17 +1,16 @@
 name: Licences
 
 # Renovate cannot run cargo about: this regenerates the third-party licence list on its
-# branches and commits it. A push made with GITHUB_TOKEN starts no workflow, so CI is
-# dispatched for the new commit (workflow_dispatch is exempt from that rule). Its author is
-# in renovate.json's gitIgnoredAuthors, so Renovate keeps updating the branch.
+# branches and commits it. The push uses a GitHub App token (a GITHUB_TOKEN push would start
+# no CI on the new commit). The commit author is in renovate.json's gitIgnoredAuthors, so
+# Renovate keeps updating the branch.
 
 on:
   push:
     branches: ['renovate/**']
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 concurrency:
   group: licences-${{ github.ref }}
@@ -22,14 +21,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/create-github-app-token@v3
+        id: token
+        with:
+          client-id: ${{ secrets.LICENCES_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LICENCES_APP_PRIVATE_KEY }}
+          permission-contents: write
       - uses: actions/checkout@v7
+        with:
+          token: ${{ steps.token.outputs.token }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-about@0.9.3
       - run: cargo about generate --workspace --all-features --locked -c about.toml about.hbs -o crates/app/assets/THIRD-PARTY-LICENSES.txt
-      - name: Commit and dispatch CI
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Commit
         run: |
           if git diff --quiet crates/app/assets/THIRD-PARTY-LICENSES.txt; then exit 0; fi
           git config user.name 'github-actions[bot]'
@@ -37,4 +42,3 @@ jobs:
           git commit -m 'chore(deps): regenerate the third-party licence list' crates/app/assets/THIRD-PARTY-LICENSES.txt
           # Fails if Renovate pushed meanwhile: that push runs this workflow again.
           git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
-          gh workflow run ci.yml --ref "$GITHUB_REF_NAME"

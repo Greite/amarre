@@ -79,7 +79,7 @@ cargo deny check licenses
 cargo about generate --workspace --all-features --locked -c about.toml about.hbs -o crates/app/assets/THIRD-PARTY-LICENSES.txt
 ```
 
-Regenerate and commit the list whenever `Cargo.lock` changes. On Renovate branches, `.github/workflows/licences.yml` commits it and reruns CI. A licence outside `deny.toml` needs the maintainer's approval.
+Regenerate and commit the list whenever `Cargo.lock` changes. On Renovate branches, `.github/workflows/licences.yml` commits it, pushing with a GitHub App installed on this repository only (permission Contents: read and write; secrets `LICENCES_APP_CLIENT_ID` and `LICENCES_APP_PRIVATE_KEY`). A licence outside `deny.toml` needs the maintainer's approval.
 
 CI also runs real mounts and end-to-end tests on macOS and Windows runners. Run them locally only against a disposable disk image: they fill `AMARRE_TEST_SMALL_VOLUME` on purpose (see `AGENTS.md`).
 

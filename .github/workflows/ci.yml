@@ -3,8 +3,6 @@ name: CI
 on:
   push:
   pull_request:
-  # Dispatched by licences.yml after it commits to a Renovate branch.
-  workflow_dispatch:
 
 permissions:
   contents: read
