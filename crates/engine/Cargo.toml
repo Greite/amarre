@@ -34,5 +34,5 @@ tempfile = "3"
 sha2 = "0.11"
 
 [target.'cfg(unix)'.dev-dependencies]
-nfs3_client = { version = "0.9", features = ["tokio"] }
+nfs3_client = { version = "0.10", features = ["tokio"] }
 nfs3_server = { version = "0.11.1", features = ["memfs"] }
