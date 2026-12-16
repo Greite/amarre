@@ -273,7 +273,7 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "amarre"
-version = "2026.12.5"
+version = "2026.12.6"
 dependencies = [
  "apple-native-keyring-store",
  "auto-launch",
