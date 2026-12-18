@@ -26,7 +26,7 @@ Cette spec remplace la « Direction » de la spec principale (§6 de `2026-12-01
 
 ## 2. Logo
 
-Fond carré arrondi `#3B82F6`, sans dégradé ni ombre. Dossier à deux plans : arrière (avec l'onglet) `#BFD5FD`, avant blanc. Bitte blanche (tête arrondie plus large que le fût) posée sur le bord haut du dossier, à droite. Corde chanvre `#E8B66B` en trait uni, sans texture ni contour : l'œil fait le tour du fût (moitié arrière masquée par le fût), le courant part vers le coin haut droit et sort du cadre. Sens : le dossier local est amarré au serveur distant.
+Fond carré arrondi `#3B82F6`, sans dégradé ni ombre. Dossier à deux plans : arrière (avec l'onglet) `#BFD5FD`, avant blanc. Bitte bleu nuit `#0F1B33`, comme dans le fond du DMG (tête arrondie plus large que le fût), posée sur le bord haut du dossier, à droite. Corde chanvre `#E8B66B` en trait uni, sans texture ni contour : l'œil fait le tour du fût (moitié arrière masquée par le fût), le courant part vers le coin haut droit et sort du cadre. Sens : le dossier local est amarré au serveur distant.
 
 Croquis validé (proportions à affiner, l'esprit ne change pas) :
 
@@ -34,8 +34,10 @@ Croquis validé (proportions à affiner, l'esprit ne change pas) :
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
 <defs><clipPath id="sq"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath></defs>
 <rect x="100" y="100" width="824" height="824" rx="185" fill="#3B82F6"/>
-<g clip-path="url(#sq)" stroke-linecap="round" stroke-linejoin="round"><path d="M196 430 Q196 400 226 400 H410 Q436 400 451 420 L482 470 H798 Q828 470 828 500 V776 Q828 806 798 806 H226 Q196 806 196 776 Z" fill="#BFD5FD"/><rect x="196" y="522" width="632" height="284" rx="32" fill="#fff"/><path d="M568 396 A104 38 0 0 1 776 396" fill="none" stroke="#E8B66B" stroke-width="38"/><g fill="#fff"><rect x="630" y="286" width="84" height="184"/><rect x="596" y="246" width="152" height="72" rx="36"/></g><path d="M568 396 A104 38 0 0 0 776 396 C832 390 887 345 960 296" fill="none" stroke="#E8B66B" stroke-width="38"/></g></svg>
+<g clip-path="url(#sq)" stroke-linecap="round" stroke-linejoin="round"><path d="M196 430 Q196 400 226 400 H410 Q436 400 451 420 L482 470 H798 Q828 470 828 500 V776 Q828 806 798 806 H226 Q196 806 196 776 Z" fill="#BFD5FD"/><rect x="196" y="522" width="632" height="284" rx="32" fill="#fff"/><path d="M568 396 A104 38 0 0 1 776 396" fill="none" stroke="#E8B66B" stroke-width="38"/><g fill="#0F1B33"><rect x="630" y="286" width="84" height="184"/><rect x="596" y="246" width="152" height="72" rx="36"/></g><path d="M568 396 A104 38 0 0 0 776 396 C832 390 887 345 960 296" fill="none" stroke="#E8B66B" stroke-width="38"/></g></svg>
 ```
+
+Dans `icon.svg`, le dessin est réduit à 88 % autour du centre pour laisser une marge d'environ 120 px entre le dossier et le bord de la tuile ; la corde, prolongée, sort toujours du cadre.
 
 Lisible à 32 px : le dossier et la bitte restent identifiables. Le croquis respecte déjà la marge de la grille d'icônes macOS (carré de 824 dans 1024).
 
@@ -100,15 +102,16 @@ Licence SIL OFL 1.1 : un bloc statique dans `about.hbs`, pour que `THIRD-PARTY-L
 `scripts/icons.sh` (macOS) prend les SVG sources et produit :
 
 - les PNG de l'icône dans l'app (32 et 256) et `icon.ico` (16 à 256, PNG embarqués) ;
-- `icon.icns`, l'icône de l'app sur macOS : `icon.svg` recadré sur sa tuile de 824, angles droits. macOS 26 pose sur une plaque grise toute icône dont le contour n'est pas son propre masque ; une icône pleine page, il la masque lui-même. Avant macOS 26, elle s'affiche carrée ;
+- `Assets.car`, l'icône de l'app sur macOS 26 et suivants (`CFBundleIconName`) : un document Icon Composer compilé par `actool` (Xcode 26 ou plus), avec la couleur de la tuile comme fond et, comme unique calque, le dessin de `icon.svg` recadré sur la tuile, sans la tuile. macOS le masque lui-même ; un `.icns` seul serait posé sur une plaque grise. `actool` y inscrit des UUID : chaque exécution le réécrit, on ne le commite que si `icon.svg` a changé ;
+- `icon.icns` : `icon.svg` tel quel, tuile arrondie et marge comprises. Il sert aux macOS antérieurs à 26 et à l'icône du volume DMG, que macOS ne masque jamais ;
 - `tray.rgba` ;
 - le fond du DMG et les images NSIS (§8).
 
-Outils requis : `resvg` (installé avec `cargo install`, c'est un outil, pas une dépendance du projet), ainsi que `sips`, `iconutil` et `python3`, présents sur macOS. Python ne sert qu'à assembler l'ICO et le RGBA. Le script est idempotent, ses sorties sont commitées, et la CI n'en dépend pas. CONTRIBUTING.md documente son usage.
+Outils requis : `resvg` (installé avec `cargo install`, c'est un outil, pas une dépendance du projet), `actool` (Xcode 26 ou plus), ainsi que `sips`, `iconutil` et `python3`, présents sur macOS. Python ne sert qu'à assembler l'ICO et le RGBA. Le script est idempotent, sauf pour `Assets.car` (UUID d'`actool`, voir plus haut) ; ses sorties sont commitées, et la CI n'en dépend pas. CONTRIBUTING.md documente son usage.
 
 ## 8. Packaging
 
-- **DMG** : fond Marine 660×400 avec sa version @2x, flèche de l'app vers Applications, rappel de corde discret. Déclaré dans `[package.metadata.packager.dmg]` : `background`, `window-size`, `app-position`, `application-folder-position`.
+- **DMG** : fond Marine 660×460 avec sa version @2x. En haut, l'icône, le nom « Amarre » et la consigne « Drag Amarre to Applications » (en anglais : un seul DMG pour toutes les langues), en Inter embarquée. Au milieu, la flèche de l'app (x 180) vers Applications (x 480), à y 215. En bas, sous les libellés des icônes, un port en aplats : ponton, bitte bleu nuit `#0F1B33` avec sa corde chanvre, trois plans de vagues bleues. Déclaré dans `[package.metadata.packager.dmg]` : `background`, `window-size`, `app-position`, `application-folder-position`. `window-size` donne les bornes extérieures de la fenêtre : 460 plus les 68 px de la barre de titre et de la barre d'outils de macOS 26 (hauteur 528). La barre de chemin, si l'utilisateur l'affiche, ne masque que le bas de la mer.
 - **NSIS** : `header-image` (150×57) et `sidebar-image` (164×314), au format BMP.
 - Sources dans `crates/app/packaging/`.
 

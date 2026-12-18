@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regenerates the committed icon and packaging assets from the SVG sources in crates/app/icons
-# and crates/app/packaging. macOS only (`sips`, `iconutil`).
+# and crates/app/packaging. macOS only (`sips`, `iconutil`, and `actool` from Xcode 26 or later).
 # Requires resvg 0.51.0 (`cargo install resvg --version 0.51.0 --locked`) and python3.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -9,6 +9,7 @@ command -v resvg >/dev/null || { echo "error: resvg not found; install it with: 
 command -v python3 >/dev/null || { echo "error: python3 not found" >&2; exit 1; }
 command -v sips >/dev/null || { echo "error: sips not found (macOS only)" >&2; exit 1; }
 command -v iconutil >/dev/null || { echo "error: iconutil not found (macOS only)" >&2; exit 1; }
+xcrun --find actool >/dev/null 2>&1 || { echo "error: actool not found; install Xcode 26 or later" >&2; exit 1; }
 [[ "$(resvg --version)" == *0.51.0* ]] || echo "warning: resvg $(resvg --version) is not 0.51.0; the rendered outputs may differ from the committed ones" >&2
 
 icons=crates/app/icons
@@ -21,18 +22,45 @@ for size in 32 256; do
   resvg -w "$size" -h "$size" "$icons/icon.svg" "$icons/${size}x${size}.png"
 done
 
-# macOS 26 puts an icon whose outline is not its own mask on a grey plate. The .icns is icon.svg
-# cropped to its 824 tile with square corners: full bleed, so macOS masks it itself.
-# ponytail: square corners before macOS 26; an Icon Composer .icon compiled by actool rounds them everywhere.
-sed -e 's/viewBox="0 0 1024 1024"/viewBox="100 100 824 824"/' -e 's/ rx="185"//g' "$icons/icon.svg" >"$tmp/icon-macos.svg"
-if ! grep -q 'viewBox="100 100 824 824"' "$tmp/icon-macos.svg" || grep -q 'rx="185"' "$tmp/icon-macos.svg"; then
-  echo "error: icon.svg no longer draws an 824 tile with rx=185 on a 1024 canvas; update the .icns crop" >&2
+# macOS 26 and later take the app icon from Assets.car (CFBundleIconName) and mask it themselves;
+# an .icns alone gets a grey plate there. The catalog is an Icon Composer document compiled by
+# actool: the tile colour as its fill, and as its only layer icon.svg's drawing cropped to the tile,
+# square, without the tile.
+mkdir -p "$tmp/Amarre.icon/Assets" "$tmp/car"
+sed -e 's/viewBox="0 0 1024 1024"/viewBox="100 100 824 824"/' -e 's/ rx="185"//g' -e '/fill="#3B82F6"/d' \
+  "$icons/icon.svg" >"$tmp/Amarre.icon/Assets/drawing.svg"
+if ! grep -q 'viewBox="100 100 824 824"' "$tmp/Amarre.icon/Assets/drawing.svg" ||
+  grep -q 'rx="185"\|#3B82F6' "$tmp/Amarre.icon/Assets/drawing.svg"; then
+  echo "error: icon.svg no longer draws an 824 #3B82F6 tile with rx=185 on a 1024 canvas; update the Assets.car layer" >&2
   exit 1
 fi
+cat >"$tmp/Amarre.icon/icon.json" <<'EOF'
+{
+  "fill" : { "solid" : "srgb:0.23137,0.50980,0.96471,1.00000" },
+  "groups" : [
+    {
+      "layers" : [ { "glass" : false, "image-name" : "drawing.svg", "name" : "drawing" } ],
+      "shadow" : { "kind" : "none", "opacity" : 0 },
+      "translucency" : { "enabled" : false, "value" : 0 }
+    }
+  ],
+  "supported-platforms" : { "squares" : [ "macOS" ] }
+}
+EOF
+xcrun actool "$tmp/Amarre.icon" --compile "$tmp/car" --output-format human-readable-text --errors --warnings \
+  --output-partial-info-plist "$tmp/car/partial.plist" --app-icon Amarre --include-all-app-icons \
+  --enable-on-demand-resources NO --development-region en --target-device mac \
+  --minimum-deployment-target 26.0 --platform macosx >/dev/null
+# ponytail: actool stamps UUIDs into the catalog, so every run rewrites Assets.car; commit it only
+# when icon.svg changed. Compare `assetutil --info` output if that ever needs automating.
+cp "$tmp/car/Assets.car" "$icons/Assets.car"
+
+# The .icns serves macOS before 26 and the DMG volume icon, which macOS never masks: icon.svg as
+# drawn, rounded tile with its margin.
 mkdir "$tmp/icon.iconset"
 for size in 16 32 128 256 512; do
-  resvg -w "$size" -h "$size" "$tmp/icon-macos.svg" "$tmp/icon.iconset/icon_${size}x${size}.png"
-  resvg -w $((size * 2)) -h $((size * 2)) "$tmp/icon-macos.svg" "$tmp/icon.iconset/icon_${size}x${size}@2x.png"
+  resvg -w "$size" -h "$size" "$icons/icon.svg" "$tmp/icon.iconset/icon_${size}x${size}.png"
+  resvg -w $((size * 2)) -h $((size * 2)) "$icons/icon.svg" "$tmp/icon.iconset/icon_${size}x${size}@2x.png"
 done
 iconutil -c icns "$tmp/icon.iconset" -o "$icons/icon.icns"
 
@@ -41,8 +69,10 @@ for size in 16 24 32 48 64 128 256; do
 done
 resvg -w 32 -h 32 "$icons/tray.svg" "$tmp/tray.png"
 
-# Rendered at 2x then tagged 144 dpi: Finder shows it at 660 x 400, sharp on Retina.
-resvg -w 1320 -h 800 "$packaging/dmg-background.svg" "$packaging/dmg-background.png"
+# Rendered at 2x then tagged 144 dpi: Finder shows it at 660 x 460, sharp on Retina.
+# Its text uses the embedded Inter only, so the output does not depend on the installed fonts.
+resvg --skip-system-fonts --use-fonts-dir crates/app/assets/fonts -w 1320 -h 920 \
+  "$packaging/dmg-background.svg" "$packaging/dmg-background.png"
 sips -s dpiWidth 144 -s dpiHeight 144 "$packaging/dmg-background.png" >/dev/null
 resvg "$packaging/nsis-header.svg" "$tmp/nsis-header.png"
 resvg "$packaging/nsis-sidebar.svg" "$tmp/nsis-sidebar.png"

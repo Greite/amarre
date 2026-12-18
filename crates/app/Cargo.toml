@@ -63,7 +63,10 @@ out-dir = "../../dist"
 binaries = [{ path = "amarre", main = true }]
 # macOS only (`cargo packager` copies an .icns as is); Windows takes icons/icon.ico through build.rs.
 icons = ["icons/icon.icns"]
-resources = ["../../LICENSE-MIT", "../../LICENSE-APACHE", "assets/THIRD-PARTY-LICENSES.txt"]
+# Assets.car is the macOS 26 app icon (see macos/Info.plist).
+# ponytail: resources are shared by every format, so the Windows install dir carries the unused
+# Assets.car (1.3 MB); move it to a macOS-only setting if cargo-packager grows one.
+resources = ["../../LICENSE-MIT", "../../LICENSE-APACHE", "assets/THIRD-PARTY-LICENSES.txt", "icons/Assets.car"]
 
 [package.metadata.packager.macos]
 info-plist-path = "macos/Info.plist"
@@ -71,9 +74,11 @@ minimum-system-version = "13.0"
 
 [package.metadata.packager.dmg]
 background = "packaging/dmg-background.png"
-window-size = { width = 660, height = 400 }
-app-position = { x = 180, y = 200 }
-application-folder-position = { x = 480, y = 200 }
+# Outer bounds: the 460 px background plus the 68 px title bar and toolbar of macOS 26. A path bar,
+# when the user shows it, covers the bottom of the sea only.
+window-size = { width = 660, height = 528 }
+app-position = { x = 180, y = 215 }
+application-folder-position = { x = 480, y = 215 }
 
 [package.metadata.packager.nsis]
 installer-mode = "currentUser"

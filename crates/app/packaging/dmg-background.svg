@@ -1,9 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="660" height="400" viewBox="0 0 660 400">
-  <rect width="660" height="400" fill="#EEF3FC"/>
-  <!-- The app sits at x 180 and Applications at x 480 (y 200, 128 px icons): the arrow spans the gap. -->
-  <g fill="none" stroke="#2563EB" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M268 200 H390"/>
-    <path d="M366 176 L392 200 L366 224"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="460" viewBox="0 0 660 460">
+  <!-- Text is set in the embedded Inter: scripts/icons.sh renders it with crates/app/assets/fonts only. -->
+  <rect width="660" height="460" fill="#EEF3FC"/>
+
+  <!-- Header: the app icon (its 824 tile at 55 px) and the name, then the instruction. -->
+  <image href="../icons/icon.svg" x="217" y="34" width="68" height="68"/>
+  <text x="293" y="82" font-family="Inter" font-weight="700" font-size="40" fill="#0F1B33">Amarre</text>
+  <text x="330" y="126" font-family="Inter" font-weight="500" font-size="18" fill="#5B6B85" text-anchor="middle">Drag Amarre to Applications</text>
+
+  <!-- The app sits at x 180 and Applications at x 480 (y 215, 128 px icons): the arrow spans the gap. -->
+  <g fill="none" stroke="#3B82F6" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M268 215 H390"/>
+    <path d="M366 191 L392 215 L366 239"/>
   </g>
-  <path d="M40 342 Q330 368 620 342" fill="none" stroke="#E8B66B" stroke-width="4" stroke-linecap="round" opacity="0.6"/>
+
+  <!-- Harbour, below the icon labels: back wave, dock with its bollard and mooring line, front waves. -->
+  <path d="M0 380 Q55 368 110 380 T220 380 T330 380 T440 380 T550 380 T660 380 V460 H0 Z" fill="#BFD5FD"/>
+  <g fill="#6E4826">
+    <rect x="18" y="362" width="12" height="98"/>
+    <rect x="78" y="362" width="12" height="98"/>
+    <rect x="138" y="362" width="12" height="98"/>
+  </g>
+  <rect x="-10" y="348" width="176" height="16" rx="3" fill="#B9824A"/>
+  <path d="M40 348 V364 M90 348 V364 M140 348 V364" stroke="#8C5E32" stroke-width="2"/>
+  <g fill="none" stroke="#E8B66B" stroke-width="5" stroke-linecap="round">
+    <path d="M52 336 A20 6 0 0 1 92 336"/>
+  </g>
+  <g fill="#0F1B33">
+    <rect x="62" y="322" width="20" height="26"/>
+    <rect x="54" y="312" width="36" height="14" rx="7"/>
+  </g>
+  <path d="M52 336 A20 6 0 0 0 92 336 C112 334 150 340 176 362 S226 404 246 418" fill="none" stroke="#E8B66B" stroke-width="5" stroke-linecap="round"/>
+  <path d="M0 404 Q41 394 82 404 T165 404 T248 404 T330 404 T412 404 T495 404 T578 404 T660 404 V460 H0 Z" fill="#3B82F6"/>
+  <path d="M0 432 Q55 422 110 432 T220 432 T330 432 T440 432 T550 432 T660 432 V460 H0 Z" fill="#2563EB"/>
 </svg>

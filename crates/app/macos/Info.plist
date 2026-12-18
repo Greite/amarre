@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <!-- macOS 26 and later read the icon from Resources/Assets.car (scripts/icons.sh); earlier versions use icon.icns. -->
+    <key>CFBundleIconName</key>
+    <string>Amarre</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleLocalizations</key>
