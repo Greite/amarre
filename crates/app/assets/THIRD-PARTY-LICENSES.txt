@@ -9824,7 +9824,7 @@ limitations under the License.
 - inventory 0.3.25
 - itoa 1.0.19
 - kem 0.3.0
-- libc 0.2.191
+- libc 0.2.192
 - lyon_geom 1.0.20
 - lyon_path 1.0.19
 - mac 0.1.1
