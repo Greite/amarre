@@ -9889,9 +9889,9 @@ limitations under the License.
 - syn 3.0.10
 - sync_wrapper 1.0.2
 - thiserror-impl 1.0.69
-- thiserror-impl 2.0.21
+- thiserror-impl 2.0.24
 - thiserror 1.0.69
-- thiserror 2.0.21
+- thiserror 2.0.24
 - time-core 0.1.9
 - time 0.3.55
 - unicode-ident 1.0.27
