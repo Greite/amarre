@@ -12695,7 +12695,10 @@ SOFTWARE.
 
 ==== MIT License (MIT) ====
 - block2 0.6.2
+- objc-sys 0.3.5
+- objc2-app-kit 0.2.2
 - objc2-encode 4.1.0
+- objc2-foundation 0.2.2
 - objc2-foundation 0.3.2
 - objc2 0.6.5
 - seahash 4.1.0
@@ -12721,9 +12724,6 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ==== MIT License (MIT) ====
-- objc-sys 0.3.5
-- objc2-app-kit 0.2.2
-- objc2-foundation 0.2.2
 - objc2 0.5.3
 
 MIT License
